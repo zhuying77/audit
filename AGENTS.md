@@ -27,5 +27,7 @@
 ## 开发阶段入口（2026-11-22）
 
 - 当前功能：标准库导入（ISM（IOSA 标准手册）Word（微软文字格式）/PDF（便携文档格式）解析）——方案见 `docs/design/standard-import-parsing-solution.md`（spike（原型验证）已跑通：77 条款/完整率 100%/残余 0，基准 `tools/spike_parse_org.py`）
-- 实施工单已发布：spec 与 T0–T5 六票在 `.scratch/standard-import/`（全部 ready-for-agent，依赖链 T0→T1→T2→T3→T4→T5），从 T0 脚手架起按序实施
+- 实施进度（2026-11-22）：spec 与 T0–T5 六票在 `.scratch/standard-import/`。T0 脚手架、T1 解析器核心、T2 受控导入与解析预览已实施并提交，状态 ready-for-human（待人工验收）；T3–T5 未开工。全量测试 16 项通过（`npm run test`；本机安装依赖须加 --legacy-peer-deps）
+- T2 有 5 项待用户裁定（D2 字面与实现的冲突、预览形态、置信标记取值、摘要数字个数、开发库坏记录处置），详见 `.scratch/standard-import/issues/02-import-preview.md` 的 Comments；T3 开工前宜先裁定
+- 本机开发环境注意事项（依赖安装、端到端测试隔离、开发服务器的启动与清理）见同一工单的「环境须知」
 - 冒烟测试已完成（2026-11-22）：R01 报告在 `.scratch/smoke-test/reviews/R01-codex.md`，结论=有条件通过，SMOKE: ok（文件信箱链路验证通过）；三项修订已采纳并提交（`ab17fef`）

@@ -70,10 +70,10 @@ export const importBatch = sqliteTable('import_batch', {
   fileName: text('file_name').notNull(),
   fileHash: text('file_hash').notNull().unique(), // SHA-256（安全散列算法 256 位）
   versionCode: text('version_code').notNull(), // Ed18R1
-  importer: text('importer').notNull().default('演示账号'),
-  importTime: text('import_time').notNull(), // ISO（国际标准组织） 8601 时间串
+  importer: text('importer').notNull().default('演示账号'), // 服务端给定，不取自客户端
+  importTime: text('import_time').notNull(), // ISO（国际标准组织）8601 时间串
   status: text('status').notNull().default('parsed'), // parsed 已解析/published 已发布
-  uploadPath: text('upload_path').notNull(), // 批次存档文件
+  uploadPath: text('upload_path').notNull(), // 批次存档文件路径（入库时一次写入）
   statsJson: text('stats_json').notNull().default('{}'), // 四数字等解析统计
 })
 
@@ -83,7 +83,7 @@ export const importItemResult = sqliteTable('import_item_result', {
   batchId: integer('batch_id').notNull(),
   code: text('code').notNull(),
   subsectionCode: text('subsection_code').notNull(),
-  confidence: text('confidence').notNull().default('ok'), // ok 正常/residual 有残余/incomplete 必填缺失
+  confidence: text('confidence').notNull().default('ok'), // ok 正常/residual 有残余/structural 结构异常/incomplete 必填缺失
   parsedJson: text('parsed_json').notNull(), // 九字段解析全量（人工校核的对照原值）
   reviewStatus: text('review_status').notNull().default('pending'), // pending 待校核/confirmed 已确认/corrected 已修正
   reviewer: text('reviewer'),

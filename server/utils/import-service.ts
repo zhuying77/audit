@@ -1,15 +1,29 @@
-// 受控导入服务（T2）：存档+SHA-256（安全散列算法）查重+批次留痕+逐条解析结果
+// 受控导入服务（T2）：存档 + SHA-256（安全散列算法 256 位）查重 + 批次留痕 + 逐条解析结果
 // 解析调用 ism-parser（T1），入库走 Drizzle 事务——批次与逐条结果原子写入
 import { createHash } from 'node:crypto'
-import { mkdirSync, writeFileSync } from 'node:fs'
-import { and, asc, eq, like } from 'drizzle-orm'
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { and, asc, eq } from 'drizzle-orm'
 import { useDb } from '../db'
 import { importBatch, importItemResult } from '../db/schema'
 import { parseIsmDocx, type ParseStats, type Provision } from './ism-parser'
 
-const UPLOAD_DIR = 'data/uploads'
+/** 存档目录：可由环境变量覆盖，供测试指向专属目录——测试不得触碰真实存档 */
+const uploadDir = () => process.env.UPLOAD_DIR ?? 'data/uploads'
 
-/** D2：.doc（Word 97-2003 二进制）明确拒绝；PDF（便携文档格式）交叉校验属 T4 */
+/** 置信标记：正常 / 有残余 / 结构异常 / 必填缺失（工单列举前三种；必填缺失对应「字段完整率」所量化的异常） */
+export type Confidence = 'ok' | 'residual' | 'structural' | 'incomplete'
+
+/** 解析器记录的结构性异常（五选一段数、格数、条款号形态），区别于一般未识别残余 */
+const STRUCTURAL_HINTS = ['五选一异常', '格数异常', '多格', '无序号', '条款号多段']
+
+function confidenceOf(p: Provision): Confidence {
+  if (p.residuals.some((r) => STRUCTURAL_HINTS.some((k) => r.where.includes(k)))) return 'structural'
+  if (p.residuals.length) return 'residual'
+  if (!p.text || !p.nature || !p.subsection) return 'incomplete'
+  return 'ok'
+}
+
+/** D2：.doc（Word 97-2003 二进制）明确拒绝 */
 export class ImportRejected extends Error {
   constructor(message: string) {
     super(message)
@@ -23,31 +37,29 @@ export interface UploadOutcome {
   stats?: ParseStats
 }
 
-/** 置信标记：有残余/必填缺失的条款在校核台置顶展示 */
-function confidenceOf(p: Provision): 'ok' | 'residual' | 'incomplete' {
-  if (p.residuals.length) return 'residual'
-  if (!p.text || !p.nature || !p.subsection) return 'incomplete'
-  return 'ok'
-}
+export const sha256Hex = (data: Buffer | Uint8Array) => createHash('sha256').update(data).digest('hex')
 
-const subsectionCodeOf = (p: Provision) => p.subsection?.split(' ')[0] ?? ''
-
-/** 受控导入一个 docx 分册：校验→查重→存档→解析→批次+逐条结果（事务） */
+/**
+ * 受控导入一个 docx 分册：校验 → 查重 → 解析 → 存档 → 批次与逐条结果（事务）。
+ * 导入人与目标版本由服务端指定，不取自客户端表单——它们是审计留痕字段（ITEM-07）。
+ */
 export async function importDocx(
   fileName: string,
   data: Buffer,
-  versionCode = 'Ed18R1',
-  importer = '演示账号',
+  options: { versionCode?: string; importer?: string } = {},
 ): Promise<UploadOutcome> {
+  const versionCode = options.versionCode ?? 'Ed18R1'
+  const importer = options.importer ?? '演示账号'
+
   const ext = fileName.toLowerCase().split('.').pop()
   if (ext === 'doc')
     throw new ImportRejected('已拒绝 .doc（Word 97-2003 二进制格式）：请先用 Word 另存为 .docx（Office 开放 XML 格式）后重新上传')
   if (ext !== 'docx')
     throw new ImportRejected(ext === 'pdf'
-      ? 'PDF（便携文档格式）文件用于发布阶段的交叉校验（T4），标准入库请上传 Word（微软文字格式）.docx 分册'
+      ? 'PDF（便携文档格式）文件用于发布阶段的交叉校验，标准入库请上传 Word（微软文字格式）.docx 分册'
       : '仅支持 .docx（Office 开放 XML 格式）文件')
 
-  const fileHash = createHash('sha256').update(data).digest('hex')
+  const fileHash = sha256Hex(data)
   const db = useDb()
   const [existing] = db.select().from(importBatch).where(eq(importBatch.fileHash, fileHash)).limit(1).all()
   if (existing)
@@ -60,33 +72,43 @@ export async function importDocx(
   if (!provisions.length)
     throw new ImportRejected('未在该文件中识别到条款结构（主表），请确认上传的是 ISM（IOSA 标准手册）专业分册')
 
-  mkdirSync(UPLOAD_DIR, { recursive: true })
-  const importTime = new Date().toISOString()
-  const batchId = db.transaction((tx) => {
-    const ins = tx.insert(importBatch).values({
-      fileName, fileHash, versionCode, importer, importTime,
-      uploadPath: '', statsJson: JSON.stringify(stats),
-    }).run()
-    const id = Number(ins.lastInsertRowid)
-    const uploadPath = `${UPLOAD_DIR}/${id}-${fileName.replace(/[^\w.-]+/g, '_')}`
-    writeFileSync(uploadPath, data)
-    tx.update(importBatch).set({ uploadPath }).where(eq(importBatch.id, id))
-    for (const p of provisions) {
-      tx.insert(importItemResult).values({
-        batchId: id,
-        code: `${p.discipline} ${p.code}`, // 显示编号 ORG 1.1.1
-        subsectionCode: subsectionCodeOf(p),
-        confidence: confidenceOf(p),
-        parsedJson: JSON.stringify(p),
+  // 存档以内容哈希命名：同一文件只会产生一个批次，路径在入库前即确定，无需二次回填
+  const dir = uploadDir()
+  mkdirSync(dir, { recursive: true })
+  const uploadPath = `${dir}/${fileHash}.docx`
+  writeFileSync(uploadPath, data)
+
+  let batchId: number
+  try {
+    batchId = db.transaction((tx) => {
+      const ins = tx.insert(importBatch).values({
+        fileName, fileHash, versionCode, importer,
+        importTime: new Date().toISOString(),
+        uploadPath, statsJson: JSON.stringify(stats),
       }).run()
-    }
-    return id
-  })
+      const id = Number(ins.lastInsertRowid)
+      for (const p of provisions) {
+        tx.insert(importItemResult).values({
+          batchId: id,
+          code: `${p.discipline} ${p.code}`, // 显示编号，如 ORG（组织专业）1.1.1
+          subsectionCode: p.subsection?.split(' ')[0] ?? '',
+          confidence: confidenceOf(p),
+          parsedJson: JSON.stringify(p),
+        }).run()
+      }
+      return id
+    })
+  } catch (e) {
+    // 库记录已回滚：清掉刚写入的存档，避免留下无记录的孤儿文件
+    rmSync(uploadPath, { force: true })
+    throw e
+  }
   return { status: 'created', batchId, stats }
 }
 
 export interface BatchDetail {
-  batch: { id: number; fileName: string; versionCode: string; importer: string; importTime: string; status: string }
+  batch: { id: number; fileName: string; fileHash: string; versionCode: string; importer: string; importTime: string; status: string; uploadPath: string }
+  archiveExists: boolean
   stats: ParseStats
   subsections: { code: string; title: string; count: number }[]
 }
@@ -99,40 +121,56 @@ export function getBatch(id: number): BatchDetail | null {
   const bySub = new Map<string, { title: string; count: number }>()
   for (const r of rows) {
     const parsed = JSON.parse(r.parsedJson) as Provision
-    const title = parsed.subsection ?? ''
-    const cur = bySub.get(r.subsectionCode) ?? { title, count: 0 }
-    if (!cur.title) cur.title = title
+    const cur = bySub.get(r.subsectionCode) ?? { title: parsed.subsection ?? '', count: 0 }
     cur.count += 1
     bySub.set(r.subsectionCode, cur)
   }
   return {
-    batch: { id: b.id, fileName: b.fileName, versionCode: b.versionCode, importer: b.importer, importTime: b.importTime, status: b.status },
+    batch: {
+      id: b.id, fileName: b.fileName, fileHash: b.fileHash, versionCode: b.versionCode,
+      importer: b.importer, importTime: b.importTime, status: b.status, uploadPath: b.uploadPath,
+    },
+    archiveExists: !!b.uploadPath && existsSync(b.uploadPath), // 存档路径为空或文件不在时如实暴露
     stats: JSON.parse(b.statsJson) as ParseStats,
     subsections: [...bySub.entries()].map(([code, v]) => ({ code, title: v.title, count: v.count }))
-      .sort((a, b2) => a.code.localeCompare(b2.code, undefined, { numeric: true })),
+      .sort((a, z) => a.code.localeCompare(z.code, undefined, { numeric: true })),
   }
 }
 
 export interface BatchItemRow {
   id: number
   code: string
-  confidence: string
+  confidence: Confidence
   reviewStatus: string
   provision: Provision
 }
 
-export function listBatchItems(batchId: number, subsection?: string, page = 1, size = 20)
+export function batchExists(batchId: number): boolean {
+  return !!useDb().select().from(importBatch).where(eq(importBatch.id, batchId)).limit(1).all().length
+}
+
+/** 分页参数夹取：页码 ≥ 1，每页 1–100 */
+export function clampPage(rawPage: unknown, rawSize: unknown): { page: number; size: number } {
+  const page = Math.floor(Number(rawPage)) || 1
+  const size = Math.floor(Number(rawSize)) || 20
+  return { page: Math.max(1, page), size: Math.min(100, Math.max(1, size)) }
+}
+
+/** 逐条解析结果：按子部分码精确筛选 + 分页（演示规模整册 77 条，内存分页足够） */
+export function listBatchItems(batchId: number, subsectionCode?: string, rawPage: unknown = 1, rawSize: unknown = 20)
   : { total: number; items: BatchItemRow[] } {
+  const { page, size } = clampPage(rawPage, rawSize)
   const db = useDb()
-  const where = subsection
-    ? and(eq(importItemResult.batchId, batchId), like(importItemResult.subsectionCode, `${subsection}%`))
-    : eq(importItemResult.batchId, batchId)
-  const rows = db.select().from(importItemResult).where(where).orderBy(asc(importItemResult.id)).all()
+  const scoped = eq(importItemResult.batchId, batchId) // 批次条件恒在；子部分码为精确匹配
+  const rows = db.select().from(importItemResult)
+    .where(subsectionCode ? and(scoped, eq(importItemResult.subsectionCode, subsectionCode)) : scoped)
+    .orderBy(asc(importItemResult.id))
+    .all()
   const start = (page - 1) * size
   return {
     total: rows.length,
     items: rows.slice(start, start + size).map((r) => ({
-      id: r.id, code: r.code, confidence: r.confidence, reviewStatus: r.reviewStatus,
+      id: r.id, code: r.code, confidence: r.confidence as Confidence, reviewStatus: r.reviewStatus,
       provision: JSON.parse(r.parsedJson) as Provision,
     })),
   }
