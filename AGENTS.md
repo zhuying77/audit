@@ -28,4 +28,4 @@
 
 - 当前功能：标准库导入（ISM（IOSA 标准手册）Word（微软文字格式）/PDF（便携文档格式）解析）——方案见 `docs/design/standard-import-parsing-solution.md`（spike（原型验证）已跑通：77 条款/完整率 100%/残余 0，基准 `tools/spike_parse_org.py`）
 - 实施工单已发布：spec 与 T0–T5 六票在 `.scratch/standard-import/`（全部 ready-for-agent，依赖链 T0→T1→T2→T3→T4→T5），从 T0 脚手架起按序实施
-- 冒烟测试待执行：评审请求在 `.scratch/smoke-test/review-request.md`，执行方式见协议第 7 节 L3，报告落盘 `.scratch/smoke-test/reviews/R01-codex.md`（须含 SMOKE: ok 行）
+- 冒烟测试已完成（2026-11-22）：R01 报告在 `.scratch/smoke-test/reviews/R01-codex.md`，结论=有条件通过，SMOKE: ok（文件信箱链路验证通过）；三项修订已采纳并提交（`ab17fef`）

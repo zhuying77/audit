@@ -1,6 +1,6 @@
 # T0：Nuxt 脚手架 + 数据库初始化
 
-Status: ready-for-agent
+Status: ready-for-human
 Spec: `.scratch/standard-import/spec.md`
 
 ## 范围
@@ -21,3 +21,7 @@ Spec: `.scratch/standard-import/spec.md`
 ## 测试要求
 
 - 本票仅验证脚手架可跑（dev/test/migrate 三命令），业务测试从 T1 起
+
+## Comments
+
+- 2026-11-22 ZCode：实施完成。验收记录：`npm run dev` 启动（首页/标准导入入口/健康检查 API（应用程序接口）均 200）、`npm run test` 通过（Drizzle 内存库读写冒烟）、`db:generate`+`db:migrate` 生成 `server/db/migrations/0000_*.sql` 并落 `data/audit.db`。依赖经 npmmirror（国内 npm 镜像）安装 678 包（默认源卡二进制下载）。既有目录未受影响。
