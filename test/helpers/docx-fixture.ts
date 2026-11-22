@@ -39,6 +39,9 @@ export const main = (rows: string[]) => tbl([...rows])
 /** 子部分标题段落：真实分册在每组条款前有一行标题，解析器据此给条款挂子部分 */
 export const subsectionHeading = (code: string, title: string) => p(`${code} ${title}`)
 
+/** 一个不含文字的图片节点（附件）：放在条款主表的某一格里 */
+export const drawing = () => '<w:p><w:r><w:drawing/></w:r></w:p>'
+
 /** 把正文内容包成 docx 字节 */
 export async function buildDocx(body: string) {
   const zip = new JSZip()

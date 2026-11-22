@@ -70,7 +70,7 @@ export async function importDocx(
       existing: { id: existing.id, fileName: existing.fileName, importTime: existing.importTime, importer: existing.importer },
     }
 
-  const { provisions, sources, stats } = await parseIsmDocx(data)
+  const { provisions, sources, annexes, stats } = await parseIsmDocx(data)
   if (!provisions.length)
     throw new ImportRejected('未在该文件中识别到条款结构（主表），请确认上传的是 ISM（IOSA 标准手册）专业分册')
 
@@ -80,6 +80,7 @@ export async function importDocx(
   const uploadPath = `${dir}/${fileHash}.docx`
   writeFileSync(uploadPath, data)
 
+  const annexSet = new Set(annexes)
   let batchId: number
   try {
     batchId = db.transaction((tx) => {
@@ -98,6 +99,7 @@ export async function importDocx(
           confidence: confidenceOf(p),
           parsedJson: JSON.stringify(p),
           sourceJson: JSON.stringify(sources[display] ?? []), // 条款主表内的原文段落行，供校核台对照
+          hasAnnex: annexSet.has(display), // 条款主表含图片或嵌入对象：只标记，不提取内容
         }).run()
       }
       return id

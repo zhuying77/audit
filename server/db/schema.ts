@@ -16,7 +16,7 @@ export const standardVersion = sqliteTable('standard_version', {
   status: text('status').notNull().default('draft'), // draft/published/historical
 })
 
-/** 专业（ORG 组织/FLT 飞行/…；CAB 客舱带不适用标记，ITEM-05 适用范围另管） */
+/** 专业（ORG（组织）/FLT（飞行）/…；CAB（客舱）带不适用标记，ITEM-05 适用范围另管） */
 export const standardDiscipline = sqliteTable('standard_discipline', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   code: text('code').notNull().unique(), // ORG
@@ -88,6 +88,7 @@ export const importItemResult = sqliteTable('import_item_result', {
   revisedJson: text('revised_json'), // 人工修正后的完整九字段；为空 = 尚未修正
   sourceJson: text('source_json').notNull().default('[]'), // 条款主表内的原文段落行（校核台「左源文」）
   residualDispositionsJson: text('residual_dispositions_json').notNull().default('[]'), // 残余处置：补录到哪个字段 / 忽略及原因
+  hasAnnex: integer('has_annex', { mode: 'boolean' }).notNull().default(false), // 条款主表含图片或嵌入对象（只标记，不提取内容，设计决策 D7）
   reviewStatus: text('review_status').notNull().default('pending'), // pending 待校核/confirmed 已确认/corrected 已修正
   reviewer: text('reviewer'),
   reviewedAt: text('reviewed_at'),

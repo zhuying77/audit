@@ -1,8 +1,9 @@
 // API（应用程序接口）端到端测试（工单 T2、T3 验收）：上传 → 批次 → 预览 → 人工校核
 // 期望值来自独立真值源：真实 ORG（组织）分册的已知散列值与段落行数、Python 基准、构造样本的已知形态
 //
+// 用例自包含：改状态的用例各自上传一份专用样本（正文里带用例标签，保证是新批次）；真实分册的批次只做只读断言。
 // 隔离约定（重要）：测试只使用 data/test-e2e 前缀的专属库与存档目录，清理函数带路径白名单；
-// 并在结束时比对真实存档目录 data/uploads 的快照，证明测试没有触碰它。
+// 并在结束时比对真实存档目录 data/uploads 与开发库 data/audit.db 的快照，证明测试没有触碰它们。
 // @nuxt/test-utils 的 setup 必须在文件顶层调用（内部挂 vitest 钩子），不能放进 beforeAll。
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
@@ -11,18 +12,20 @@ import { setup, $fetch } from '@nuxt/test-utils/e2e'
 import { FetchError } from 'ofetch'
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator'
 import { useDb } from '../server/db'
-import { FIVE, buildDocx, headRows, main, p, subsectionHeading, tc, tr } from './helpers/docx-fixture'
+import type { ConfirmManyResult } from '../server/utils/review-service'
+import { FIVE, buildDocx, drawing, headRows, main, p, subsectionHeading, tc, tr } from './helpers/docx-fixture'
 
 const TEST_DB = 'data/test-e2e.db'
 const TEST_UPLOADS = 'data/test-e2e-uploads'
 const REAL_UPLOADS = 'data/uploads'
+const REAL_DB = 'data/audit.db'
 const GOLDEN_DOCX = 'materials/standards/ism-ed18-checklist/ism-org-en.docx'
 
 /** 已知正确值：由 Python 标准库独立计算的真实分册 SHA-256（安全散列算法 256 位） */
 const GOLDEN_SHA256 = '0f43ebc01157e711a4141cf29825c00129e5484bbc4b88b1113a57d26b9a0ee3'
 /** 已知正确值：基准中 ORG（组织）分册的子部分码共 22 个，自 1.1 至 4.3 */
 const SUBSECTION_COUNT = 22
-/** 已知正确值：首次读文件时 Python 脚本独立抽取到 ORG 1.1.1 一条条款占 48 个非空段落 */
+/** 已知正确值：首次读文件时 Python 脚本独立抽取到 ORG（组织）1.1.1 一条条款占 48 个非空段落 */
 const ORG_1_1_1_SOURCE_LINES = 48
 /** 演示版的操作人由服务端给定（规格：导入/校核/发布为同一演示账号） */
 const DEMO_ACTOR = '演示账号'
@@ -44,7 +47,15 @@ function snapshot(dir: string): Record<string, string> | null {
   return out
 }
 
+/** 文件的大小与修改时间；不存在返回 null */
+function fileStamp(p: string): string | null {
+  if (!existsSync(p)) return null
+  const s = statSync(p)
+  return `${s.size}:${s.mtimeMs}`
+}
+
 const realUploadsBefore = snapshot(REAL_UPLOADS)
+const realDbBefore = fileStamp(REAL_DB)
 
 for (const f of [TEST_DB, `${TEST_DB}-wal`, `${TEST_DB}-shm`]) removeTestPath(f)
 removeTestPath(TEST_UPLOADS)
@@ -61,17 +72,36 @@ async function uploadFile(name: string, data: Buffer, extra: Record<string, stri
   return $fetch<any>('/api/import/upload', { method: 'POST', body: fd })
 }
 
-/** 保证测试库中存在真实分册的批次，返回其编号（各用例自包含，不依赖执行顺序） */
+/** 保证测试库中存在真实分册的批次，返回其编号。本文件的用例只读取它，不改它的状态 */
 async function ensureGoldenBatch(): Promise<number> {
   const res = await uploadFile('ism-org-en.docx', readFileSync(GOLDEN_DOCX))
   return res.status === 'created' ? res.batchId : res.existing.id
 }
+
+/** 上传一份只供一个用例使用的样本，返回新批次编号：3 条正常条款（ORG（组织）9.1.1–9.1.3），可再加一条带残余或附件的 ORG（组织）9.1.4 */
+async function uploadFixture(tag: string, opts: { brokenFive?: number; annex?: boolean } = {}): Promise<number> {
+  const line = (n: number) => `The Operator shall be checked for ${tag} item ${n}.`
+  let body = subsectionHeading('1.1', `Fixture ${tag}`) +
+    main(headRows('ORG 9.1.1', line(1))) + main(headRows('ORG 9.1.2', line(2))) + main(headRows('ORG 9.1.3', line(3)))
+  if (opts.brokenFive || opts.annex) {
+    const rows = headRows('ORG 9.1.4', line(4))
+    if (opts.brokenFive) rows[2] = tr([tc(FIVE.slice(0, opts.brokenFive).map(p).join(''))])
+    if (opts.annex) rows[5] = tr([tc(p('Guidance') + p('Refer to the IRM.') + drawing())])
+    body += main(rows)
+  }
+  const res = await uploadFile(`fixture-${tag}.docx`, await buildDocx(body))
+  if (res.status !== 'created' || res.batchId === undefined) throw new Error(`样本 ${tag} 没有生成新批次`)
+  return res.batchId
+}
+
 const reviewUrl = (batchId: number) => `/api/import/batches/${batchId}/review`
 const rejectReason = (e: unknown) => JSON.stringify((e as FetchError<any>).data)
+const statusOf = async (batchId: number) => (await $fetch<any>(reviewUrl(batchId))).byStatus
 
 afterAll(() => {
-  // 测试期间真实存档目录不应被创建、删除或改写
+  // 测试期间真实存档目录与开发库不应被创建、删除或改写
   expect(snapshot(REAL_UPLOADS)).toEqual(realUploadsBefore)
+  expect(fileStamp(REAL_DB)).toBe(realDbBefore)
 })
 
 describe('T2 受控导入 API（应用程序接口）端到端', () => {
@@ -118,7 +148,7 @@ describe('T2 受控导入 API（应用程序接口）端到端', () => {
     const page = await $fetch<any>(`/api/import/batches/${id}/items?subsection=1.1`)
     expect(page.total).toBe(sub.count)
     expect(page.items.every((i: any) => i.provision.subsection.startsWith('1.1 '))).toBe(true)
-    expect(page.items[0]).toMatchObject({ code: 'ORG 1.1.1', confidence: 'ok' })
+    expect(page.items[0]).toMatchObject({ code: 'ORG 1.1.1', confidence: 'ok', reviewStatus: 'pending', revised: false })
     expect(page.items[0].provision.maturity.tiers).toHaveLength(3)
   })
 
@@ -131,12 +161,20 @@ describe('T2 受控导入 API（应用程序接口）端到端', () => {
     })
   })
 
-  it('边界：非法分页参数被夹取；不存在的批次返回 404', async () => {
+  it('分页参数被夹取到 1–100 条、页码不小于 1；不存在的批次返回 404', async () => {
     const id = await ensureGoldenBatch()
-    const page = await $fetch<any>(`/api/import/batches/${id}/items?page=-1&size=0`)
-    expect(page.total).toBe(77)
-    expect(page.items.length).toBeGreaterThan(0)
-    expect(page.items[0].code).toBe('ORG 1.1.1')
+    const items = async (query: string) => $fetch<any>(`/api/import/batches/${id}/items?${query}`)
+    // 负页码与 0 条每页：页码夹到 1，每页回到默认 20 条；内容与「不分页取全量」的前 20 条一致
+    const all = (await items('size=1000')).items
+    expect(all).toHaveLength(77) // 上限 100：不足 100 条时返回全部
+    const clamped = await items('page=-1&size=0')
+    expect(clamped.total).toBe(77)
+    expect(clamped.items).toHaveLength(20)
+    expect(clamped.items).toEqual(all.slice(0, 20))
+    expect(clamped.items[0].code).toBe('ORG 1.1.1')
+    // 指定每页 3 条、第 2 页：子部分 1.1 有 4 条、1.2 有 3 条（见预览下拉的计数），所以第 4–6 条是这三条
+    const second = await items('size=3&page=2')
+    expect(second.items.map((i: any) => i.code)).toEqual(['ORG 1.1.4', 'ORG 1.2.1', 'ORG 1.2.2'])
 
     await expect($fetch('/api/import/batches/999999')).rejects.toMatchObject({ statusCode: 404 })
     await expect($fetch('/api/import/batches/999999/items')).rejects.toMatchObject({ statusCode: 404 })
@@ -144,11 +182,13 @@ describe('T2 受控导入 API（应用程序接口）端到端', () => {
 })
 
 describe('T3 人工校核 API（应用程序接口）端到端', () => {
-  const listItem = async (batchId: number, code: string) =>
+  const itemOf = async (batchId: number, code: string) =>
     (await $fetch<any>(reviewUrl(batchId))).items.find((i: any) => i.code === code)
   const detailOf = (batchId: number, itemId: number) => $fetch<any>(`${reviewUrl(batchId)}/${itemId}`)
+  const confirm = (batchId: number, itemId: number) =>
+    $fetch<any>(`${reviewUrl(batchId)}/${itemId}/confirm`, { method: 'POST', body: {} })
 
-  it('概览：77 条全部待校核、置信全部正常、未处置残余 0；列表按编号顺序（验收 3）', async () => {
+  it('概览：真实分册 77 条全部待校核、置信全部正常、每条都可以确认（验收 3）', async () => {
     const id = await ensureGoldenBatch()
     const ov = await $fetch<any>(reviewUrl(id))
     expect(ov.total).toBe(77)
@@ -156,27 +196,34 @@ describe('T3 人工校核 API（应用程序接口）端到端', () => {
     expect(ov.byConfidence).toEqual({ ok: 77, residual: 0, structural: 0, incomplete: 0 })
     expect(ov.openResiduals).toBe(0)
     expect(ov.attentionCount).toBe(0)
+    expect(ov.annexCount).toBe(0)
+    expect(ov.items).toHaveLength(77)
     expect(ov.items.slice(0, 3).map((i: any) => i.code)).toEqual(['ORG 1.1.1', 'ORG 1.1.2', 'ORG 1.1.3'])
+    expect(ov.items.every((i: any) => i.confirmable && !i.needsAttention && !i.hasAnnex)).toBe(true)
   })
 
-  it('详情：含解析原值、原文段落行、无修正、待校核、可以确认', async () => {
+  it('详情：含解析原值、原文段落行、无修正、可以确认；不下发服务器上的文件路径', async () => {
     const id = await ensureGoldenBatch()
-    const d = await detailOf(id, (await listItem(id, 'ORG 1.1.1')).id)
+    const d = await detailOf(id, (await itemOf(id, 'ORG 1.1.1')).id)
     expect(d.reviewStatus).toBe('pending')
     expect(d.revised).toBe(false)
     expect(d.reviewer).toBeNull()
     expect(d.confirmBlocker).toBeNull()
+    expect(d.hasAnnex).toBe(false)
     expect(d.parsed.text).toMatch(/^The Operator shall have a management system/)
     expect(d.provision).toEqual(d.parsed)
     // 左侧源文：条款主表内的原文段落行，48 行，首行是条款号
     expect(d.sourceLines).toHaveLength(ORG_1_1_1_SOURCE_LINES)
     expect(d.sourceLines[0]).toBe('ORG 1.1.1')
     expect(d.sourceLines).toContain('Assessment Tool')
+    // 服务器上的存档路径不随详情接口下发
+    expect(d).not.toHaveProperty('archivePath')
+    expect(JSON.stringify(d)).not.toContain(TEST_UPLOADS)
   })
 
-  it('修正：改 ORG 1.1.2 的正文 → 已修正；当前值是修正值，解析原值不变；预览列表读回修正值（验收 1）', async () => {
-    const id = await ensureGoldenBatch()
-    const itemId = (await listItem(id, 'ORG 1.1.2')).id
+  it('修正：保存后状态「已修正」，当前值是修正值、解析原值不变，预览列表读回修正值（验收 1）', async () => {
+    const id = await uploadFixture('revise')
+    const itemId = (await itemOf(id, 'ORG 9.1.2')).id
     const before = await detailOf(id, itemId)
     const newText = `${before.provision.text} （人工补充的说明）`
 
@@ -195,74 +242,80 @@ describe('T3 人工校核 API（应用程序接口）端到端', () => {
     expect(again.parsed.text).toBe(before.parsed.text)
 
     const page = await $fetch<any>(`/api/import/batches/${id}/items?subsection=1.1`)
-    const row = page.items.find((i: any) => i.code === 'ORG 1.1.2')
+    const row = page.items.find((i: any) => i.code === 'ORG 9.1.2')
     expect(row.provision.text).toBe(newText)
     expect(row).toMatchObject({ revised: true, reviewStatus: 'corrected' })
+    expect(await statusOf(id)).toEqual({ pending: 2, confirmed: 0, corrected: 1 })
   })
 
-  it('确认：记录校核人与时间；已修正的条款确认后仍显示「已修正」（验收 3）', async () => {
-    const id = await ensureGoldenBatch()
-    const plain = await $fetch<any>(`${reviewUrl(id)}/${(await listItem(id, 'ORG 1.1.3')).id}/confirm`, { method: 'POST', body: {} })
-    expect(plain).toMatchObject({ code: 'ORG 1.1.3', reviewStatus: 'confirmed', reviewer: DEMO_ACTOR, revised: false })
+  it('确认：记录校核人与时间；已修正的确认后仍是「已修正」；已确认的条款还能再修正，状态随之回到「已修正」（验收 3）', async () => {
+    const id = await uploadFixture('confirm')
+    const plain = await confirm(id, (await itemOf(id, 'ORG 9.1.3')).id)
+    expect(plain).toMatchObject({ code: 'ORG 9.1.3', reviewStatus: 'confirmed', reviewer: DEMO_ACTOR, revised: false })
     expect(plain.reviewedAt).toEqual(expect.any(String))
 
-    const fixed = await $fetch<any>(`${reviewUrl(id)}/${(await listItem(id, 'ORG 1.1.2')).id}/confirm`, { method: 'POST', body: {} })
-    expect(fixed).toMatchObject({ code: 'ORG 1.1.2', reviewStatus: 'corrected', revised: true })
+    const fixedId = (await itemOf(id, 'ORG 9.1.2')).id
+    await $fetch(`${reviewUrl(id)}/${fixedId}`, { method: 'PATCH', body: { provision: { ...(await detailOf(id, fixedId)).provision, guidance: '人工补充的指导材料。' } } })
+    const fixed = await confirm(id, fixedId)
+    expect(fixed).toMatchObject({ code: 'ORG 9.1.2', reviewStatus: 'corrected', revised: true })
+
+    // 已确认后仍可修正（校核员发现已确认的有错时还能改），状态回到「已修正」并更新校核人时间
+    const plainId = plain.id
+    const reFixed = await $fetch<any>(`${reviewUrl(id)}/${plainId}`, { method: 'PATCH', body: { provision: { ...plain.provision, text: `${plain.provision.text} （确认后补充）` } } })
+    expect(reFixed).toMatchObject({ reviewStatus: 'corrected', revised: true, reviewer: DEMO_ACTOR })
+    expect(await statusOf(id)).toEqual({ pending: 1, confirmed: 0, corrected: 2 })
   })
 
-  it('批量确认：其余 75 条全部确认；已是「已确认 / 已修正」的 2 条逐条报出；再确认一次不重复计数（验收 3、4）', async () => {
-    const id = await ensureGoldenBatch()
-    const fixedId = (await listItem(id, 'ORG 1.1.2')).id
-    const plainId = (await listItem(id, 'ORG 1.1.3')).id
-    // 前两个用例已把 1.1.3 确认、把 1.1.2 修正并确认——它们不是待校核状态，批量确认不处理，但会逐条报出来
-    expect(await $fetch<any>(`${reviewUrl(id)}/confirm-batch`, { method: 'POST', body: {} }))
-      .toEqual({
-        confirmed: 75,
-        skipped: [
-          { id: fixedId, code: 'ORG 1.1.2', reason: '不是待校核状态' },
-          { id: plainId, code: 'ORG 1.1.3', reason: '不是待校核状态' },
-        ],
-      })
-    const ov = await $fetch<any>(reviewUrl(id))
-    expect(ov.byStatus).toEqual({ pending: 0, confirmed: 76, corrected: 1 })
-    expect(ov.items.every((i: any) => i.reviewStatus !== 'pending')).toBe(true)
+  it('批量确认：只确认待校核且可确认的条款，其余逐条报出原因；重复执行不重复计数（验收 3、4）', async () => {
+    // 全新的批次：全部确认
+    const fresh = await uploadFixture('batch-fresh')
+    expect(await $fetch<ConfirmManyResult>(`${reviewUrl(fresh)}/confirm-batch`, { method: 'POST' }))
+      .toEqual({ confirmed: 3, skipped: [] })
+    expect(await statusOf(fresh)).toEqual({ pending: 0, confirmed: 3, corrected: 0 })
+    expect(await $fetch<ConfirmManyResult>(`${reviewUrl(fresh)}/confirm-batch`, { method: 'POST' }))
+      .toEqual({ confirmed: 0, skipped: [
+        { id: expect.any(Number), code: 'ORG 9.1.1', reason: '不是待校核状态' },
+        { id: expect.any(Number), code: 'ORG 9.1.2', reason: '不是待校核状态' },
+        { id: expect.any(Number), code: 'ORG 9.1.3', reason: '不是待校核状态' },
+      ] })
 
-    const again = await $fetch<any>(`${reviewUrl(id)}/confirm-batch`, { method: 'POST', body: {} })
-    expect(again.confirmed).toBe(0)
-    expect(again.skipped).toHaveLength(77)
-    expect(again.skipped.every((s: any) => s.reason === '不是待校核状态')).toBe(true)
+    // 已有两条校核过的批次：只确认剩下的一条，另两条如实报出
+    const mixed = await uploadFixture('batch-mixed')
+    const fixedId = (await itemOf(mixed, 'ORG 9.1.2')).id
+    await $fetch(`${reviewUrl(mixed)}/${fixedId}`, { method: 'PATCH', body: { provision: { ...(await detailOf(mixed, fixedId)).provision, guidance: '人工补充。' } } })
+    await confirm(mixed, fixedId)
+    const plainId = (await itemOf(mixed, 'ORG 9.1.3')).id
+    await confirm(mixed, plainId)
+    expect(await $fetch<ConfirmManyResult>(`${reviewUrl(mixed)}/confirm-batch`, { method: 'POST' }))
+      .toEqual({ confirmed: 1, skipped: [
+        { id: fixedId, code: 'ORG 9.1.2', reason: '不是待校核状态' },
+        { id: plainId, code: 'ORG 9.1.3', reason: '不是待校核状态' },
+      ] })
+    expect(await statusOf(mixed)).toEqual({ pending: 0, confirmed: 2, corrected: 1 })
   })
 
-  it('有残余的条款：未处置不能确认；补录会真的追加到字段；忽略必须写原因；处置后才能确认（验收 2、4）', async () => {
-    // 现场构造一个批次（先放子部分标题，与真实分册一致）：一条正常，一条五选一只有 4 段（产生 4 行结构异常残余）
-    const broken = headRows('ORG 8.1.2', 'The Operator shall be checked.')
-    broken[2] = tr([tc(FIVE.slice(0, 4).map(p).join(''))])
-    const up = await uploadFile('fixture-with-residuals.docx', await buildDocx(
-      subsectionHeading('1.1', 'Management System Overview') + main(headRows('ORG 8.1.1', 'The Operator shall be fine.')) + main(broken)))
-    expect(up.status).toBe('created')
-    const id = up.batchId
-
-    // 需关注的条款置顶
+  it('有残余的条款：未处置不能确认；补录会真的追加到字段且只能做一次；忽略必须写原因；处置完才能确认（验收 2、4）', async () => {
+    const id = await uploadFixture('residual', { brokenFive: 4 }) // ORG（组织）9.1.4 的五选一只有 4 段 → 4 行结构异常残余
     const ov0 = await $fetch<any>(reviewUrl(id))
-    expect(ov0).toMatchObject({ total: 2, attentionCount: 1, openResiduals: 4 })
-    expect(ov0.byConfidence).toEqual({ ok: 1, residual: 0, structural: 1, incomplete: 0 })
-    expect(ov0.items.map((i: any) => i.code)).toEqual(['ORG 8.1.2', 'ORG 8.1.1'])
+    expect(ov0).toMatchObject({ total: 4, attentionCount: 1, openResiduals: 4, annexCount: 0 })
+    expect(ov0.byConfidence).toEqual({ ok: 3, residual: 0, structural: 1, incomplete: 0 })
+    expect(ov0.items[0]).toMatchObject({ code: 'ORG 9.1.4', needsAttention: true, confirmable: false, openResiduals: 4 })
+    expect(ov0.items.slice(1).every((i: any) => i.confirmable && !i.needsAttention)).toBe(true)
     const itemId = ov0.items[0].id
 
     // 未处置残余：单条确认与批量确认都不放行，且说明原因
-    const blocked = await $fetch(`${reviewUrl(id)}/${itemId}/confirm`, { method: 'POST', body: {} }).catch((e: unknown) => e)
+    const blocked = await confirm(id, itemId).catch((e: unknown) => e)
     expect(blocked).toMatchObject({ statusCode: 400 })
     expect(rejectReason(blocked)).toContain('还有 4 行未识别残余未处置')
-    expect(await $fetch<any>(`${reviewUrl(id)}/confirm-batch`, { method: 'POST', body: {} }))
-      .toEqual({ confirmed: 1, skipped: [{ id: itemId, code: 'ORG 8.1.2', reason: '还有 4 行未识别残余未处置' }] })
+    expect(await $fetch<ConfirmManyResult>(`${reviewUrl(id)}/confirm-batch`, { method: 'POST' }))
+      .toEqual({ confirmed: 3, skipped: [{ id: itemId, code: 'ORG 9.1.4', reason: '还有 4 行未识别残余未处置' }] })
 
-    // 校验：忽略必须写原因；补录必须指定字段
-    const noReason = await $fetch(`${reviewUrl(id)}/${itemId}/residuals`, { method: 'POST', body: { index: 0, action: 'ignored', note: '  ' } }).catch((e: unknown) => e)
-    expect(noReason).toMatchObject({ statusCode: 400 })
-    expect(rejectReason(noReason)).toContain('必须填写原因')
-    const noTarget = await $fetch(`${reviewUrl(id)}/${itemId}/residuals`, { method: 'POST', body: { index: 0, action: 'absorbed' } }).catch((e: unknown) => e)
-    expect(noTarget).toMatchObject({ statusCode: 400 })
-    expect(rejectReason(noTarget)).toContain('必须指定补到哪个字段')
+    // 校验：忽略必须写原因；补录必须指定字段；残余序号无效
+    const dispose = (body: unknown) => $fetch(`${reviewUrl(id)}/${itemId}/residuals`, { method: 'POST', body }).catch((e: unknown) => e)
+    expect(rejectReason(await dispose({ index: 0, action: 'ignored', note: '  ' }))).toContain('必须填写原因')
+    expect(rejectReason(await dispose({ index: 0, action: 'absorbed' }))).toContain('必须指定补到哪个字段')
+    expect(rejectReason(await dispose({ index: 9, action: 'ignored', note: 'x' }))).toContain('残余序号无效')
+    expect((await detailOf(id, itemId)).openResiduals).toBe(4) // 被拒绝的处置都没有生效
 
     // 补录第 1 行到「审计行动」：服务端把该行追加进当前值，状态变为已修正
     const absorbed = await $fetch<any>(`${reviewUrl(id)}/${itemId}/residuals`, { method: 'POST', body: { index: 0, action: 'absorbed', target: 'actions', note: '模板行误判' } })
@@ -272,6 +325,15 @@ describe('T3 人工校核 API（应用程序接口）端到端', () => {
     expect(absorbed.parsed.actions).toEqual(['Do the audit thing.']) // 解析原值不变
     expect(absorbed.residuals[0].disposition.note).toContain('审计行动')
 
+    // 已处置的行不能再处置：无论补录还是忽略都被拒绝，内容没有重复追加
+    const again = await dispose({ index: 0, action: 'absorbed', target: 'actions' })
+    expect(again).toMatchObject({ statusCode: 400 })
+    expect(rejectReason(again)).toContain('已经处置过')
+    expect(rejectReason(await dispose({ index: 0, action: 'ignored', note: '改主意了' }))).toContain('已经处置过')
+    const after = await detailOf(id, itemId)
+    expect(after.provision.actions).toHaveLength(2)
+    expect(after.openResiduals).toBe(3)
+
     // 其余 3 行忽略并写原因
     for (const index of [1, 2, 3]) {
       const r = await $fetch<any>(`${reviewUrl(id)}/${itemId}/residuals`, { method: 'POST', body: { index, action: 'ignored', note: '五选一模板段数异常，不影响条款内容' } })
@@ -279,25 +341,40 @@ describe('T3 人工校核 API（应用程序接口）端到端', () => {
     }
     const settled = await detailOf(id, itemId)
     expect(settled.confirmBlocker).toBeNull()
-    expect(settled.residuals.every((r: any) => r.disposition !== null)).toBe(true)
+    expect(settled.residuals.map((r: any) => r.disposition.action)).toEqual(['absorbed', 'ignored', 'ignored', 'ignored'])
 
     // 处置完毕后可以确认；因为有过补录修正，状态是「已修正」
-    const done = await $fetch<any>(`${reviewUrl(id)}/${itemId}/confirm`, { method: 'POST', body: {} })
+    const done = await confirm(id, itemId)
     expect(done).toMatchObject({ reviewStatus: 'corrected', openResiduals: 0 })
-    expect((await $fetch<any>(reviewUrl(id))).byStatus).toEqual({ pending: 0, confirmed: 1, corrected: 1 })
+    expect(await statusOf(id)).toEqual({ pending: 0, confirmed: 3, corrected: 1 })
   })
 
-  it('校验：修正值缺必填内容 → 400；残余序号无效 → 400；不存在的条款或批次 → 404', async () => {
-    const id = await ensureGoldenBatch()
-    const itemId = (await listItem(id, 'ORG 1.1.4')).id
+  it('带附件的条款：标记为含附件并进残余清单，确认前必须处置；标记随概览与详情返回', async () => {
+    const id = await uploadFixture('annex', { annex: true })
+    const ov = await $fetch<any>(reviewUrl(id))
+    expect(ov.annexCount).toBe(1)
+    expect(ov.items.map((i: any) => i.hasAnnex)).toEqual([true, false, false, false]) // 带附件的那条需关注，置顶
+    expect(ov.items[0]).toMatchObject({ code: 'ORG 9.1.4', confidence: 'residual', openResiduals: 1, confirmable: false })
+    const d = await detailOf(id, ov.items[0].id)
+    expect(d.residuals).toEqual([{ index: 0, where: '附件 · 条款主表（含图片或嵌入对象）', line: expect.stringContaining('含附件'), disposition: null }])
+    expect(d.provision).toMatchObject({ text: 'The Operator shall be checked for annex item 4.', guidance: 'Refer to the IRM.' }) // 九字段照常
+    expect(rejectReason(await confirm(id, d.id).catch((e: unknown) => e))).toContain('还有 1 行未识别残余未处置')
+    await $fetch(`${reviewUrl(id)}/${d.id}/residuals`, { method: 'POST', body: { index: 0, action: 'ignored', note: '已对照原件核对，附件不影响条款正文' } })
+    expect(await confirm(id, d.id)).toMatchObject({ reviewStatus: 'confirmed', hasAnnex: true })
+  })
+
+  it('校验：修正值缺必填内容 → 400 且不生效；不认识的标记代码不收；不存在的条款或批次 → 404', async () => {
+    const id = await uploadFixture('validate')
+    const itemId = (await itemOf(id, 'ORG 9.1.1')).id
     const bad = await $fetch(`${reviewUrl(id)}/${itemId}`, { method: 'PATCH', body: { provision: { text: '只有正文' } } }).catch((e: unknown) => e)
     expect(bad).toMatchObject({ statusCode: 400 })
     expect(rejectReason(bad)).toContain('必填内容')
-    expect((await detailOf(id, itemId)).reviewStatus).toBe('confirmed') // 被拒绝的修正没有生效
+    expect(await detailOf(id, itemId)).toMatchObject({ reviewStatus: 'pending', revised: false })
 
-    const badIndex = await $fetch(`${reviewUrl(id)}/${itemId}/residuals`, { method: 'POST', body: { index: 9, action: 'ignored', note: 'x' } }).catch((e: unknown) => e)
-    expect(badIndex).toMatchObject({ statusCode: 400 })
-    expect(rejectReason(badIndex)).toContain('残余序号无效')
+    const withBogus = await $fetch<any>(`${reviewUrl(id)}/${itemId}`, { method: 'PATCH', body: {
+      provision: { subsection: '1.1 Fixture validate', text: 'The Operator shall be checked.', nature: 'S', markers: ['[MA]', '(GM)', 'BOGUS', '<script>'] },
+    } })
+    expect(withBogus.provision.markers).toEqual(['[MA]', '(GM)'])
 
     await expect($fetch(`${reviewUrl(id)}/999999`)).rejects.toMatchObject({ statusCode: 404 })
     await expect($fetch(`${reviewUrl(id)}/999999/confirm`, { method: 'POST', body: {} })).rejects.toMatchObject({ statusCode: 404 })

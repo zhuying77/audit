@@ -94,7 +94,7 @@ def parse_main_table(tbl_xml, prov, subsection):
                 continue
             # 其他多格行：整行进残余
             for line in para_lines(row):
-                prov.residuals.append({'where': f'主表行{ri}(多格)', 'line': line[:120]})
+                prov.residuals.append({'where': f'主表行{ri}(多格)', 'line': line})
                 prov.account['residual'] += 1
             continue
 
@@ -109,7 +109,7 @@ def parse_main_table(tbl_xml, prov, subsection):
                 prov.account['skipped'] += 5
             else:
                 for x in paras:
-                    prov.residuals.append({'where': f'主表行{ri}(五选一异常{n}段)', 'line': x[:120]})
+                    prov.residuals.append({'where': f'主表行{ri}(五选一异常{n}段)', 'line': x})
                     prov.account['residual'] += 1
             body_done = True
         elif head.startswith('Auditor Comments'):
@@ -117,7 +117,7 @@ def parse_main_table(tbl_xml, prov, subsection):
                 if x.startswith('Click or tap'):
                     prov.account['skipped'] += 1
                 else:
-                    prov.residuals.append({'where': f'主表行{ri}(Comments)', 'line': x[:120]})
+                    prov.residuals.append({'where': f'主表行{ri}(Comments)', 'line': x})
                     prov.account['residual'] += 1
             prov.account['skipped'] += 1  # 标题本身
             body_done = True
@@ -132,7 +132,7 @@ def parse_main_table(tbl_xml, prov, subsection):
                         prov.actions.append(xc.lstrip(CHECKBOX).strip())
                         prov.account['stored'] += 1
                 else:
-                    prov.residuals.append({'where': f'主表行{ri}(Actions)', 'line': x[:120]})
+                    prov.residuals.append({'where': f'主表行{ri}(Actions)', 'line': x})
                     prov.account['residual'] += 1
             body_done = True
         elif head.startswith('Guidance'):
@@ -148,7 +148,7 @@ def parse_main_table(tbl_xml, prov, subsection):
             body_done = True
         else:
             for x in paras:
-                prov.residuals.append({'where': f'主表行{ri}(未识别)', 'line': x[:120]})
+                prov.residuals.append({'where': f'主表行{ri}(未识别)', 'line': x})
                 prov.account['residual'] += 1
 
     # 正文后处理：性质 + 剥标记
@@ -180,7 +180,7 @@ def parse_maturity_table(tbl_xml, prov):
         cells = re.findall(r'<w:tc>.*?</w:tc>', row, re.S)
         if len(cells) < 3:
             for x in para_lines(row):
-                prov.residuals.append({'where': f'判据表行{ri}(格数异常)', 'line': x[:120]})
+                prov.residuals.append({'where': f'判据表行{ri}(格数异常)', 'line': x})
                 prov.account['residual'] += 1
             continue
         level, seq, text = cell_text(cells[0]).strip(), cell_text(cells[1]).strip(), cell_text(cells[2]).strip()
@@ -190,7 +190,7 @@ def parse_maturity_table(tbl_xml, prov):
         if not seq:
             # 无 C 序号的行：进残余
             for x in para_lines(row):
-                prov.residuals.append({'where': f'判据表行{ri}(无序号)', 'line': x[:120]})
+                prov.residuals.append({'where': f'判据表行{ri}(无序号)', 'line': x})
                 prov.account['residual'] += 1
             continue
         if not prov.maturity['tiers']:

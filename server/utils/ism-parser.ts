@@ -46,14 +46,18 @@ export interface ParseStats {
  */
 export type ProvisionSources = Record<string, string[]>
 
-export interface ParseResult { provisions: Provision[]; sources: ProvisionSources; stats: ParseStats }
+/** 含附件（图片或嵌入对象）的条款显示编号；附件只做标记，不提取内容（设计决策 D7） */
+export type AnnexFlags = string[]
+
+export interface ParseResult { provisions: Provision[]; sources: ProvisionSources; annexes: AnnexFlags; stats: ParseStats }
 
 // ---- 文本层规则（与基准同构） ----
 const RE_CODE = /^([A-Z]{3}) (\d+\.\d+\.\d+[A-Z]?)$/
 const RE_SUBSECTION = /^(\d+\.\d+)\s+(\S.*)$/
 const RE_SEQ = /^C\d+/
 
-const MARKERS = ['[MA]', '(GM)', '►', '[SMS]', '<AC>', '[PCO]']
+/** 条款标记代码（出现在正文尾部）；校核服务用它过滤提交上来的标记 */
+export const MARKER_CODES = ['[MA]', '(GM)', '►', '[SMS]', '<AC>', '[PCO]'] as const
 const CHECKBOX = '\u2610'
 const PUA = /^[\ue000-\uf8ff]+\s*/
 
@@ -61,7 +65,7 @@ const PUA = /^[\ue000-\uf8ff]+\s*/
 const KIND_STRUCTURAL = '结构异常'
 const KIND_UNKNOWN = '未识别'
 
-// ---- XML 树层 ----
+// ---- XML（可扩展标记语言）树层 ----
 /** fast-xml-parser 的保序节点：{ '标签名': 子节点[] } 或 { '#text': '文本' } */
 type XNode = Record<string, unknown>
 const ATTRS = ':@'
@@ -70,7 +74,7 @@ const TEXT = '#text'
 const parser = new XMLParser({
   preserveOrder: true,
   ignoreAttributes: true,
-  processEntities: true, // 解码 XML 实体（&amp; → &）
+  processEntities: true, // 解码 XML（可扩展标记语言）实体（&amp; → &）
   trimValues: false,
   parseTagValue: false,
 })
@@ -119,7 +123,7 @@ function hasDescendantTag(node: XNode, tags: string[]): boolean {
 const rowsOf = (tbl: XNode) => byTag(tbl, 'w:tr')
 const cellsOf = (row: XNode | undefined) => byTag(row, 'w:tc')
 
-/** 成熟度判据懒初始化（[MA] 条款才有 Assessment Tool 段） */
+/** 成熟度判据懒初始化（[MA]（成熟度评估）条款才有 Assessment Tool 段） */
 function ensureMaturity(prov: Provision): Maturity {
   prov.maturity = prov.maturity ?? { desired: null, suitability: null, tiers: [] }
   return prov.maturity
@@ -161,7 +165,8 @@ type Resid = (kind: string, where: string, line: string) => void
 function parseMainTable(tbl: XNode, prov: Provision): void {
   const ledger = new Ledger()
   const resid: Resid = (kind, where, line) => {
-    prov.residuals.push({ where: `${kind} · ${where}`, line: line.slice(0, 120) })
+    // 残余行保留全文：人工补录时要把这一行的内容原样填进字段，不能是截断的
+    prov.residuals.push({ where: `${kind} · ${where}`, line })
     ledger.resid()
   }
   const [firstRow, ...otherRows] = rowsOf(tbl)
@@ -241,7 +246,7 @@ function parseMainTable(tbl: XNode, prov: Provision): void {
   // 正文后处理：剥离标记集（与基准一致：全文剥离）+ shall/should 判性质
   if (prov.text) {
     let joined = prov.text
-    for (const mk of MARKERS) {
+    for (const mk of MARKER_CODES) {
       if (joined.includes(mk)) {
         prov.markers.push(mk)
         joined = joined.split(mk).join(' ')
@@ -298,6 +303,7 @@ export async function parseIsmDocx(data: Buffer | Uint8Array): Promise<ParseResu
 
   const provisions: Provision[] = []
   const sources: ProvisionSources = {}
+  const annexes: AnnexFlags = []
   let subsection: string | null = null
   const stats: ParseStats = {
     tablesTotal: 0, tablesMain: 0, tablesMaturity: 0, tablesOther: 0,
@@ -332,18 +338,27 @@ export async function parseIsmDocx(data: Buffer | Uint8Array): Promise<ParseResu
     }
     parseMainTable(node, prov)
     provisions.push(prov)
-    sources[`${prov.discipline} ${prov.code}`] = paraLines(node)
+    const display = `${prov.discipline} ${prov.code}`
+    sources[display] = paraLines(node)
     stats.tablesMain += 1
     if (prov.maturity?.tiers.length) stats.tablesMaturity += 1
-    // 附件判定：只认 drawing（绘图）/imagedata（图片数据）节点；嵌套表不算附件
-    if (hasDescendantTag(node, ['w:drawing', 'v:imagedata'])) stats.annexCount += 1
+    // 附件判定：只认 drawing（绘图）/imagedata（图片数据）节点；嵌套表不算附件。
+    // 带附件的条款同时进残余清单，这样人工校核时一定会被提示到（设计决策 D7：只做引用标记，不提取内容）
+    if (hasDescendantTag(node, ['w:drawing', 'v:imagedata'])) {
+      annexes.push(display)
+      prov.residuals.push({
+        where: '附件 · 条款主表（含图片或嵌入对象）',
+        line: '该条款含附件（图片或嵌入对象），未提取内容；请对照批次原件存档核对。',
+      })
+    }
   }
 
   stats.provisionCount = provisions.length
+  stats.annexCount = annexes.length
   stats.residualCount = provisions.reduce((s, p) => s + p.residuals.length, 0)
   stats.withMa = provisions.filter((p) => p.markers.includes('[MA]')).length
   const required: (keyof Provision)[] = ['code', 'subsection', 'text', 'nature']
   const missing = provisions.reduce((s, p) => s + required.filter((f) => !p[f]).length, 0)
   stats.fillRate = provisions.length ? 1 - missing / (provisions.length * required.length) : 0
-  return { provisions, sources, stats }
+  return { provisions, sources, annexes, stats }
 }

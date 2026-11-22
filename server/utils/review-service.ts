@@ -3,9 +3,9 @@
 // 有未处置残余或必填缺失的条款不能被确认——批量确认也不会绕过这一点。
 import { and, asc, eq } from 'drizzle-orm'
 import { useDb } from '../db'
-import { importBatch, importItemResult } from '../db/schema'
+import { importItemResult } from '../db/schema'
 import { batchExists, currentProvision, DEMO_ACTOR, type Confidence } from './import-service'
-import type { Maturity, MaturityTier, Provision } from './ism-parser'
+import { MARKER_CODES, type Maturity, type MaturityTier, type Provision } from './ism-parser'
 
 export type ReviewStatus = 'pending' | 'confirmed' | 'corrected'
 export type ResidualAction = 'absorbed' | 'ignored'
@@ -60,8 +60,11 @@ export interface ReviewItemView {
   openResiduals: number
   /** 不能确认的原因；可以确认为 null */
   confirmBlocker: string | null
+  /** 条款主表含图片或嵌入对象（只标记，未提取内容） */
+  hasAnnex: boolean
 }
 
+/** 「需关注」：解析时置信不是正常，或有未处置残余——用于列表置顶与筛选 */
 const needsAttention = (v: Pick<ReviewItemView, 'confidence' | 'openResiduals'>) =>
   v.confidence !== 'ok' || v.openResiduals > 0
 
@@ -82,6 +85,7 @@ function toView(row: Row): ReviewItemView {
     confirmBlocker: openResiduals
       ? `还有 ${openResiduals} 行未识别残余未处置`
       : missing.length ? `必填内容缺失：${missing.join('、')}` : null,
+    hasAnnex: row.hasAnnex,
   }
 }
 
@@ -99,10 +103,11 @@ function loadRow(batchId: number, itemId: number): Row {
 function readView(batchId: number, itemId: number): ReviewItemView {
   return toView(loadRow(batchId, itemId))
 }
-function stamp(batchId: number, itemId: number, patch: Partial<Row>): void {
-  // Drizzle 的同步驱动里 update 是惰性查询，必须 .run() 才执行
-  useDb().update(importItemResult)
-    .set({ ...patch, reviewer: REVIEWER, reviewedAt: new Date().toISOString() })
+type Writer = ReturnType<typeof useDb> | Parameters<Parameters<ReturnType<typeof useDb>['transaction']>[0]>[0]
+/** 写入一条校核结果，并记下校核人与时间。Drizzle 的同步驱动里 update 是惰性查询，必须 .run() 才执行 */
+function recordReview(db: Writer, batchId: number, itemId: number, patch: Partial<Row>, reviewedAt = new Date().toISOString()): void {
+  db.update(importItemResult)
+    .set({ ...patch, reviewer: REVIEWER, reviewedAt })
     .where(and(eq(importItemResult.batchId, batchId), eq(importItemResult.id, itemId)))
     .run()
 }
@@ -118,6 +123,9 @@ export interface ReviewListItem {
   revised: boolean
   openResiduals: number
   needsAttention: boolean
+  /** 现在就可以被确认：待校核，且没有未处置残余、必填内容齐全。批量确认的口径以它为准 */
+  confirmable: boolean
+  hasAnnex: boolean
   textPreview: string
 }
 
@@ -129,6 +137,8 @@ export interface ReviewOverview {
   openResiduals: number
   /** 需关注的条款数（置信标记非正常，或有未处置残余） */
   attentionCount: number
+  /** 含附件（图片或嵌入对象）的条款数 */
+  annexCount: number
   /** 需关注置顶，其次待校核，再按编号顺序 */
   items: ReviewListItem[]
 }
@@ -150,10 +160,12 @@ export function getReviewOverview(batchId: number): ReviewOverview | null {
     byConfidence,
     openResiduals: views.reduce((s, v) => s + v.openResiduals, 0),
     attentionCount: views.filter(needsAttention).length,
+    annexCount: views.filter((v) => v.hasAnnex).length,
     items: sorted.map((v) => ({
       id: v.id, code: v.code, subsectionCode: v.subsectionCode, confidence: v.confidence,
       reviewStatus: v.reviewStatus, revised: v.revised, openResiduals: v.openResiduals,
-      needsAttention: needsAttention(v), textPreview: (v.provision.text ?? '').slice(0, 80),
+      needsAttention: needsAttention(v), confirmable: v.reviewStatus === 'pending' && v.confirmBlocker === null,
+      hasAnnex: v.hasAnnex, textPreview: (v.provision.text ?? '').slice(0, 80),
     })),
   }
 }
@@ -163,19 +175,12 @@ export function getReviewOverview(batchId: number): ReviewOverview | null {
 export interface ReviewItemDetail extends ReviewItemView {
   /** 条款主表内的原文段落行（含模板行），供「左源文」对照 */
   sourceLines: string[]
-  /** 批次原件存档路径；为空表示存档缺失 */
-  archivePath: string | null
 }
 
 export function getReviewItem(batchId: number, itemId: number): ReviewItemDetail | null {
   if (!batchExists(batchId)) return null
   const row = loadRow(batchId, itemId)
-  const [batch] = useDb().select().from(importBatch).where(eq(importBatch.id, batchId)).limit(1).all()
-  return {
-    ...toView(row),
-    sourceLines: JSON.parse(row.sourceJson) as string[],
-    archivePath: batch?.uploadPath || null,
-  }
+  return { ...toView(row), sourceLines: JSON.parse(row.sourceJson) as string[] }
 }
 
 // ---- 修正 ----
@@ -193,7 +198,9 @@ function readProvision(input: unknown, base: Provision): Provision {
   if (missing.length) throw new ReviewRejected(`修正值缺少必填内容：${missing.join('、')}`)
   return {
     discipline: base.discipline, subsection, code: base.code, text, nature,
-    markers: strList(o.markers), actions: strList(o.actions),
+    // 只接受解析器认识的标记代码，别的字符串不收
+    markers: strList(o.markers).filter((m): m is string => (MARKER_CODES as readonly string[]).includes(m)),
+    actions: strList(o.actions),
     guidance: str(o.guidance) || null, maturity: readMaturity(o.maturity),
     residuals: base.residuals, // 残余清单由解析产生，修正不改变它；处置走 disposeResidual
   }
@@ -221,11 +228,14 @@ function readMaturity(input: unknown): Maturity | null {
   return tiers.length || desired || suitability ? { desired, suitability, tiers } : null
 }
 
-/** 保存人工修正：覆盖当前值，解析原值保留不动；状态置为「已修正」 */
+/**
+ * 保存人工修正：覆盖当前值，解析原值保留不动；状态置为「已修正」。
+ * 已确认的条款也允许再修正（校核员发现已确认的有错时还能改），状态随之回到「已修正」并更新校核人与时间。
+ */
 export function saveRevision(batchId: number, itemId: number, input: unknown): ReviewItemView {
   const row = loadRow(batchId, itemId)
   const provision = readProvision(input, JSON.parse(row.parsedJson) as Provision)
-  stamp(batchId, itemId, {
+  recordReview(useDb(), batchId, itemId, {
     revisedJson: JSON.stringify(provision),
     subsectionCode: (provision.subsection ?? '').split(' ')[0] ?? '',
     reviewStatus: 'corrected',
@@ -263,7 +273,8 @@ function appendToField(provision: Provision, target: ResidualTarget, line: strin
 
 /**
  * 处置一行残余：补录到某个字段（服务端把该行追加进当前值），或忽略（必须写原因）。
- * 同一行重复处置时以最后一次为准。
+ * 一行残余只能处置一次：已处置的不能更改，也不能撤销（演示版没有做撤销）。
+ * 这样也保证了补录不会重复追加同一段内容。
  */
 export function disposeResidual(batchId: number, itemId: number, input: unknown): ReviewItemView {
   const row = loadRow(batchId, itemId)
@@ -272,28 +283,30 @@ export function disposeResidual(batchId: number, itemId: number, input: unknown)
   const index = Number(o.index)
   const residual = Number.isInteger(index) ? parsed.residuals[index] : undefined
   if (!residual) throw new ReviewRejected('残余序号无效')
+  const dispositions = JSON.parse(row.residualDispositionsJson) as ResidualDisposition[]
+  if (dispositions.some((d) => d.index === index)) throw new ReviewRejected('这一行残余已经处置过，不能重复处置')
+
   const note = str(o.note)
   const at = new Date().toISOString()
-  const dispositions = JSON.parse(row.residualDispositionsJson) as ResidualDisposition[]
-  const rest = dispositions.filter((d) => d.index !== index)
   const action = o.action
 
   if (action === 'absorbed') {
     const target = RESIDUAL_TARGETS.find((t) => t === o.target)
     if (!target) throw new ReviewRejected('补录时必须指定补到哪个字段')
     const { provision } = currentProvision(row)
-    stamp(batchId, itemId, {
+    recordReview(useDb(), batchId, itemId, {
       revisedJson: JSON.stringify(appendToField(provision, target, residual.line)),
       reviewStatus: 'corrected',
-      residualDispositionsJson: JSON.stringify([...rest, {
+      residualDispositionsJson: JSON.stringify([...dispositions, {
         index, action, note: `已补录到：${TARGET_LABEL[target]}${note ? `（${note}）` : ''}`, by: REVIEWER, at,
       }]),
-    })
+    }, at)
   } else if (action === 'ignored') {
     if (!note) throw new ReviewRejected('忽略残余必须填写原因')
-    stamp(batchId, itemId, {
-      residualDispositionsJson: JSON.stringify([...rest, { index, action, note, by: REVIEWER, at }]),
-    })
+    // 忽略不改动条款内容，只留下处置记录（谁、何时、为何）
+    recordReview(useDb(), batchId, itemId, {
+      residualDispositionsJson: JSON.stringify([...dispositions, { index, action, note, by: REVIEWER, at }]),
+    }, at)
   } else {
     throw new ReviewRejected('未知的处置方式')
   }
@@ -307,7 +320,7 @@ export function confirmItem(batchId: number, itemId: number): ReviewItemView {
   const row = loadRow(batchId, itemId)
   const view = toView(row)
   if (view.confirmBlocker) throw new ReviewRejected(view.confirmBlocker)
-  stamp(batchId, itemId, { reviewStatus: row.revisedJson ? 'corrected' : 'confirmed' })
+  recordReview(useDb(), batchId, itemId, { reviewStatus: row.revisedJson ? 'corrected' : 'confirmed' })
   return readView(batchId, itemId)
 }
 
@@ -317,21 +330,24 @@ export interface ConfirmManyResult {
   skipped: { id: number; code: string; reason: string }[]
 }
 
-/** 批量确认：只确认「待校核且可确认」的条款；其余逐条返回原因。不传条款编号时处理整批 */
-export function confirmMany(batchId: number, itemIds?: number[]): ConfirmManyResult | null {
+/**
+ * 批量确认整批：只确认「待校核且可确认」的条款；其余逐条返回原因。
+ * 先算好全部结论，再在一个事务里写入：要么全部生效，要么全部不生效。
+ */
+export function confirmMany(batchId: number): ConfirmManyResult | null {
   if (!batchExists(batchId)) return null
-  const all = loadRows(batchId)
-  const rows = itemIds?.length ? all.filter((r) => itemIds.includes(r.id)) : all
-  let confirmed = 0
+  const plan: { id: number; status: ReviewStatus }[] = []
   const skipped: ConfirmManyResult['skipped'] = []
-  for (const row of rows) {
+  for (const row of loadRows(batchId)) {
     const v = toView(row)
     if (v.reviewStatus !== 'pending') skipped.push({ id: v.id, code: v.code, reason: '不是待校核状态' })
     else if (v.confirmBlocker) skipped.push({ id: v.id, code: v.code, reason: v.confirmBlocker })
-    else {
-      stamp(batchId, row.id, { reviewStatus: row.revisedJson ? 'corrected' : 'confirmed' })
-      confirmed += 1
-    }
+    else plan.push({ id: v.id, status: row.revisedJson ? 'corrected' : 'confirmed' })
   }
-  return { confirmed, skipped }
+  const reviewedAt = new Date().toISOString()
+  useDb().transaction((tx) => {
+    for (const { id, status } of plan)
+      recordReview(tx, batchId, id, { reviewStatus: status }, reviewedAt)
+  })
+  return { confirmed: plan.length, skipped }
 }

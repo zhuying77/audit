@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import JSZip from 'jszip'
-import { parseIsmDocx } from '../server/utils/ism-parser'
+import { parseIsmDocx, MARKER_CODES } from '../server/utils/ism-parser'
 
 const GOLDEN_DOCX = 'materials/standards/ism-ed18-checklist/ism-org-en.docx'
 const SPIKE_JSON = JSON.parse(readFileSync('.scratch/spike-org-result.json', 'utf-8')) as any[]
@@ -24,7 +24,7 @@ describe('循环1：表格分类（解析器实测：正文顶层 80 表 = 77 �
   })
 })
 
-describe('循环2：首条 ORG 1.1.1 九字段（期望值 = spike 基准 JSON 独立真值）', () => {
+describe('循环2：首条 ORG（组织）1.1.1 九字段（期望值 = spike（原型验证）基准 JSON（JavaScript 对象表示法）独立真值）', () => {
   it('与 spike 基准首条 deep equal（含判据三档 9 条）', async () => {
     const { provisions } = await parseGolden()
     expect(provisions[0]).toEqual(SPIKE_JSON[0])
@@ -47,7 +47,7 @@ describe('循环3：全量对拍（Node 实现 vs Python spike 基准）', () =>
     expect(stats.withMa).toBe(20)
   })
 
-  it('[MA]（成熟度适用）↔ 判据逐条联动：有 [MA] 必有三档判据，有判据必有 [MA]', async () => {
+  it('[MA]（成熟度适用）↔ 判据逐条联动：有 [MA]（成熟度适用）必有三档判据，有判据必有 [MA]（成熟度适用）', async () => {
     const { provisions } = await parseGolden()
     const bad = provisions.filter((p) => {
       const hasMa = p.markers.includes('[MA]')
@@ -60,7 +60,7 @@ describe('循环3：全量对拍（Node 实现 vs Python spike 基准）', () =>
 
 // ---- 源文行：供校核台「左源文右解析值」对照 ----
 
-/** 独立于被测代码的最小 XML 实体解码（测试辅助） */
+/** 独立于被测代码的最小 XML（可扩展标记语言）实体解码（测试辅助） */
 const decodeEntities = (s: string) => s
   .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&')
 
@@ -79,7 +79,7 @@ describe('源文行（校核台对照用）', () => {
     expect(Object.keys(sources)).toEqual(provisions.map((p) => `${p.discipline} ${p.code}`))
   })
 
-  it('ORG 1.1.1 的源文行共 48 行，含模板行与嵌套小表里的内容（期望值来自首次读文件的独立段落抽取）', async () => {
+  it('ORG（组织）1.1.1 的源文行共 48 行，含模板行与嵌套小表里的内容（期望值来自首次读文件的独立段落抽取）', async () => {
     const { sources } = await parseGolden()
     const lines = sources['ORG 1.1.1']
     expect(lines).toHaveLength(48)
@@ -120,5 +120,51 @@ describe('源文行（校核台对照用）', () => {
   it('解析结果的形状不受影响：条款数组仍与基准逐条一致', async () => {
     const { provisions } = await parseGolden()
     expect(provisions).toEqual(SPIKE_JSON)
+  })
+
+  it('组织分册没有带附件的条款（与此前实测的附件数 0 一致）', async () => {
+    const { annexes, stats } = await parseGolden()
+    expect(annexes).toEqual([])
+    expect(stats.annexCount).toBe(0)
+  })
+
+  it('每条条款的解析值都能在它的原文行里找到：左源文与右解析值确实对应（全册 77 条逐字段）', async () => {
+    const { provisions, sources } = await parseGolden()
+    // 去掉行首的勾选框与私有区符号、去掉标记代码、各种空白（含不换行空格）归一成一个空格
+    const norm = (s: string) => MARKER_CODES.reduce((t, mk) => t.split(mk).join(' '), s)
+      .replace(/^[\ue000-\uf8ff\s]*☐\s*/, '').replace(/\s+/g, ' ').trim()
+    const problems: string[] = []
+    for (const p of provisions) {
+      const rawLines = sources[`${p.discipline} ${p.code}`]
+      const src = rawLines.map(norm)
+      const joinedSource = src.join(' ')
+      // 先按「原文里的某一行」找；值由多行拼成时退而按拼接后的原文找
+      const mustFind = (label: string, text: string | null | undefined) => {
+        const t = norm(text ?? '')
+        if (t && !src.some((line) => line.includes(t)) && !joinedSource.includes(t))
+          problems.push(`${p.code} ${label}：在原文行里找不到「${t.slice(0, 50)}…」`)
+      }
+      const mustBeLine = (label: string, word: string) => {
+        if (!src.includes(word)) problems.push(`${p.code} ${label}：原文行里没有独立的「${word}」`)
+      }
+      // 正文 = 条款号行之后、第一个勾选框行之前的原文行，去掉标记后拼接（位置按原始行定位，不能用归一化后的行）
+      const firstBox = rawLines.findIndex((line) => line.replace(/^[\ue000-\uf8ff\s]+/, '').startsWith('☐'))
+      if (firstBox < 2) problems.push(`${p.code} 正文：原文行里找不到其后的勾选框行`)
+      else if (norm(rawLines.slice(1, firstBox).join(' ')) !== norm(p.text ?? '')) problems.push(`${p.code} 正文：与原文行拼接结果不一致`)
+      p.actions.forEach((a, i) => mustFind(`审计行动第 ${i + 1} 项`, a))
+      ;(p.guidance ?? '').split('\n').forEach((g, i) => mustFind(`指导材料第 ${i + 1} 段`, g))
+      for (const t of p.maturity?.tiers ?? []) {
+        mustBeLine('判据档名', t.level)
+        for (const item of t.items) {
+          mustBeLine('判据序号', item.seq)
+          mustFind(`判据 ${item.seq}`, item.text)
+        }
+      }
+      if (p.maturity) {
+        mustFind('期望结果', p.maturity.desired)
+        mustFind('适用性考虑', p.maturity.suitability)
+      }
+    }
+    expect(problems).toEqual([])
   })
 })

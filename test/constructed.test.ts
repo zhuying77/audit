@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest'
 import JSZip from 'jszip'
 import { parseIsmDocx } from '../server/utils/ism-parser'
-import { FIVE, buildDocx, headRows, main, maturityRow, p, tc, tbl, tr } from './helpers/docx-fixture'
+import { FIVE, buildDocx, drawing, headRows, main, maturityRow, p, tc, tbl, tr } from './helpers/docx-fixture'
 
 const parse = async (body: string) => parseIsmDocx(await buildDocx(body))
 
@@ -91,7 +91,7 @@ describe('构造样本：规则分支（按真实版式）', () => {
     expect(prov.residuals).toEqual([{ where: '未识别 · 主表行7（Assessment Tool 栏多余内容）', line: 'Trailing note after the nested tables.' }])
   })
 
-  it('XML 实体被解码：正文与判据里的 &amp; 输出为 &', async () => {
+  it('XML（可扩展标记语言）实体被解码：正文与判据里的 &amp; 输出为 &', async () => {
     const { provisions } = await parse(main([
       ...headRows('ORG 9.9.8', 'The Operator shall keep records &amp; review them. [MA]'),
       maturityRow('Outcome &amp; text.', 'Suitability text.', [['Established', 'C1', 'Criterion &amp; one.']]),
@@ -113,6 +113,30 @@ describe('构造样本：规则分支（按真实版式）', () => {
   it('Comments 占位符包在内容控件里 → 仍被识别为占位并跳过', async () => {
     const { provisions } = await parse(main(headRows('ORG 9.9.9', 'The Operator shall test.')))
     expect(provisions[0].residuals).toHaveLength(0)
+  })
+
+  it('条款主表里含图片或嵌入对象 → 标记为含附件，并进残余清单提示人工核对；九字段照常解析', async () => {
+    const rows = headRows('ORG 9.9.10', 'The Operator shall test.')
+    rows[5] = tr([tc(p('Guidance') + p('Refer to the IRM.') + drawing())])
+    const { provisions, annexes, stats } = await parse(main(rows))
+    expect(annexes).toEqual(['ORG 9.9.10'])
+    expect(stats.annexCount).toBe(1)
+    expect(provisions[0]).toMatchObject({
+      text: 'The Operator shall test.', nature: 'S', guidance: 'Refer to the IRM.',
+      residuals: [{ where: '附件 · 条款主表（含图片或嵌入对象）', line: expect.stringContaining('含附件') }],
+    })
+  })
+
+  it('残余行保留全文，不截断（人工补录时要把这一行原样填进字段）', async () => {
+    const long = `Trailing note. ${'This sentence is part of the same residual line. '.repeat(6)}`.trim()
+    expect(long.length).toBeGreaterThan(150)
+    const header = tbl([tr([tc(p('Desired Outcome')), tc(p('Outcome text.'))]), tr([tc(p('Suitability Considerations')), tc(p('Suitability text.'))])])
+    const tiers = tbl([tr([tc(p('Established')), tc(p('C1')), tc(p('Criterion one.'))])])
+    const { provisions } = await parse(main([
+      ...headRows('ORG 9.9.11', 'The Operator shall test. [MA]'),
+      tr([tc(p('Assessment Tool') + header + tiers + p(long))]),
+    ]))
+    expect(provisions[0].residuals.map((r) => r.line)).toEqual([long])
   })
 
   it('不是 Word 文档（没有正文节点）→ 明确报错，而不是返回空结果', async () => {

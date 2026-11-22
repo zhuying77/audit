@@ -10,6 +10,7 @@ import type { Provision } from '~~/server/utils/ism-parser'
 import type { BatchDetail } from '~~/server/utils/import-service'
 import { RESIDUAL_TARGET_OPTIONS, toForm, toProvision, type ProvisionForm } from '~/utils/review-form'
 import { confidenceTag, fmtTime, markerLabel, MARKER_OPTIONS, natureLabel, reviewStatusTag } from '~/utils/standard-labels'
+import { errorReason as reason } from '~/utils/error-reason'
 
 const route = useRoute()
 useHead({ title: '标准导入 · 人工校核' })
@@ -28,11 +29,6 @@ const onlyAttention = ref(false)
 const absorbTarget = reactive<Record<number, ResidualTarget>>({})
 const ignoreNote = reactive<Record<number, string>>({})
 
-const reason = (err: unknown): string => {
-  const e = err as { data?: { message?: string; statusMessage?: string }; statusMessage?: string } | null
-  return e?.data?.message || e?.data?.statusMessage || e?.statusMessage || '操作失败，请稍后重试'
-}
-
 /** 表单相对已加载的条款是否有改动（两边都按表单形态比较） */
 const dirty = computed(() =>
   !!detail.value && !!form.value && JSON.stringify(toForm(detail.value.provision)) !== JSON.stringify(form.value))
@@ -43,30 +39,49 @@ const visibleItems = computed(() =>
 const countOf = (s: ReviewStatus) => overview.value?.byStatus[s] ?? 0
 const reviewedCount = computed(() => overview.value ? countOf('confirmed') + countOf('corrected') : 0)
 const reviewedPercent = computed(() => overview.value?.total ? Math.round((reviewedCount.value / overview.value.total) * 100) : 0)
-/** 可以被批量确认的：待校核且无需关注 */
-const batchConfirmable = computed(() =>
-  (overview.value?.items ?? []).filter((i) => i.reviewStatus === 'pending' && !i.needsAttention).length)
+/** 现在就可以被批量确认的条款数。口径由服务端给出（待校核、无未处置残余、必填内容齐全），页面不自己另算一套 */
+const batchConfirmable = computed(() => (overview.value?.items ?? []).filter((i) => i.confirmable).length)
+/** 待校核、但现在还不能被确认的条款数（有未处置残余或必填内容缺失） */
+const batchBlocked = computed(() =>
+  (overview.value?.items ?? []).filter((i) => i.reviewStatus === 'pending' && !i.confirmable).length)
 
 async function loadOverview() {
   const url: string = reviewUrl.value
   overview.value = await $fetch<ReviewOverview>(url)
 }
+
+/** 请求序号：连续切换条款时，先发出、后返回的响应不能盖掉后选的条款 */
+let loadSeq = 0
 async function loadItem(id: number) {
+  const seq = ++loadSeq
   loading.value = true
   try {
     const url: string = `${reviewUrl.value}/${id}`
-    detail.value = await $fetch<ReviewItemDetail>(url)
-    form.value = toForm(detail.value.provision)
-    for (const k of Object.keys(absorbTarget)) delete absorbTarget[Number(k)]
-    for (const k of Object.keys(ignoreNote)) delete ignoreNote[Number(k)]
+    const loaded = await $fetch<ReviewItemDetail>(url)
+    if (seq !== loadSeq) return // 已经过期：用户期间选了别的条款
+    const switched = detail.value?.id !== id
+    detail.value = loaded
+    form.value = toForm(loaded.provision)
+    // 换了条款才清空残余行的输入；同一条款刷新时保留（用户可能正在为其他行填写原因）
+    if (switched) {
+      for (const k of Object.keys(absorbTarget)) delete absorbTarget[Number(k)]
+      for (const k of Object.keys(ignoreNote)) delete ignoreNote[Number(k)]
+    }
   } finally {
-    loading.value = false
+    if (seq === loadSeq) loading.value = false
   }
 }
 async function refresh() {
   if (!detail.value) return
   const id = detail.value.id
   await Promise.all([loadItem(id), loadOverview()])
+}
+
+/** 有未保存的修正时，拦住会重置表单的操作（处置残余、批量确认），避免静默丢掉用户正在填写的内容 */
+function guardUnsaved(action: string): boolean {
+  if (!dirty.value) return false
+  ElMessage.warning(`当前条款有未保存的修正，请先保存修正，再${action}`)
+  return true
 }
 
 async function selectItem(id: number) {
@@ -122,6 +137,7 @@ async function confirmCurrent() {
 }
 
 async function absorbResidual(index: number) {
+  if (guardUnsaved('处置残余')) return
   const target = absorbTarget[index]
   if (!target) {
     ElMessage.warning('请先选择补录到哪个字段')
@@ -137,6 +153,7 @@ async function absorbResidual(index: number) {
   }
 }
 async function ignoreResidual(index: number) {
+  if (guardUnsaved('处置残余')) return
   const note = (ignoreNote[index] ?? '').trim()
   if (!note) {
     ElMessage.warning('忽略残余必须填写原因')
@@ -153,27 +170,27 @@ async function ignoreResidual(index: number) {
 }
 
 async function confirmMany() {
-  if (!overview.value) return
-  const blocked = overview.value.attentionCount
+  if (!overview.value || guardUnsaved('批量确认')) return
+  const blocked = batchBlocked.value
   try {
     await ElMessageBox.confirm(
-      `将确认 ${batchConfirmable.value} 条「待校核且无需关注」的条款。` +
-      (blocked ? `另有 ${blocked} 条需关注（有未处置残余或必填缺失），不会被确认。` : ''),
+      `将确认 ${batchConfirmable.value} 条「待校核且可以确认」的条款。` +
+      (blocked ? `另有 ${blocked} 条待校核但现在不能确认（有未处置残余或必填内容缺失），不会被确认。` : ''),
       '批量确认', { confirmButtonText: '确认', cancelButtonText: '取消' })
   } catch { return }
   try {
     const url: string = `${reviewUrl.value}/confirm-batch`
-    const r = await $fetch<ConfirmManyResult>(url, { method: 'POST', body: {} })
+    const r = await $fetch<ConfirmManyResult>(url, { method: 'POST' })
     await loadOverview()
     const real = r.skipped.filter((s) => s.reason !== '不是待校核状态')
     const done = r.skipped.length - real.length
     if (real.length) {
-      // 用结构化节点渲染结果，不拼接 HTML 字符串
+      // 用结构化节点渲染结果，不拼接 HTML（超文本标记语言）字符串
       await ElMessageBox.alert(h('div', null, [
         h('p', null, ['已确认 ', h('b', null, String(r.confirmed)), ' 条；未确认 ', h('b', null, String(real.length)), ' 条，需逐条处理：']),
         h('ul', { style: 'max-height:260px;overflow:auto;margin:6px 0;padding-left:20px' },
           real.slice(0, 12).map((s) => h('li', null, [h('b', null, `${s.code}：`), s.reason]))
-            .concat(real.length > 12 ? [h('li', { style: 'color:#909399' }, `……其余 ${real.length - 12} 条见左侧「仅看需关注」`)] : [])),
+            .concat(real.length > 12 ? [h('li', { style: 'color:#909399' }, `……其余 ${real.length - 12} 条，可在左侧把状态筛选为「待校核」查看`)] : [])),
         done ? h('p', { style: 'color:#909399;font-size:12px' }, `另有 ${done} 条此前已是「已确认 / 已修正」，未重复处理。`) : null,
       ]), '批量确认结果', { confirmButtonText: '知道了' })
     } else {
@@ -236,8 +253,8 @@ onMounted(async () => {
   }
   loading.value = true
   try {
-    const [detailUrl, batchUrl]: [string, string] = [reviewUrl.value, `/api/import/batches/${batchId.value}`]
-    const [ov, info] = await Promise.all([$fetch<ReviewOverview>(detailUrl), $fetch<BatchDetail>(batchUrl)])
+    const [overviewUrl, batchUrl]: [string, string] = [reviewUrl.value, `/api/import/batches/${batchId.value}`]
+    const [ov, info] = await Promise.all([$fetch<ReviewOverview>(overviewUrl), $fetch<BatchDetail>(batchUrl)])
     overview.value = ov
     batchInfo.value = info
     const first = ov.items[0]
@@ -284,12 +301,14 @@ onMounted(async () => {
           </span>
         </div>
         <div class="flags">
-          <el-tag v-if="overview.attentionCount" type="danger" size="small">需关注 {{ overview.attentionCount }} 条</el-tag>
+          <!-- 「未处置残余」「待校核但不能确认」是处置进度；置信标记描述的是解析时的情况，两者分开显示，避免处置完了还看着像有事没做 -->
           <el-tag v-if="overview.openResiduals" type="warning" size="small">未处置残余 {{ overview.openResiduals }} 行</el-tag>
-          <el-tag v-for="(n, c) in overview.byConfidence" :key="c" v-show="n && c !== 'ok'" :type="confidenceTag(String(c)).type" size="small">
-            {{ confidenceTag(String(c)).label }} {{ n }}
+          <el-tag v-if="batchBlocked" type="danger" size="small">待校核但现在不能确认 {{ batchBlocked }} 条</el-tag>
+          <el-tag v-if="overview.annexCount" type="info" size="small">含附件的条款 {{ overview.annexCount }} 条（未提取内容）</el-tag>
+          <el-tag v-for="(n, c) in overview.byConfidence" :key="c" v-show="n && c !== 'ok'" :type="confidenceTag(String(c)).type" size="small" effect="plain">
+            解析时置信：{{ confidenceTag(String(c)).label }} {{ n }}
           </el-tag>
-          <span v-if="!overview.attentionCount" class="muted">没有需要关注的条款。</span>
+          <span v-if="!overview.openResiduals && !batchBlocked" class="muted">没有待处理的残余，待校核的条款都可以确认。</span>
         </div>
       </el-card>
 
@@ -313,7 +332,8 @@ onMounted(async () => {
               </div>
               <div class="list-item-flags">
                 <el-tag v-if="i.confidence !== 'ok'" size="small" :type="confidenceTag(i.confidence).type">{{ confidenceTag(i.confidence).label }}</el-tag>
-                <el-tag v-if="i.openResiduals" size="small" type="warning">残余 {{ i.openResiduals }}</el-tag>
+                <el-tag v-if="i.openResiduals" size="small" type="warning">未处置残余 {{ i.openResiduals }}</el-tag>
+                <el-tag v-if="i.hasAnnex" size="small" type="info" effect="plain">有附件</el-tag>
               </div>
               <p class="list-item-text en">{{ i.textPreview }}…</p>
             </div>
@@ -328,6 +348,9 @@ onMounted(async () => {
               <b class="code">{{ detail.code }}</b>
               <el-tag size="small" :type="reviewStatusTag(detail.reviewStatus).type" class="gap">{{ reviewStatusTag(detail.reviewStatus).label }}</el-tag>
               <el-tag size="small" :type="confidenceTag(detail.confidence).type" class="gap">{{ confidenceTag(detail.confidence).label }}</el-tag>
+              <el-tooltip v-if="detail.hasAnnex" content="条款主表里有图片或嵌入对象，未提取内容；请对照批次原件存档核对" placement="bottom">
+                <el-tag size="small" type="info" effect="plain" class="gap">有附件，见原件</el-tag>
+              </el-tooltip>
               <span v-if="detail.reviewer" class="muted gap">校核人 {{ detail.reviewer }} · {{ fmtTime(detail.reviewedAt) }}</span>
             </div>
             <div>

@@ -3,6 +3,7 @@
 // 基线 = 原型「标准导入」页；按规格修正：仅收 .docx、.doc 明确拒绝、导入方式只留新版本导入
 import type { BatchDetail, BatchItemRow } from '~~/server/utils/import-service'
 import { confidenceTag, fmtTime, markerLabel, natureLabel, reviewStatusTag } from '~/utils/standard-labels'
+import { errorReason } from '~/utils/error-reason'
 
 const route = useRoute()
 useHead({ title: '标准导入' })
@@ -25,11 +26,8 @@ async function loadItems() {
   items.value = await $fetch<{ total: number; items: BatchItemRow[] }>(url)
 }
 
-/** 服务端拒绝理由在响应体里；状态行短语可能为空，只作兜底 */
-function reason(err: unknown): string {
-  const e = err as { data?: { message?: string; statusMessage?: string }; statusMessage?: string } | null
-  return e?.data?.message || e?.data?.statusMessage || e?.statusMessage || '导入失败，请稍后重试'
-}
+/** 服务端把拒绝理由放在响应体里；状态行短语可能为空，只作兜底 */
+const reason = (err: unknown) => errorReason(err, '导入失败，请稍后重试')
 
 /** 打开一个批次的解析预览（第②步） */
 async function openBatch(id: number) {

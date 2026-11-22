@@ -1,0 +1,1 @@
+ALTER TABLE `import_item_result` ADD `has_annex` integer DEFAULT false NOT NULL;
