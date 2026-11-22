@@ -37,7 +37,7 @@ describe('构造样本：规则分支', () => {
     expect(stats.residualCount).toBe(4)
   })
 
-  it('无判据条款 → maturity 为空、RP 性质、行动正常入库', async () => {
+  it('无判据条款 → maturity 为空、RP（建议措施）性质、行动正常入库', async () => {
     const { provisions } = await parseIsmDocx(
       await buildDocx(tbl(mainRows('ORG 9.9.2', 'The Operator should test.'))))
     const prov = provisions[0]
@@ -45,6 +45,13 @@ describe('构造样本：规则分支', () => {
     expect(prov.nature).toBe('RP')
     expect(prov.actions).toEqual(['Do the audit thing.'])
     expect(prov.residuals).toHaveLength(0)
+  })
+
+  it('主表出现非判据头部的多格行 → 整行进残余（多格）', async () => {
+    const rows = mainRows('ORG 9.9.5', 'The Operator shall test.')
+    rows.splice(4, 0, tr([p('Strange'), p('Two cells not a header.')])) // 非判据头部的两格行
+    const { provisions } = await parseIsmDocx(await buildDocx(tbl(rows)))
+    expect(provisions[0].residuals.some((r) => r.where.includes('多格'))).toBe(true)
   })
 
   it('判据表出现 1 格行 → 该行进残余（格数异常）', async () => {

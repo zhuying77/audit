@@ -42,7 +42,7 @@ Status: ready-for-agent
 ## Implementation Decisions
 
 - 技术栈：Nuxt + Element Plus + SQLite + Drizzle（ADR-0001/0002）；本功能为首个实施功能，含项目脚手架初始化（T0 单独工单）。
-- 解析器（Node 端）：JSZip 解压 + fast-xml-parser 遍历 OOXML 表格；规则与 Python spike 一致（对拍基准 `tools/spike_parse_org.py` 与 `.scratch/spike-org-result.json`）。
+- 解析器（Node 端）：JSZip 解压 + 与 Python spike（原型验证）同构的确定性文本层规则（正则遍历 OOXML 表格）；对拍基准 `tools/spike_parse_org.py` 与 `.scratch/spike-org-result.json`。（原措辞 fast-xml-parser 经评审更正：实现走正则以保证与基准逐条一致，XML（可扩展标记语言）解析库列为正式实现需要时再引入。）
 - 解析目标 = 九字段审计项结构（spike 原型产出的 JSON（JavaScript 对象表示法）形状）：
   - 顶层：discipline（专业）、subsection（子部分）、code（条款号）、text（正文）、nature（S 强制/RP 建议）、markers（标记数组）、actions（审计行动数组）、guidance（指导材料整段文本）、maturity（可空）。
   - maturity：desired（期望结果）、suitability（适用性考虑）、tiers[]（档名 + items[]{seq: C 序号, text}）。
@@ -52,7 +52,7 @@ Status: ready-for-agent
   3. Assessment Tool 头部是主表行 7 格 2 内的嵌套小表；三档判据是顶层兄弟表，每行 3 格 = 档名（垂直合并、空格继承上一档）+ C 序号 + 文本。
   4. 个别行动行行首带私有区字体符号（如 U+E003），判定 ☐ 前须剥离。
   5. 附件判定只认 drawing（绘图）/imagedata（图片数据）节点；嵌套表不算附件（ORG 分册实测 0 附件）。
-  6. 标记集从正文尾部剥离：[MA]、(GM)、►、[SMS]、<AC>、[PCO]；shall/should 判定性质。
+  6. 标记集从正文中剥离：[MA]、(GM)、►、[SMS]、<AC>、[PCO]；shall/should 判定性质。（实证行为为全文剥离，与 Python spike 基准一致。）
 - 数据模型（设计文档 §6）：standard_version、standard_discipline、standard_subsection、audit_item、maturity_criteria、import_batch、import_item_result；(条款号, 标准版本) 唯一键。
 - 演示边界决策 D1–D7（2026-11-22 定稿，详见设计文档 §7.1）：入库+组单都做；.doc 明确拒绝；只入库英文原文（中文空+「待翻译」）；允许带残余发布+强制确认；下线「补充当前版本」选项；解析器不拒 CAB（客舱）分册；附件只做引用标记。
 - API 契约（动词级）：导入（multipart 上传→存档+哈希+批次+解析，返回批次 id 与摘要）；批次预览（分页条款+置信标记）；逐条校核（修正/补录/确认）；发布（残余确认标志→事务写入+组单）；差异报告（重复导入比对）；条款查询（多维筛选）；PDF 交叉校验（上传→条款号清单比对报告）。
