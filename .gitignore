@@ -1,0 +1,22 @@
+# Office 临时/锁文件
+~$*
+*.tmp
+
+# 系统文件
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Node / Nuxt（src 脚手架生成后生效）
+node_modules/
+.nuxt/
+.output/
+dist/
+.env
+.env.*
+*.log
+
+# 数据库本地文件
+*.db-journal
+*.sqlite-wal
+*.sqlite-shm

@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>不符合项全流程 · 业务流程图（整改闭环模块 · 分析稿）</title>
+<style>
+:root{
+  --blue:#1f5fa8; --blue-bg:#eef4fb; --blue-line:#c5d8ef;
+  --red:#c0392b; --red-bg:#fdf0ee; --amber:#b9770e; --amber-bg:#fdf6e8;
+  --green:#2e7d32; --green-bg:#eef7ef; --gray:#6b7280; --ink:#1f2937;
+  --doc:#6d43a0; --doc-bg:#f4effb;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:"Microsoft YaHei","HarmonyOS Sans SC","Inter",system-ui,sans-serif;background:#f2f5f9;color:var(--ink);padding:24px;line-height:1.5}
+.wrap{max-width:1180px;margin:0 auto}
+h1{font-size:20px;color:var(--blue);margin-bottom:4px}
+.sub{font-size:12px;color:var(--gray);margin-bottom:18px}
+.src{font-size:11px;color:#94a3b8;display:block;margin-top:3px}
+/* 术语卡 */
+.term-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(215px,1fr));gap:8px;margin-bottom:20px}
+.term{background:#fff;border:1px solid #e2e8f0;border-radius:6px;padding:8px 10px;font-size:12px}
+.term b{color:var(--blue);font-size:12.5px}
+.term .en{color:var(--gray);font-size:11px}
+/* 阶段带 */
+.band{background:#fff;border:1px solid #d8e2ee;border-radius:8px;margin-bottom:14px;overflow:hidden}
+.band-h{display:flex;align-items:baseline;gap:10px;padding:8px 14px;background:var(--blue-bg);border-bottom:1px solid var(--blue-line)}
+.band-h .no{font-weight:700;color:var(--blue);font-size:13px}
+.band-h .t{font-weight:700;font-size:13.5px}
+.band-h .m{font-size:11px;color:var(--gray)}
+.band-b{padding:14px}
+/* 节点与箭头 */
+.row{display:flex;gap:10px;align-items:stretch}
+.col{flex:1;display:flex;flex-direction:column;gap:0;min-width:0}
+.node{background:#fff;border:1px solid #c9d6e6;border-radius:6px;padding:7px 10px;font-size:12px;position:relative}
+.node b{font-size:12.5px}
+.node.finding{border-left:4px solid var(--red);background:var(--red-bg)}
+.node.observation{border-left:4px solid var(--amber);background:var(--amber-bg)}
+.node.pass{border-left:4px solid var(--green);background:var(--green-bg)}
+.node.auto{border:1.5px dashed var(--blue);background:var(--blue-bg)}
+.node.doc{border-left:4px solid var(--doc);background:var(--doc-bg)}
+.node.sys{background:#f8fafc;border:1px solid #d7dfe9;color:#374151}
+.node.decision{border:1.5px solid #d3a625;background:#fffbf0;text-align:center}
+.arr{text-align:center;color:#8aa5c5;font-size:15px;line-height:1;padding:3px 0}
+.arr small{display:block;font-size:10px;color:var(--gray)}
+.arr.red{color:var(--red)} .arr.amber{color:var(--amber)} .arr.green{color:var(--green)}
+.tagline{font-size:11px;color:var(--gray);margin-top:2px}
+.k{display:inline-block;font-size:10.5px;border-radius:3px;padding:0 5px;margin-left:4px;vertical-align:1px}
+.k.f{background:var(--red);color:#fff}.k.o{background:var(--amber);color:#fff}.k.g{background:var(--green);color:#fff}
+.k.b{background:var(--blue);color:#fff}.k.d{background:var(--doc);color:#fff}
+.note{font-size:11px;color:var(--gray);border-top:1px dashed #e2e8f0;margin-top:10px;padding-top:6px}
+.loop{font-size:11px;color:var(--red);text-align:center;padding:2px 0}
+.warn{border:1px solid #f0c07a;background:#fff9ec;border-radius:6px;padding:7px 10px;font-size:11.5px;color:#8a6116}
+.footer{font-size:11px;color:var(--gray);padding:10px 4px;border-top:1px solid #d8e2ee;margin-top:6px}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:11.5px;color:#475569;margin-bottom:14px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+</style>
+</head>
+<body><div class="wrap">
+
+<h1>不符合项全流程 · 业务流程图</h1>
+<div class="sub">整改闭环模块 L2「不符合项处理」分析稿 ｜ 2026-11-21 ｜ 依据：ISM Ed18（ORG 2.1.7 / ism-intro）· 运行质量审计规范 R0（7.8/7.10/7.14.x/表格4）· 航空安全管理程序手册 R05-1（程序4 风险矩阵 / 程序6 定义与7.5）· 项目建设需求（模块三/模块五）</div>
+
+<div class="legend">
+  <span><i style="background:var(--red)"></i>发现项 Finding（shall 强制条款不符 / 风险≥2级）</span>
+  <span><i style="background:var(--amber)"></i>观察项 Observation（should 建议条款不符 / 风险1级）</span>
+  <span><i style="background:var(--blue)"></i>系统自动动作</span>
+  <span><i style="background:var(--doc)"></i>单据</span>
+  <span><i style="background:var(--green)"></i>符合/关闭</span>
+  <span><i style="background:#f4d67a"></i>判断</span>
+</div>
+
+<div class="term-grid">
+  <div class="term"><b>检查单</b> <span class="en">Checklist</span><br>检查项的引用集合容器，按子部分切分（计划挂单）</div>
+  <div class="term"><b>检查项</b> <span class="en">ISARP / 自制项</span><br>评估的最小单元；ISARP 型自带规范级别（shall/should）</div>
+  <div class="term"><b>五选一</b> <span class="en">仅 ISARP 型</span><br>符合 / 三种文实不符形态 / N/A（须填原因）；自制型用评估结果+问题性质</div>
+  <div class="term"><b>shall / should</b><br>强制标准（不符→发现项）/ 建议措施（不符→观察项），规范 7.14.5</div>
+  <div class="term"><b>发现项</b> <span class="en">Finding</span><br>必须走完整闭环（根因→CAP→实施→验证），ORG 2.1.7</div>
+  <div class="term"><b>观察项</b> <span class="en">Observation</span><br>必须根因分析；整改可选（3个月内）；验证后关闭、免复检</div>
+  <div class="term"><b>发现问题报告单 / 观察项报告单</b> <span class="en">≈ CAR 纠正措施报告</span><br>逐项一单，用统一编号规则（规范 7.9.4），进 CR 附件</div>
+  <div class="term"><b>整改措施计划</b> <span class="en">CAP</span><br>纠正措施+预防措施+期限；观察项最少只需其中 RCA 部分</div>
+  <div class="term"><b>RCA 根因分析</b><span class="en">Root Cause Analysis</span><br>发现项与观察项共同的必做第一步</div>
+  <div class="term"><b>现场问题确认单</b><br>被审计单位的签认关口（批次单据）：现场阶段逐级审批+权限人员签认，生效后=整改唯一依据；覆盖全部发现项与观察项</div>
+  <div class="term"><b>整改验证单</b><br>自动关联确认单，"问题—措施—验证"链路，逐级审批+电子签批</div>
+  <div class="term"><b>整改报告单</b> <span class="en">FO</span><br>整改结果综合回执；编号 YYYYMM-类型-种类-地点-序号</div>
+</div>
+
+<!-- ═══ 阶段① 检查实施 ═══ -->
+<div class="band">
+  <div class="band-h"><span class="no">阶段①</span><span class="t">检查实施 · 不符合项的诞生</span><span class="m">模块④ 检查单执行 —— 类别由判据客观决定，审计员无裁量</span></div>
+  <div class="band-b">
+    <div class="node sys" style="max-width:420px;margin:0 auto;text-align:center"><b>审计任务执行：逐检查项评估</b><span class="src">多人协作 / 离线回传 / 拍照取证（模块④）</span></div>
+    <div class="arr">▼</div>
+    <div class="row">
+      <div class="col">
+        <div class="node" style="text-align:center;border-bottom:3px solid var(--blue)"><b>路径A · ISARP 型</b>（ISM 标准项）<br><span class="tagline">五选一（规范 7.14.4(15) 三种文实形态）</span></div>
+        <div class="arr">▼</div>
+        <div class="node"><b>① Documented &amp; Implemented</b> → 符合<span class="k g">符合</span><br><span class="tagline">无事，进 CR 符合统计与覆盖台账</span></div>
+        <div class="node"><b>⑤ N/A</b> → 条件语句不满足/不从事该业务<br><span class="tagline">必须填写不适用原因（Table 1.2 / 规范 7.14.4(14)）</span></div>
+        <div class="node"><b>②③④ 三种不符形态</b>（已文件化未实施 / 已实施未文件化 / 均未）<br><span class="tagline">选项标签按条款规范级别印 Finding 或 Observation（Ed18 检查单原文）</span></div>
+        <div class="arr">▼</div>
+        <div class="node decision"><b>查条款规范级别</b>（系统查表，非人工勾选）</div>
+        <div class="arr red">▼ shall 强制标准</div>
+        <div class="node finding"><b>发现项 Finding</b><span class="k f">F</span><span class="src">ISM intro：nonconformity with a Standard → Finding → CAR</span></div>
+        <div class="arr amber" style="margin-top:6px">▼ should 建议措施</div>
+        <div class="node observation"><b>观察项 Observation</b><span class="k o">O</span><span class="src">nonconformity with a Recommended Practice → Observation → CAR</span></div>
+        <div class="node sys" style="margin-top:6px">▲ 主动实施条款：IAP 在途且有实质进展 → 可判符合<span class="src">ism-intro Active Implementation</span></div>
+      </div>
+      <div class="col">
+        <div class="node" style="text-align:center;border-bottom:3px solid var(--blue)"><b>路径B · 自制型</b>（公司内部项，含局方检查单）<br><span class="tagline">规范表格4：评估结果 + 问题性质 + 问题类型</span></div>
+        <div class="arr">▼</div>
+        <div class="node"><b>评估结果 = 符合 / 不适用</b> → 归档<span class="k g">符合</span></div>
+        <div class="node"><b>评估结果 = 不符合</b> → 触发 5×5 风险计算</div>
+        <div class="arr">▼</div>
+        <div class="node auto"><b>风险值 = L 严重度 × P 可能性</b><span class="k b">自动</span><br><span class="tagline">自动判定 + 人工调整（留痕）——需求"风险等级评估"；矩阵配置位于整改闭环·风险等级评估 L3</span></div>
+        <div class="arr">▼</div>
+        <div class="node sys">1 级（1–3，绿）</div><div class="arr amber">▼</div>
+        <div class="node observation"><b>观察项</b><span class="k o">O</span></div>
+        <div class="node sys" style="margin-top:6px">2 级（4–12，黄）</div><div class="arr red">▼</div>
+        <div class="node finding"><b>发现项 · 一般不符合</b><span class="k f">F</span></div>
+        <div class="node sys" style="margin-top:6px">3 级（15–16，橙）</div><div class="arr red">▼</div>
+        <div class="node finding"><b>发现项 · 中度不符合</b><span class="k f">F</span></div>
+        <div class="node sys" style="margin-top:6px">4 级（20–25，红）</div><div class="arr red">▼</div>
+        <div class="node finding"><b>发现项 · 严重不符合</b><span class="k f">F</span></div>
+        <div class="node sys" style="margin-top:6px">⚖ 定性校验（程序6 定义）：以往审计同级问题仍存在 → 升一档（重复升档规则）</div>
+      </div>
+      <div class="col">
+        <div class="node" style="text-align:center;border-bottom:3px solid var(--blue)"><b>路径C · 现场超范围发现</b>（经临时检查项入单）</div>
+        <div class="arr">▼</div>
+        <div class="node"><b>访谈/观察中发现超出本次检查单范围的问题</b><br><span class="tagline">► 交叉条款场景：问题属其他专业/不在本次检查单范围</span></div>
+        <div class="arr">▼</div>
+        <div class="node"><b>追加"临时检查项"入单</b>（模块②月度分解已支持）<br><span class="tagline">标记来源=临时，不计入 ISARP 覆盖率——发现项必挂检查项，不设"无条款发现"</span></div>
+        <div class="arr">▼</div>
+        <div class="node"><b>按自制型评估 + 5×5 定级 → 发现项 / 观察项</b>（同路径B判据）</div>
+      </div>
+    </div>
+    <div class="arr">▼</div>
+    <div class="node auto" style="max-width:640px;margin:0 auto;text-align:center"><b>系统自动五连</b>：① 生成唯一编号（报告单族用 YYYYMM-类型-种类-地点-序号，规范 7.9.4）② 建立关联链：审计任务←检查单实例←检查项←评估记录←发现项 ③ 风险等级计算（可人工调整留痕）④ 自动判类别（查表非人工）⑤ 路由进整改闭环台账（状态=待确认）<span class="src">需求模块三 9-11 / 模块五 1-6</span></div>
+  </div>
+</div>
+
+<!-- ═══ 阶段② 事实确认 ═══ -->
+<div class="band">
+  <div class="band-h"><span class="no">阶段②</span><span class="t">事实确认 · 《现场问题确认单》</span><span class="m">被审计单位对全部发现项的签认关口（"现场"修饰确认动作发生在现场阶段）—— 程序6 7.4(2)B：审核员与受审部门负责人共同确认事实</span></div>
+  <div class="band-b">
+    <div class="node doc" style="max-width:520px;margin:0 auto"><b>生成《现场问题确认单》</b><span class="k d">批次单据</span>（每个审计任务一张，问题记录完成后汇总生成）<br>逐项列明：不符合项描述 / 判定依据（自动带出条款正文或内部要求）/ 严重程度 / 风险等级<br><span class="tagline">覆盖台账全部发现项与观察项（含临时检查项产生的发现）；事实确认与是否整改脱钩——观察项也要认事实</span></div>
+    <div class="arr">▼</div>
+    <div class="node sys"><b>逐级审批</b>（流程可配置）→ <b>被审计单位权限人员电子签认</b>（签字与确认单绑定存档）</div>
+    <div class="arr">▼ 审批通过、签认完成
+    </div>
+    <div class="node pass" style="max-width:520px;margin:0 auto"><b>确认单生效 = 后续整改的唯一依据</b><span class="k g">生效</span><br><span class="tagline">退回 → 补充修改后重新提交审批（需求模块四 15-18 同源复用）</span></div>
+    <div class="arr">▼ 按类别分流</div>
+    <div class="row">
+      <div class="col"><div class="node finding" style="text-align:center"><b>发现项 → 完整闭环</b>（阶段③左泳道）<span class="k f">F</span></div></div>
+      <div class="col"><div class="node observation" style="text-align:center"><b>观察项 → 轻流程</b>（阶段③右泳道）<span class="k o">O</span></div></div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══ 阶段③ 处置 ═══ -->
+<div class="band">
+  <div class="band-h"><span class="no">阶段③</span><span class="t">处置 · 双泳道</span><span class="m">ORG 2.1.7 四步 = 根因识别 → 纠正措施制定 → 实施 → 有效性评估；观察项最小集 = RCA（用户已确认口径）</span></div>
+  <div class="band-b">
+    <div class="row">
+      <!-- 左泳道：发现项 -->
+      <div class="col" style="border:1px solid #ecc8c2;border-radius:6px;padding:8px;background:#fffafa">
+        <div class="node finding" style="text-align:center"><b>发现项完整闭环</b><span class="k f">F</span><span class="src">ORG 2.1.7 [MA]｜规范 7.8｜程序6 7.5</span></div>
+        <div class="arr red">▼ 1</div>
+        <div class="node"><b>根因分析</b>（责任部门填写，模板+方法指导）<br><span class="tagline">记录过程与结论 → 在线审批（意见/历史留痕）→ 可退回重新分析</span></div>
+        <div class="arr red">▼ 2</div>
+        <div class="node doc"><b>整改措施计划 CAP</b><span class="k d">计划</span><br>纠正措施 + 预防措施 + 完成期限 + 责任人<br><span class="tagline">30 天内完成整改；超期报延期计划（≤3月）｜四要求：根因深入/可行有效/举一反三/有期限</span></div>
+        <div class="arr red">▼ 3</div>
+        <div class="node"><b>整改实施</b>：责任部门执行措施<br><span class="tagline">证据上传（图片/扫描件/文档）自动关联不符合项 → 整改档案</span></div>
+        <div class="arr red">▼ 4</div>
+        <div class="node doc"><b>整改验证单</b><span class="k d">单据</span>：自动关联确认单（问题—措施—验证链路）<br><b>验证方式</b>：现场验证 ｜ 文件审核（规范 7.10 另列"监督复查"第三方式，待澄清）<br><span class="tagline">逐级流转审批 + 电子签批全留痕｜审核组长负责跟踪验证｜验证三问：按期？措施全完成？效果？</span></div>
+        <div class="node decision" style="margin-top:4px"><b>验证通过？</b></div>
+        <div class="loop">⟲ 不通过 → 退回重新整改（回到步骤 2/3，系统留痕，期限重算或延续待定）</div>
+        <div class="arr green">▼ 通过</div>
+        <div class="node pass"><b>关闭不符合项</b>（证据完备前提下）<span class="k g">关闭</span></div>
+        <div class="warn" style="margin-top:6px"><b>横切 · 逾期预警</b>：临期提醒 → 逾期自动预警 → 通知相关管理人员 → 预警级别动态调整 → 已逾期自动升级；中度/严重不符合项及时报主管领导；新危险源转《安全风险管理程序》</div>
+      </div>
+      <!-- 右泳道：观察项 -->
+      <div class="col" style="border:1px solid #ead9b8;border-radius:6px;padding:8px;background:#fffdf7">
+        <div class="node observation" style="text-align:center"><b>观察项轻流程</b><span class="k o">O</span><span class="src">程序6 定义｜规范 7.14.4(13)｜ISM intro</span></div>
+        <div class="arr amber">▼ 必做</div>
+        <div class="node"><b>根因分析 RCA</b>（必做，不可豁免）<br><span class="tagline">三个依据一致：ISM / 规范 / 程序6 均要求</span></div>
+        <div class="arr amber">▼</div>
+        <div class="node decision"><b>公司决定是否整改？</b><span class="src">被审核方可自主决定（程序6原文）</span></div>
+        <div class="arr amber">▼ 否</div>
+        <div class="node pass"><b>仅凭根因分析关闭 → 归档</b><span class="k g">关闭</span><br><span class="tagline">用户已确认：观察项允许只做根因分析即关闭（归档）</span></div>
+        <div class="arr amber" style="margin-top:6px">▼ 是</div>
+        <div class="node"><b>制定整改措施（必须填写）→ 3 个月内完成整改</b><br><span class="tagline">验证满足要求后方可关闭；关闭后不必在下次检查中复检</span></div>
+        <div class="arr amber">▼</div>
+        <div class="node doc"><b>按发现项同等方式验证关闭</b><span class="k d">验证</span><br><span class="tagline">复用左泳道步骤 3-4 的实施与验证环节（措施→证据→验证单）</span></div>
+        <div class="node decision" style="margin-top:6px"><b>升级为发现项？</b><span class="src">需求模块五功能点 6</span></div>
+        <div class="arr red">▼ 升级</div>
+        <div class="node finding"><b>同一实体提级：编号不变、类别翻转为发现项、流程要求升级</b><br><span class="tagline">→ 转入左泳道完整闭环；升级留痕（时点/发起人/理由）；重复发生场景按"重复升档"规则触发建议</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══ 阶段④ 归档 ═══ -->
+<div class="band">
+  <div class="band-h"><span class="no">阶段④</span><span class="t">关闭与归档</span><span class="m">记录保存 ≥3 年（规范 7.11.2 / 需求模块五 30-35）</span></div>
+  <div class="band-b">
+    <div class="node pass" style="max-width:480px;margin:0 auto;text-align:center"><b>归档：按年度/部门维度，全流程追溯</b><br>发现 → 确认 → 根因 → 措施 → 执行 → 验证 → 关闭，每环节留痕</div>
+    <div class="arr">▼</div>
+    <div class="row">
+      <div class="col"><div class="node doc"><b>审计报告（10 个工作日内发出）</b><br><span class="tagline">含发现项与观察项汇总；中文报告 / 英文 CR 路由按检查项来源</span></div></div>
+      <div class="col"><div class="node doc"><b>发现问题报告单 / 观察项报告单（逐项一单 ≈ CAR）</b><br><span class="tagline">编号 YYYYMM-类型-种类-地点-序号（规范 7.9.4 明确适用于此二单）</span></div></div>
+      <div class="col"><div class="node doc"><b>整改报告单 FO</b><br><span class="tagline">问题描述→L/P评估→直接原因→立即纠正→根本原因→预防措施→部门意见→措施验证</span></div></div>
+      <div class="col"><div class="node sys"><b>下游数据消费</b><br><span class="tagline">仪表盘（趋势/重复TOP10/平均关闭天数）· SMS 推送 · CR 附件 · 条款覆盖台账</span></div></div>
+    </div>
+  </div>
+</div>
+
+<div class="footer">
+<b>本图承载的用户决策（2026-11-21，L2/L3 定稿时更新）</b>：① 观察项允许只做根因分析即关闭（归档），发现项必须走完整闭环；② 《现场问题确认单》=被审计单位对全部发现项的签认单据（现场阶段确认事实），非某类问题的专属载体；③ **不设"无条款发现项"**——发现项只能由检查项评估派生，现场超范围发现经"追加临时检查项"入单（模块②已支持，不计 ISARP 覆盖率）；④ 类别判定=系统查表（ISARP 型查 shall/should，自制型查 5×5），非审计员人工定性；⑤ 5×5 矩阵配置位于整改闭环·风险等级评估 L3（从系统管理移入）；⑥ 整改任务 CAP 填报后直接进入执行（默认链无确认环节，流程可配置）；⑦ 整改归档拆两个 L3、预警独立 L3。<br>
+<b>待澄清（进澄清清单）</b>：a) 发现/观察报告单的"种类"代码（规范只给了 AR/FO 两码）；b) 验证方式需求写两种、规范 7.10 列三种（含监督复查）；c) 自制型"评估结果"枚举值（表格4样表空白）；d) 验证不通过退回后的时限处理（重算/延续）。
+</div>
+
+</div></body>
+</html>
