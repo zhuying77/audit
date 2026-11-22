@@ -8,6 +8,13 @@
       "when": 1795354442483,
       "tag": "0000_odd_rawhide_kid",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1795354909667,
+      "tag": "0001_elite_living_tribunal",
+      "breakpoints": true
     }
   ]
 }

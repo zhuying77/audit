@@ -1,6 +1,6 @@
 # T1：解析器核心（Node 端，含测试）
 
-Status: ready-for-agent
+Status: ready-for-human
 Blocked by: 00
 Spec: `.scratch/standard-import/spec.md`
 
@@ -22,3 +22,7 @@ Spec: `.scratch/standard-import/spec.md`
 - 测试文件与解析器同层；只断言输出结构与数字，不断言内部实现
 - 金样本文件路径用 materials/ 下真实文件，不复制副本
 - 对拍基准（`tools/spike_parse_org.py` 与 spike JSON）在本票期间不得修改
+
+## Comments
+
+- 2026-11-22 ZCode：tdd（测试驱动开发）四循环完成。验收记录：金样本 77 条与 `.scratch/spike-org-result.json` **逐条 deep equal（深度相等）**（含四数字 77/100%/0/0、[MA]（成熟度适用）↔判据 20 联动）；构造样本 4 分支全过（五选一异常 4 段→残余、无判据条款→RP（建议措施）性质、判据表 1 格行→格数异常残余、私有区符号行→剥离入库）。五表 schema 落地（迁移 0001）。实施中发现：构造样本误拼「一格一段」被「多格行进残余」防御规则拦下——防御行为符合设计。
