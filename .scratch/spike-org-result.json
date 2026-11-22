@@ -608,7 +608,7 @@
           "items": [
             {
               "seq": "C6",
-              "text": "The Operator is regularly and effectively monitoring identified risks and the effectiveness of risk controls &amp; mitigations."
+              "text": "The Operator is regularly and effectively monitoring identified risks and the effectiveness of risk controls & mitigations."
             },
             {
               "seq": "C7",
@@ -1136,7 +1136,7 @@
             },
             {
               "seq": "C4",
-              "text": "The manager responsible for quality assurance program has formal training or certification as a quality auditor, relevant operational &amp; auditing experience and formal training in risk management &amp; safety assurance."
+              "text": "The manager responsible for quality assurance program has formal training or certification as a quality auditor, relevant operational & auditing experience and formal training in risk management & safety assurance."
             },
             {
               "seq": "C5",
@@ -1460,7 +1460,7 @@
             },
             {
               "seq": "C10",
-              "text": "All auditors assigned to conduct auditing against the ISARPs meet IOSA Program Manual (IPM) auditor prerequisites, operational experience, certification &amp; training and audit experience."
+              "text": "All auditors assigned to conduct auditing against the ISARPs meet IOSA Program Manual (IPM) auditor prerequisites, operational experience, certification & training and audit experience."
             }
           ]
         },
@@ -1893,7 +1893,7 @@
             },
             {
               "seq": "C8",
-              "text": "Operational Managers are familiar with hazards identified within their operational areas, and actively promote &amp; encourage all operational personnel in identifying hazards to aircraft operations."
+              "text": "Operational Managers are familiar with hazards identified within their operational areas, and actively promote & encourage all operational personnel in identifying hazards to aircraft operations."
             },
             {
               "seq": "C9",
@@ -2527,7 +2527,7 @@
             },
             {
               "seq": "C8",
-              "text": "Lead accident &amp; incident investigators are independent from the area associated with the occurrence or identified hazard."
+              "text": "Lead accident & incident investigators are independent from the area associated with the occurrence or identified hazard."
             },
             {
               "seq": "C9",
@@ -2849,7 +2849,7 @@
       "Examined selected management/non-management personnel training records (focus: completion of SMS training relevant to individual involvement in the SMS).",
       "Coordinated to verify SMS training is implemented in all operational areas."
     ],
-    "guidance": "SMS training is an element of the Safety Promotion component of the SMS framework.\nWithin an operator’s organization there are personnel that perform duties that are directly or indirectly related to the safety of aircraft operations. All such personnel thus have an involvement in the operator’s SMS. This applies to management and non-management personnel in frontline operational positions and could also include others that perform certain administrative functions. The intent of this provision is for the operator to have a program that ensures personnel are trained and competent to perform their SMS duties. Such program would include training for support staff, operational personnel, managers and supervisors, senior managers and the accountable executive.\nThe content of safety training is appropriate to each individual’s involvement in the SMS and typically includes or addresses some or all of the following subject areas:\nOrganizational safety policies, goals and objectives;\nOrganizational safety roles and responsibilities related to safety;\nOrganizational SMS processes and procedures;\nBasic safety risk management principles;\nSafety reporting systems;\nHuman factors.\nRecurrent training would be offered at the option of the operator to ensure personnel maintain continuing competency in SMS duties. If offered, such training would typically focus on changes to SMS policies, processes and procedures as well as any specific safety issues relevant to the organization.\nAn operator may use various methods to verify if personnel are competent to perform their duties at the conclusion of the training. The methods used would be solely at the discretion of the operator and would typically be based on the depth and detail of the training provided. Such methods may include a combination of the following:\nIncluding knowledge checks during the training modules;\nPerforming Q&amp;A sessions at the conclusion of a module or training session;\nIncluding practical exercises with feedback;\nObserving the staff member during the performance of SMS duties;\nAdministering an oral or written test;\nRefer to the IAH for information that identifies repeats of this ORG provision in other ISM sections.\nExpanded guidance may be found in the ICAO SMM, Document 9859.",
+    "guidance": "SMS training is an element of the Safety Promotion component of the SMS framework.\nWithin an operator’s organization there are personnel that perform duties that are directly or indirectly related to the safety of aircraft operations. All such personnel thus have an involvement in the operator’s SMS. This applies to management and non-management personnel in frontline operational positions and could also include others that perform certain administrative functions. The intent of this provision is for the operator to have a program that ensures personnel are trained and competent to perform their SMS duties. Such program would include training for support staff, operational personnel, managers and supervisors, senior managers and the accountable executive.\nThe content of safety training is appropriate to each individual’s involvement in the SMS and typically includes or addresses some or all of the following subject areas:\nOrganizational safety policies, goals and objectives;\nOrganizational safety roles and responsibilities related to safety;\nOrganizational SMS processes and procedures;\nBasic safety risk management principles;\nSafety reporting systems;\nHuman factors.\nRecurrent training would be offered at the option of the operator to ensure personnel maintain continuing competency in SMS duties. If offered, such training would typically focus on changes to SMS policies, processes and procedures as well as any specific safety issues relevant to the organization.\nAn operator may use various methods to verify if personnel are competent to perform their duties at the conclusion of the training. The methods used would be solely at the discretion of the operator and would typically be based on the depth and detail of the training provided. Such methods may include a combination of the following:\nIncluding knowledge checks during the training modules;\nPerforming Q&A sessions at the conclusion of a module or training session;\nIncluding practical exercises with feedback;\nObserving the staff member during the performance of SMS duties;\nAdministering an oral or written test;\nRefer to the IAH for information that identifies repeats of this ORG provision in other ISM sections.\nExpanded guidance may be found in the ICAO SMM, Document 9859.",
     "maturity": {
       "desired": "All personnel within the organization are appropriately qualified for their role and have pertinent knowledge and skills to participate effectively within the SMS.",
       "suitability": "Scope of the training and content based on individual’s role. Methods and materials used for the delivery of the training.",
@@ -2859,7 +2859,7 @@
           "items": [
             {
               "seq": "C1",
-              "text": "All operational personnel understand their role in the Operator’s SMS and safety duties &amp; responsibilities."
+              "text": "All operational personnel understand their role in the Operator’s SMS and safety duties & responsibilities."
             },
             {
               "seq": "C2",

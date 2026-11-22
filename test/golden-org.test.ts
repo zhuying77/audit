@@ -6,14 +6,16 @@ import { parseIsmDocx } from '../server/utils/ism-parser'
 const GOLDEN_DOCX = 'materials/standards/ism-ed18-checklist/ism-org-en.docx'
 const SPIKE_JSON = JSON.parse(readFileSync('.scratch/spike-org-result.json', 'utf-8')) as any[]
 
-async function parseGolden() {
-  return parseIsmDocx(readFileSync(GOLDEN_DOCX))
-}
+/** 全文件只解析一次，各用例共用（期望值仍来自独立基准文件） */
+let golden: ReturnType<typeof parseIsmDocx> | null = null
+const parseGolden = () => (golden ??= parseIsmDocx(readFileSync(GOLDEN_DOCX)))
 
-describe('循环1：表格分类（spike 实证：100 表 = 77 主表 + 20 判据表 + 3 章节级表）', () => {
-  it('分类计数与 spike 一致', async () => {
+describe('循环1：表格分类（解析器实测：正文顶层 80 表 = 77 条款主表 + 3 章节级表，其中 20 张主表带三档判据）', () => {
+  it('分类计数与真实结构一致', async () => {
     const { stats } = await parseGolden()
-    expect(stats.tablesTotal).toBe(100)
+    // 期望值依据：以 XML（可扩展标记语言）解析器实测，正文直接子节点含 80 张表；
+    // 早期记的「100 表」是正则切分把主表内嵌的小表误计为顶层表所致
+    expect(stats.tablesTotal).toBe(80)
     expect(stats.tablesMain).toBe(77)
     expect(stats.tablesMaturity).toBe(20)
     expect(stats.tablesOther).toBe(3)

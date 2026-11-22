@@ -3,13 +3,18 @@
 
 用法：python -I tools/spike_parse_org.py <docx路径> [--first] [--json 输出路径]
 
-规则（全部经 ORG 分册实证，2026-11-22）：
+定位：**对拍基准**，不是产品代码。本脚本用正则切分表格，只求与正式实现的输出逐条一致；
+它的「判据表」切法依赖嵌套顺序（真实结构见设计文档第 2 节：判据表嵌在主表第 7 行内），
+不代表真实结构。真实结构以正式实现（XML 树遍历）为准。
+
+规则（ORG 分册实证）：
 - 文档顺序遍历段落/表格；表外段落维护「子部分」状态（行如 `1.1 Management System Overview`）
 - 主表：首行=条款号；锚点行=五选一/Auditor Comments/Auditor Actions/Guidance/两格判据头部
 - 判据表：每行 3 格 = 档名(垂直合并,空格继承) + C序号 + 文本，归属前一个主表
+- 文本解码 XML 实体（2026-11-23 与正式实现同步：首版未解码，6 条共 8 处带字面的 &amp;）
 - 平账：每格段落必须被消费(入库/点名跳过)或计入残余，不许凭空消失
 """
-import sys, re, zipfile, json
+import sys, re, zipfile, json, html
 
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 
@@ -22,7 +27,7 @@ def para_lines(fragment):
     """片段内每个 <w:p> 的拼接文本（非空行）。"""
     out = []
     for p in re.findall(r'<w:p(?:[ >].*?)?>.*?</w:p>|<w:p/>', fragment, re.S):
-        line = ''.join(re.findall(r'<w:t[^>]*>([^<]*)</w:t>', p)).strip()
+        line = html.unescape(''.join(re.findall(r'<w:t[^>]*>([^<]*)</w:t>', p))).strip()
         if line:
             out.append(line)
     return out
@@ -267,7 +272,7 @@ def main(path, show_first=False, json_out=None):
     annex = [p.code for p in provisions if p.markers and False]  # 附件在 stats.annex_tables
 
     print('================ SPIKE 报告 ================')
-    print(f'条款数: {n}（期望 77） | 主表 {stats["tables_main"]} + 判据表 {stats["tables_maturity"]} + 其他 {stats["tables_other"]} = 总表 {stats["tables_total"]}')
+    print(f'条款数: {n}（期望 77） | 主表 {stats["tables_main"]} + 判据表 {stats["tables_maturity"]} + 其他 {stats["tables_other"]} = 总表 {stats["tables_total"]}（本脚本的正则切分口径；真实顶层表数为 80，见文件头说明）')
     print(f'条款号范围: {codes[0] if codes else "-"} → {codes[-1] if codes else "-"} | 重复号: {dup or "无"}')
     print(f'必填字段完整率: {fill_rate:.1%}（编号/子部分/正文/性质）' + (f' | 缺失: {missing[:10]}' if missing else ''))
     print(f'判据联动异常: {link_bad or "无"}（有[MA]无判据 或 反之）')

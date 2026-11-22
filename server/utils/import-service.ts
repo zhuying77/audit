@@ -13,11 +13,11 @@ const uploadDir = () => process.env.UPLOAD_DIR ?? 'data/uploads'
 /** 置信标记：正常 / 有残余 / 结构异常 / 必填缺失（工单列举前三种；必填缺失对应「字段完整率」所量化的异常） */
 export type Confidence = 'ok' | 'residual' | 'structural' | 'incomplete'
 
-/** 解析器记录的结构性异常（五选一段数、格数、条款号形态），区别于一般未识别残余 */
-const STRUCTURAL_HINTS = ['五选一异常', '格数异常', '多格', '无序号', '条款号多段']
+/** 解析器把残余的类别写在位置文案的开头：结构性异常（版式不合预期）/ 未识别 */
+const KIND_STRUCTURAL = '结构异常'
 
 function confidenceOf(p: Provision): Confidence {
-  if (p.residuals.some((r) => STRUCTURAL_HINTS.some((k) => r.where.includes(k)))) return 'structural'
+  if (p.residuals.some((r) => r.where.startsWith(KIND_STRUCTURAL))) return 'structural'
   if (p.residuals.length) return 'residual'
   if (!p.text || !p.nature || !p.subsection) return 'incomplete'
   return 'ok'

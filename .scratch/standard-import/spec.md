@@ -42,21 +42,22 @@ Status: ready-for-agent
 ## Implementation Decisions
 
 - 技术栈：Nuxt + Element Plus + SQLite + Drizzle（ADR-0001/0002）；本功能为首个实施功能，含项目脚手架初始化（T0 单独工单）。
-- 解析器（Node 端）：JSZip 解压 + 与 Python spike（原型验证）同构的确定性文本层规则（正则遍历 OOXML 表格）；对拍基准 `tools/spike_parse_org.py` 与 `.scratch/spike-org-result.json`。（原措辞 fast-xml-parser 经评审更正：实现走正则以保证与基准逐条一致，XML（可扩展标记语言）解析库列为正式实现需要时再引入。）
+- 解析器（Node 端）：JSZip 解压 + fast-xml-parser 按 XML（可扩展标记语言）树遍历 OOXML（Office 开放 XML）表格（与设计文档第 3 节选型一致；2026-11-23 纠正：T1 首版曾偏离该选型改用正则切表，会把主表内嵌的小表误切为顶层表并在主表末尾有内容时丢数据）。对拍基准 `tools/spike_parse_org.py` 与 `.scratch/spike-org-result.json`（Python 基准用正则切分，只作对拍用，不代表真实结构）。
 - 解析目标 = 九字段审计项结构（spike 原型产出的 JSON（JavaScript 对象表示法）形状）：
   - 顶层：discipline（专业）、subsection（子部分）、code（条款号）、text（正文）、nature（S 强制/RP 建议）、markers（标记数组）、actions（审计行动数组）、guidance（指导材料整段文本）、maturity（可空）。
   - maturity：desired（期望结果）、suitability（适用性考虑）、tiers[]（档名 + items[]{seq: C 序号, text}）。
-- 结构规则（spike 实证，正式实现必须遵守）：
-  1. 表格分类：首行匹配「专业码+编号」= 条款主表；首行含 Established = 判据表，归属前一个主表；其余为章节级表不入库。
-  2. 主表锚点行：五选一（恰好 5 行 ☐，行数异常整块报残余）、Auditor Comments（跳过）、Auditor Actions（☐ 行剥符号入行动，剔除 Other Actions 模板行）、Guidance（整段）、两格判据头部行（格 2 为期望结果/适用性）。
-  3. Assessment Tool 头部是主表行 7 格 2 内的嵌套小表；三档判据是顶层兄弟表，每行 3 格 = 档名（垂直合并、空格继承上一档）+ C 序号 + 文本。
+- 结构规则（按解析器实测的真实结构，2026-11-23 更正；正式实现必须遵守）：
+  1. 只遍历正文（`w:body`）的直接子节点：段落用于维护「子部分」状态；顶层表格按首行分类——首行首格匹配「专业码+编号」= 条款主表，其余为章节级表（如 Applicability）不入库。ORG（组织）分册实测：顶层 80 表 = 77 主表 + 3 章节级表。
+  2. 条款主表每行只有 1 格，前 6 行依次为：条款号 / 标准正文（可多段）/ 五选一（恰好 5 段 ☐，段数异常整块报残余）/ Auditor Comments（占位符包在内容控件里，跳过）/ Auditor Actions（☐ 行剥符号入行动，剔除 Other Actions 模板行）/ Guidance（整段）。
+  3. 带成熟度评估的条款有第 7 行，仍只有 1 格，格内依次是标题段「Assessment Tool」、嵌套小表（期望结果/适用性，每行 2 格 = 标签 + 文本）、嵌套小表（三档判据，每行 3 格 = 档名（垂直合并、空格继承上一档）+ C 序号 + 文本）。平账必须覆盖到嵌套表里的每一段落。
   4. 个别行动行行首带私有区字体符号（如 U+E003），判定 ☐ 前须剥离。
   5. 附件判定只认 drawing（绘图）/imagedata（图片数据）节点；嵌套表不算附件（ORG 分册实测 0 附件）。
-  6. 标记集从正文中剥离：[MA]、(GM)、►、[SMS]、<AC>、[PCO]；shall/should 判定性质。（实证行为为全文剥离，与 Python spike 基准一致。）
+  6. 标记集从正文中剥离：[MA]、(GM)、►、[SMS]、<AC>、[PCO]；shall/should 判定性质（以正文措辞为准，用户裁定见设计文档 D8）。
+  7. 文本解码 XML 实体（`&amp;` → `&` 等），Python 基准同步解码。
 - 数据模型（设计文档 §6）：standard_version、standard_discipline、standard_subsection、audit_item、maturity_criteria、import_batch、import_item_result；(条款号, 标准版本) 唯一键。
-- 演示边界决策 D1–D7（2026-11-22 定稿，详见设计文档 §7.1）：入库+组单都做；.doc 明确拒绝；只入库英文原文（中文空+「待翻译」）；允许带残余发布+强制确认；下线「补充当前版本」选项；解析器不拒 CAB（客舱）分册；附件只做引用标记。
+- 演示边界决策 D1–D8（详见设计文档 §7.1；D1–D7 于 2026-11-22 定稿，D8 为 2026-11-22 用户裁定）：入库+组单都做；导入时只收 .docx、.doc 明确拒绝；只入库英文原文（中文空+「待翻译」）；允许带残余发布+强制确认；下线「补充当前版本」选项；解析器不拒 CAB（客舱）分册；附件只做引用标记；条款性质以正文措辞为准。
 - API 契约（动词级）：导入（multipart 上传→存档+哈希+批次+解析，返回批次 id 与摘要）；批次预览（分页条款+置信标记）；逐条校核（修正/补录/确认）；发布（残余确认标志→事务写入+组单）；差异报告（重复导入比对）；条款查询（多维筛选）；PDF 交叉校验（上传→条款号清单比对报告）。
-- 前端交互基线：原型 m3「标准导入」三步条；人工校核工作台为全新设计（原型无此形态）；「版本差异示意」演示剧本替换为「重复导入差异报告」；上传 accept 改 .docx/.pdf。
+- 前端交互基线：原型 m3「标准导入」三步条；人工校核工作台为全新设计（原型无此形态）；「版本差异示意」演示剧本替换为「重复导入差异报告」；导入时上传 accept 只 .docx（2026-11-22 用户裁定）。
 - 权限：演示版不做细分权限控制，导入/校核/发布为同一演示账号，正式版权限体系另立需求。
 
 ## Testing Decisions
