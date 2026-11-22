@@ -63,3 +63,29 @@ export const maturityCriteria = sqliteTable('maturity_criteria', {
   text: text('text').notNull(),
   sortOrder: integer('sort_order').notNull().default(0),
 })
+
+/** 导入批次（T2）：文件/哈希/版本/导入人/时间/解析统计——ITEM-07 审计留痕 */
+export const importBatch = sqliteTable('import_batch', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  fileName: text('file_name').notNull(),
+  fileHash: text('file_hash').notNull().unique(), // SHA-256（安全散列算法 256 位）
+  versionCode: text('version_code').notNull(), // Ed18R1
+  importer: text('importer').notNull().default('演示账号'),
+  importTime: text('import_time').notNull(), // ISO（国际标准组织） 8601 时间串
+  status: text('status').notNull().default('parsed'), // parsed 已解析/published 已发布
+  uploadPath: text('upload_path').notNull(), // 批次存档文件
+  statsJson: text('stats_json').notNull().default('{}'), // 四数字等解析统计
+})
+
+/** 逐条解析结果（T2 建表，T3 校核状态流转、T4 发布消费） */
+export const importItemResult = sqliteTable('import_item_result', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  batchId: integer('batch_id').notNull(),
+  code: text('code').notNull(),
+  subsectionCode: text('subsection_code').notNull(),
+  confidence: text('confidence').notNull().default('ok'), // ok 正常/residual 有残余/incomplete 必填缺失
+  parsedJson: text('parsed_json').notNull(), // 九字段解析全量（人工校核的对照原值）
+  reviewStatus: text('review_status').notNull().default('pending'), // pending 待校核/confirmed 已确认/corrected 已修正
+  reviewer: text('reviewer'),
+  reviewedAt: text('reviewed_at'),
+})

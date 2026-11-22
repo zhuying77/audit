@@ -15,6 +15,13 @@
       "when": 1795354909667,
       "tag": "0001_elite_living_tribunal",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1795356819473,
+      "tag": "0002_sparkling_spirit",
+      "breakpoints": true
     }
   ]
 }
