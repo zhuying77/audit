@@ -1,0 +1,7 @@
+html, body, #__nuxt { margin: 0; height: 100%; }
+body {
+  font-family: 'Helvetica Neue', Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-size: 14px;
+  color: #303133;
+  background: #f5f7fa;
+}

@@ -17,6 +17,8 @@ dist/
 *.log
 
 # 数据库本地文件
+data/
+*.db
 *.db-journal
 *.sqlite-wal
 *.sqlite-shm
