@@ -84,7 +84,10 @@ export const importItemResult = sqliteTable('import_item_result', {
   code: text('code').notNull(),
   subsectionCode: text('subsection_code').notNull(),
   confidence: text('confidence').notNull().default('ok'), // ok 正常/residual 有残余/structural 结构异常/incomplete 必填缺失
-  parsedJson: text('parsed_json').notNull(), // 九字段解析全量（人工校核的对照原值）
+  parsedJson: text('parsed_json').notNull(), // 解析原值：入库后不再改动（留痕，人工校核的对照原值）
+  revisedJson: text('revised_json'), // 人工修正后的完整九字段；为空 = 尚未修正
+  sourceJson: text('source_json').notNull().default('[]'), // 条款主表内的原文段落行（校核台「左源文」）
+  residualDispositionsJson: text('residual_dispositions_json').notNull().default('[]'), // 残余处置：补录到哪个字段 / 忽略及原因
   reviewStatus: text('review_status').notNull().default('pending'), // pending 待校核/confirmed 已确认/corrected 已修正
   reviewer: text('reviewer'),
   reviewedAt: text('reviewed_at'),

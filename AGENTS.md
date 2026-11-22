@@ -24,10 +24,13 @@
 
 实现与评审的文件信箱协议见 `docs/agents/multi-agent.md`（v0.1 已生效）。任何一方开工前必读。
 
-## 开发阶段入口（2026-11-22）
+## 开发阶段入口（2026-11-23）
 
-- 当前功能：标准库导入（ISM（IOSA 标准手册）Word（微软文字格式）/PDF（便携文档格式）解析）——方案见 `docs/design/standard-import-parsing-solution.md`（spike（原型验证）已跑通：77 条款/完整率 100%/残余 0，基准 `tools/spike_parse_org.py`）
-- 实施进度（2026-11-22）：spec 与 T0–T5 六票在 `.scratch/standard-import/`。T0 脚手架、T1 解析器核心、T2 受控导入与解析预览已实施并提交，状态 ready-for-human（待人工验收）；T3–T5 未开工。全量测试 16 项通过（`npm run test`；本机安装依赖须加 --legacy-peer-deps）
-- T2 有 6 项待用户裁定（D2 字面与实现的冲突、预览形态、置信标记取值、摘要数字个数、开发库坏记录处置、ORG 1.6.1 的规范级别在检查单里印错时以哪个为准），详见 `.scratch/standard-import/issues/02-import-preview.md` 的 Comments；T3 开工前宜先裁定
-- 本机开发环境注意事项（依赖安装、端到端测试隔离、开发服务器的启动与清理）见同一工单的「环境须知」
+- 当前功能：标准库导入（ISM（IOSA 标准手册）Word（微软文字格式）/PDF（便携文档格式）解析）——方案见 `docs/design/standard-import-parsing-solution.md`；解析器实测 ORG（组织）分册 77 条款 / 完整率 100% / 残余 0，对拍基准 `tools/spike_parse_org.py` 与 `.scratch/spike-org-result.json`
+- **任何一方开工前必读 `docs/agents/multi-agent.md` 与 `docs/adr/`。** T0–T3 是在未读这两者的情况下实施的，事后对照才发现实现有 5 处与已批准的决策不一致（逐条见各工单的 Comments）
+- 实施进度：spec 与 T0–T5 六票在 `.scratch/standard-import/`。T0 脚手架、T1 解析器核心、T2 受控导入与解析预览、T3 人工校核工作台已实施，状态 ready-for-human（待人工验收）；T4–T5 未开工
+- 提交前的验证命令：`npm run typecheck`（0 错误）与 `npm run test`（33 项通过；本机安装依赖须加 --legacy-peer-deps）。端到端测试与页面走查都不得触碰开发库 `data/audit.db` 与真实存档 `data/uploads`
+- 待用户裁决：ADR-0002 记载的解析选型（mammoth + cheerio）与 PDF 交叉校验范围（记为列正式版）均与设计文档、实现不一致；ADR-0001 关于服务端外部依赖的表述在当前框架版本下已不适用；以及是否改用功能分支、经 Codex 评审两轮通过后再合并——目前全部提交都直接在 main 上
+- 本功能尚未经过协议规定的 Codex 评审：评审请求在 `.scratch/standard-import/review-request.md`，触发方式见协议第 7 节
+- 本机开发环境注意事项（依赖安装、类型检查工具版本、端到端测试隔离、开发服务器的启动与清理、页面走查方式）见工单 02 与 03 的 Comments
 - 冒烟测试已完成（2026-11-22）：R01 报告在 `.scratch/smoke-test/reviews/R01-codex.md`，结论=有条件通过，SMOKE: ok（文件信箱链路验证通过）；三项修订已采纳并提交（`ab17fef`）

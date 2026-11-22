@@ -40,7 +40,13 @@ export interface ParseStats {
   withMa: number
 }
 
-export interface ParseResult { provisions: Provision[]; stats: ParseStats }
+/**
+ * 每条条款主表内的全部非空段落行（按文档顺序，含模板行与嵌套小表里的内容），
+ * 键为显示编号「专业码 条款号」。供校核台「左源文右解析值」对照，不改变条款数组的形状。
+ */
+export type ProvisionSources = Record<string, string[]>
+
+export interface ParseResult { provisions: Provision[]; sources: ProvisionSources; stats: ParseStats }
 
 // ---- 文本层规则（与基准同构） ----
 const RE_CODE = /^([A-Z]{3}) (\d+\.\d+\.\d+[A-Z]?)$/
@@ -69,12 +75,12 @@ const parser = new XMLParser({
   parseTagValue: false,
 })
 
-function tagOf(node: XNode): string {
+function tagOf(node: XNode | undefined): string {
   for (const k in node) if (k !== ATTRS) return k
   return ''
 }
 function kidsOf(node: XNode | undefined): XNode[] {
-  const value = node?.[tagOf(node ?? {})]
+  const value = node?.[tagOf(node)]
   return Array.isArray(value) ? (value as XNode[]) : []
 }
 function byTag(node: XNode | undefined, tag: string): XNode[] {
@@ -92,7 +98,8 @@ function textOf(node: XNode): string {
  * 节点范围内的非空段落文本行（按文档顺序）。
  * intoTables=false 时不进入嵌套表，用于取「格内直接段落」。
  */
-export function paraLines(scope: XNode, intoTables = true, out: string[] = []): string[] {
+function paraLines(scope: XNode | undefined, intoTables = true, out: string[] = []): string[] {
+  if (!scope) return out
   const tag = tagOf(scope)
   if (tag === 'w:p') {
     const line = textOf(scope).trim()
@@ -110,9 +117,7 @@ function hasDescendantTag(node: XNode, tags: string[]): boolean {
 }
 
 const rowsOf = (tbl: XNode) => byTag(tbl, 'w:tr')
-const cellsOf = (row: XNode) => byTag(row, 'w:tc')
-/** 格内直接段落的文本（段落以空格连接） */
-const cellText = (cell: XNode) => paraLines(cell, false).join(' ')
+const cellsOf = (row: XNode | undefined) => byTag(row, 'w:tc')
 
 /** 成熟度判据懒初始化（[MA] 条款才有 Assessment Tool 段） */
 function ensureMaturity(prov: Provision): Maturity {
@@ -150,36 +155,39 @@ class Ledger {
   }
 }
 
+type Resid = (kind: string, where: string, line: string) => void
+
 /** 主表 → 条款字段。真实版式：每行 1 格；带成熟度评估的条款第 7 行的格内嵌两张小表 */
 function parseMainTable(tbl: XNode, prov: Provision): void {
   const ledger = new Ledger()
-  const resid = (kind: string, where: string, line: string) => {
+  const resid: Resid = (kind, where, line) => {
     prov.residuals.push({ where: `${kind} · ${where}`, line: line.slice(0, 120) })
     ledger.resid()
   }
-  const rows = rowsOf(tbl)
+  const [firstRow, ...otherRows] = rowsOf(tbl)
+  if (!firstRow) return
 
-  const first = paraLines(rows[0], true)
+  const first = paraLines(firstRow, true)
   ledger.count(first.length)
   ledger.store() // 条款号（单段为正常形态）
   for (const extra of first.slice(1)) resid(KIND_STRUCTURAL, '主表行1（条款号多段）', extra)
 
   let bodyDone = false
-  for (let ri = 2; ri <= rows.length; ri++) {
-    const row = rows[ri - 1]
+  for (const [offset, row] of otherRows.entries()) {
+    const where = `主表行${offset + 2}`
     const all = paraLines(row, true)
     if (!all.length) continue
     ledger.count(all.length)
     const cells = cellsOf(row)
-    const where = `主表行${ri}`
-    if (cells.length !== 1) {
+    const cell = cells[0]
+    if (cells.length !== 1 || !cell) {
       for (const x of all) resid(KIND_STRUCTURAL, `${where}（${cells.length} 格行）`, x)
       bodyDone = true
       continue
     }
-    const cell = cells[0]
     const own = paraLines(cell, false)
-    const head = own[0]
+    const head = own[0] ?? ''
+    const [, ...rest] = own
     if (own.length) {
       if (head.startsWith(CHECKBOX) && own.every((x) => x.startsWith(CHECKBOX))) {
         // 五选一：点名跳过，必须恰好 5 段
@@ -188,14 +196,14 @@ function parseMainTable(tbl: XNode, prov: Provision): void {
         bodyDone = true
       } else if (head.startsWith('Auditor Comments')) {
         ledger.skip() // 标题
-        for (const x of own.slice(1)) {
+        for (const x of rest) {
           if (x.startsWith('Click or tap')) ledger.skip()
           else resid(KIND_UNKNOWN, `${where}（Comments 栏多余内容）`, x)
         }
         bodyDone = true
       } else if (head.startsWith('Auditor Actions')) {
         ledger.skip() // 标题
-        for (const x of own.slice(1)) {
+        for (const x of rest) {
           const xc = x.replace(PUA, '') // 剥离行首私有区符号后再判定
           if (xc.startsWith(CHECKBOX)) {
             const body = xc.slice(CHECKBOX.length).trim()
@@ -211,14 +219,14 @@ function parseMainTable(tbl: XNode, prov: Provision): void {
         bodyDone = true
       } else if (head.startsWith('Guidance')) {
         ledger.skip() // 标题
-        prov.guidance = own.slice(1).join('\n')
-        ledger.store(own.length - 1)
+        prov.guidance = rest.join('\n')
+        ledger.store(rest.length)
         bodyDone = true
       } else if (head.startsWith('Assessment Tool')) {
         ledger.skip() // 标题；成熟度内容在紧随的嵌套小表里
-        for (const x of own.slice(1)) resid(KIND_UNKNOWN, `${where}（Assessment Tool 栏多余内容）`, x)
+        for (const x of rest) resid(KIND_UNKNOWN, `${where}（Assessment Tool 栏多余内容）`, x)
         bodyDone = true
-      } else if (ri === 2 || !bodyDone) {
+      } else if (offset === 0 || !bodyDone) {
         // 正文区（条款号行之后、五选一之前），可能多段（含 (i)(ii) 子项）
         prov.text = prov.text ? `${prov.text} ${own.join(' ')}` : own.join(' ')
         ledger.store(own.length)
@@ -250,41 +258,37 @@ function parseMainTable(tbl: XNode, prov: Provision): void {
  * 主表格内嵌套的小表：判据头部（标签 | 文本）与三档判据（档名 | C 序号 | 文本，档名垂直合并、空格继承）。
  * 段落数已由外层记入账本，这里只记处置结果。
  */
-function parseNestedTable(
-  tbl: XNode,
-  prov: Provision,
-  ledger: Ledger,
-  owner: string,
-  resid: (kind: string, where: string, line: string) => void,
-): void {
+function parseNestedTable(tbl: XNode, prov: Provision, ledger: Ledger, owner: string, resid: Resid): void {
   for (const [j, row] of rowsOf(tbl).entries()) {
     const paras = paraLines(row, true)
     if (!paras.length) continue
     const cells = cellsOf(row)
-    const texts = cells.map((c) => paraLines(c, false))
+    const [label = [], body = [], third = []] = cells.map((c) => paraLines(c, false))
+    const labelText = label[0] ?? ''
     const where = `${owner} 嵌套表行${j + 1}`
-    const isHeader = cells.length === 2 && (texts[0][0]?.includes('Desired Outcome') || texts[0][0]?.startsWith('Suitability'))
-    const isCriterion = cells.length === 3 && RE_SEQ.test((texts[1][0] ?? '').trim())
+    const isHeader = cells.length === 2 && (labelText.includes('Desired Outcome') || labelText.startsWith('Suitability'))
+    const isCriterion = cells.length === 3 && RE_SEQ.test((body[0] ?? '').trim())
     if (isHeader) {
-      ledger.skip(texts[0].length)
-      ledger.store(texts[1].length)
-      if (texts[0][0]!.includes('Desired Outcome')) ensureMaturity(prov).desired = texts[1].join(' ')
-      else ensureMaturity(prov).suitability = texts[1].join(' ')
+      ledger.skip(label.length)
+      ledger.store(body.length)
+      if (labelText.includes('Desired Outcome')) ensureMaturity(prov).desired = body.join(' ')
+      else ensureMaturity(prov).suitability = body.join(' ')
     } else if (isCriterion) {
-      ledger.skip(texts[0].length + texts[1].length)
-      ledger.store(texts[2].length)
+      ledger.skip(label.length + body.length)
+      ledger.store(third.length)
       const m = ensureMaturity(prov)
-      const level = cellText(cells[0]).trim()
+      const level = label.join(' ').trim()
       if (level) m.tiers.push({ level, items: [] })
-      if (!m.tiers.length) m.tiers.push({ level: '?', items: [] })
-      m.tiers[m.tiers.length - 1].items.push({ seq: texts[1][0]!.trim(), text: cellText(cells[2]).trim() })
+      const last: MaturityTier = m.tiers.at(-1) ?? { level: '?', items: [] }
+      if (!m.tiers.length) m.tiers.push(last)
+      last.items.push({ seq: (body[0] ?? '').trim(), text: third.join(' ').trim() })
     } else {
       for (const x of paras) resid(KIND_STRUCTURAL, `${where}（${cells.length} 格）`, x)
     }
   }
 }
 
-/** 解析 docx 字节 → { 条款数组, 统计 }（导入服务边界的纯函数） */
+/** 解析 docx 字节 → { 条款数组, 源文行, 统计 }（导入服务边界的纯函数） */
 export async function parseIsmDocx(data: Buffer | Uint8Array): Promise<ParseResult> {
   const zip = await JSZip.loadAsync(data)
   const xml = await zip.file('word/document.xml')!.async('string')
@@ -293,6 +297,7 @@ export async function parseIsmDocx(data: Buffer | Uint8Array): Promise<ParseResu
   if (!body) throw new Error('不是有效的 Word 文档：缺少正文节点')
 
   const provisions: Provision[] = []
+  const sources: ProvisionSources = {}
   let subsection: string | null = null
   const stats: ParseStats = {
     tablesTotal: 0, tablesMain: 0, tablesMaturity: 0, tablesOther: 0,
@@ -304,27 +309,30 @@ export async function parseIsmDocx(data: Buffer | Uint8Array): Promise<ParseResu
     const tag = tagOf(node)
     if (tag === 'w:p') {
       for (const line of paraLines(node)) {
-        const ms = line.match(RE_SUBSECTION)
-        if (ms && line.length < 120) subsection = `${ms[1]} ${ms[2].trim()}`
+        const match = RE_SUBSECTION.exec(line)
+        const [, code, title] = match ?? []
+        if (code && title !== undefined && line.length < 120) subsection = `${code} ${title.trim()}`
       }
       continue
     }
     if (tag !== 'w:tbl') continue
 
     stats.tablesTotal += 1
-    const firstCell = cellsOf(rowsOf(node)[0] ?? {})[0]
+    const firstCell = cellsOf(rowsOf(node)[0])[0]
     const head0 = paraLines(firstCell, false)[0] ?? ''
-    const m = head0.match(RE_CODE)
-    if (!m) {
+    const matched = RE_CODE.exec(head0)
+    const [, discipline, provisionNo] = matched ?? []
+    if (!discipline || !provisionNo) {
       stats.tablesOther += 1 // 章节级表（如 Applicability）：不是条款，不入库
       continue
     }
     const prov: Provision = {
-      discipline: m[1], subsection, code: m[2], text: null, nature: null,
+      discipline, subsection, code: provisionNo, text: null, nature: null,
       markers: [], actions: [], guidance: null, maturity: null, residuals: [],
     }
     parseMainTable(node, prov)
     provisions.push(prov)
+    sources[`${prov.discipline} ${prov.code}`] = paraLines(node)
     stats.tablesMain += 1
     if (prov.maturity?.tiers.length) stats.tablesMaturity += 1
     // 附件判定：只认 drawing（绘图）/imagedata（图片数据）节点；嵌套表不算附件
@@ -337,5 +345,5 @@ export async function parseIsmDocx(data: Buffer | Uint8Array): Promise<ParseResu
   const required: (keyof Provision)[] = ['code', 'subsection', 'text', 'nature']
   const missing = provisions.reduce((s, p) => s + required.filter((f) => !p[f]).length, 0)
   stats.fillRate = provisions.length ? 1 - missing / (provisions.length * required.length) : 0
-  return { provisions, stats }
+  return { provisions, sources, stats }
 }

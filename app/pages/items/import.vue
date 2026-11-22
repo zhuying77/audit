@@ -1,53 +1,46 @@
 <script setup lang="ts">
-// 受控导入 + 解析预览（T2）：三步条第①②步；第③步人工校核与发布入库为后续步骤
+// 受控导入 + 解析预览（T2）：流程第①②步；第③步人工校核在校核工作台，第④步发布入库为后续步骤
 // 基线 = 原型「标准导入」页；按规格修正：仅收 .docx、.doc 明确拒绝、导入方式只留新版本导入
-interface Stats { provisionCount: number; fillRate: number; residualCount: number; annexCount: number; withMa: number }
-interface Subsection { code: string; title: string; count: number }
-interface Batch {
-  id: number; fileName: string; fileHash: string; versionCode: string
-  importer: string; importTime: string; status: string; uploadPath: string
-}
-interface Detail { batch: Batch; archiveExists: boolean; stats: Stats; subsections: Subsection[] }
-interface ItemRow { id: number; code: string; confidence: string; reviewStatus: string; provision: any }
+import type { BatchDetail, BatchItemRow } from '~~/server/utils/import-service'
+import { confidenceTag, fmtTime, markerLabel, natureLabel, reviewStatusTag } from '~/utils/standard-labels'
 
-/**
- * 条款标记代码的中文括注。出处：GM / MA / SMS 取自需求说明书术语表；
- * ► 取自分册原文（「在 ISM 其他专业重复出现的条款」）。没有权威定义的代码原样显示，不作解释。
- */
-const MARKER_ZH: Record<string, string> = {
-  '[MA]': '成熟度评估',
-  '(GM)': '指导材料',
-  '[SMS]': '安全管理体系',
-  '►': '跨专业重复',
-}
-const markerLabel = (m: string) => (MARKER_ZH[m] ? `${m}（${MARKER_ZH[m]}）` : m)
-
-const confidenceTag = (c: string) =>
-  c === 'ok' ? { type: 'success' as const, label: '正常' }
-  : c === 'residual' ? { type: 'warning' as const, label: '有残余' }
-  : c === 'structural' ? { type: 'danger' as const, label: '结构异常' }
-  : { type: 'danger' as const, label: '必填缺失' }
-
+const route = useRoute()
+useHead({ title: '标准导入' })
 const step = ref(1)
 const uploading = ref(false)
 const batchId = ref<number | null>(null)
-const detail = ref<Detail | null>(null)
+const detail = ref<BatchDetail | null>(null)
 const subsectionFilter = ref('')
-const items = ref<{ total: number; items: ItemRow[] }>({ total: 0, items: [] })
+const items = ref<{ total: number; items: BatchItemRow[] }>({ total: 0, items: [] })
 const page = ref(1)
-const drawer = ref<ItemRow | null>(null)
+const drawerOpen = ref(false) // 抽屉组件的开关只接受布尔值；当前查看的条款另存
+const drawer = ref<BatchItemRow | null>(null)
 const fileInput = ref<HTMLInputElement | null>(null)
 
 async function loadItems() {
   if (!batchId.value) return
-  const q = new URLSearchParams({ page: String(page.value), size: '10' })
-  if (subsectionFilter.value) q.set('subsection', subsectionFilter.value)
-  items.value = await $fetch(`/api/import/batches/${batchId.value}/items?${q}`)
+  const query = new URLSearchParams({ page: String(page.value), size: '10' })
+  if (subsectionFilter.value) query.set('subsection', subsectionFilter.value)
+  const url: string = `/api/import/batches/${batchId.value}/items?${query}`
+  items.value = await $fetch<{ total: number; items: BatchItemRow[] }>(url)
 }
 
 /** 服务端拒绝理由在响应体里；状态行短语可能为空，只作兜底 */
-const rejectReason = (err: any): string =>
-  err?.data?.message || err?.data?.statusMessage || err?.statusMessage || '导入失败，请稍后重试'
+function reason(err: unknown): string {
+  const e = err as { data?: { message?: string; statusMessage?: string }; statusMessage?: string } | null
+  return e?.data?.message || e?.data?.statusMessage || e?.statusMessage || '导入失败，请稍后重试'
+}
+
+/** 打开一个批次的解析预览（第②步） */
+async function openBatch(id: number) {
+  const detailUrl: string = `/api/import/batches/${id}`
+  detail.value = await $fetch<BatchDetail>(detailUrl)
+  batchId.value = id
+  subsectionFilter.value = ''
+  page.value = 1
+  step.value = 2
+  await loadItems()
+}
 
 async function onFile(e: Event) {
   const input = e.target as HTMLInputElement
@@ -57,26 +50,33 @@ async function onFile(e: Event) {
   try {
     const fd = new FormData()
     fd.append('file', file)
-    const res = await $fetch<any>('/api/import/upload', { method: 'POST', body: fd })
-    if (res.status === 'duplicate') {
+    const res = await $fetch<{ status: 'created' | 'duplicate'; batchId?: number; stats: BatchDetail['stats']; existing?: { id: number } }>(
+      '/api/import/upload', { method: 'POST', body: fd })
+    if (res.status === 'duplicate' && res.existing) {
       ElMessage.warning(`该文件已导入过（批次 ${res.existing.id}），不会重复建批。已为你打开该批次。`)
-      batchId.value = res.existing.id
-    } else {
-      batchId.value = res.batchId
+      await openBatch(res.existing.id)
+    } else if (res.batchId !== undefined) {
+      await openBatch(res.batchId)
       ElMessage.success(`解析完成：${res.stats.provisionCount} 条条款`)
     }
-    detail.value = await $fetch(`/api/import/batches/${batchId.value}`)
-    subsectionFilter.value = ''
-    page.value = 1
-    step.value = 2
-    await loadItems()
-  } catch (err: any) {
-    ElMessage.error(rejectReason(err))
+  } catch (err) {
+    ElMessage.error(reason(err))
   } finally {
     uploading.value = false
     input.value = '' // 允许再次选择同一个文件
   }
 }
+
+// 从校核工作台返回时带批次号，直接打开该批次的预览
+onMounted(async () => {
+  const id = Number(route.query.batch)
+  if (!Number.isInteger(id) || id <= 0) return
+  try {
+    await openBatch(id)
+  } catch (err) {
+    ElMessage.error(reason(err))
+  }
+})
 
 watch([subsectionFilter, page], loadItems)
 
@@ -88,24 +88,19 @@ function backToUpload() {
   items.value = { total: 0, items: [] }
   subsectionFilter.value = ''
   page.value = 1
+  drawerOpen.value = false
   drawer.value = null
 }
 
 const fmtRate = (r: number) => `${(r * 100).toFixed(0)}%`
-const fmtTime = (t: string) => t.slice(0, 19).replace('T', ' ')
-const natureLabel = (n: string | null) => (n === 'S' ? '强制（shall）' : n === 'RP' ? '建议（should）' : '未判定')
-const criterionCount = (m: any) => m?.tiers?.reduce((s: number, t: any) => s + t.items.length, 0) ?? 0
+const criterionCount = (m: BatchItemRow['provision']['maturity']) =>
+  m?.tiers.reduce((s, t) => s + t.items.length, 0) ?? 0
 </script>
 
 <template>
   <div>
     <h2>标准导入</h2>
-    <!-- 组件的当前步索引从 0 起算；step 为 1 起算的步号 -->
-    <el-steps :active="step - 1" finish-status="success" class="steps">
-      <el-step title="① 受控导入" description="上传 Word 分册（.docx）" />
-      <el-step title="② 解析预览" description="四数字与逐条核对" />
-      <el-step title="③ 确认入库" description="人工校核后发布" />
-    </el-steps>
+    <ImportSteps :step="step" />
 
     <div v-if="step === 1">
       <div class="form-row">
@@ -136,6 +131,12 @@ const criterionCount = (m: any) => m?.tiers?.reduce((s: number, t: any) => s + t
         · 文件散列 {{ detail.batch.fileHash.slice(0, 12) }}…
         <el-button size="small" link type="primary" @click="backToUpload">返回上一步，重新选择文件</el-button>
       </p>
+      <div class="next-step">
+        <el-button type="primary" @click="navigateTo({ path: '/items/import-review', query: { batch: detail.batch.id } })">
+          进入人工校核
+        </el-button>
+        <span class="muted">下一步：逐条对照原文修正、处置未识别残余并确认，然后才能发布入库。</span>
+      </div>
       <el-alert v-if="!detail.archiveExists" type="error" :closable="false" class="archive-alert"
         title="该批次的原件存档缺失：记录中没有存档路径，或存档文件已不在。引用原件前请重新导入。" />
       <p v-else class="muted archive-ok">原件存档在位。</p>
@@ -148,15 +149,15 @@ const criterionCount = (m: any) => m?.tiers?.reduce((s: number, t: any) => s + t
         <span class="muted">当前显示 {{ items.total }} 条，共 {{ detail.subsections.length }} 个子部分</span>
       </div>
 
-      <el-table :data="items.items" border @row-click="(r: ItemRow) => (drawer = r)">
+      <el-table :data="items.items" border @row-click="(r: BatchItemRow) => { drawer = r; drawerOpen = true }">
         <el-table-column prop="code" label="条款编号" width="130" />
         <el-table-column label="标准要求（英文原文）">
           <template #default="{ row }">{{ row.provision.text?.slice(0, 120) }}…</template>
         </el-table-column>
-        <el-table-column label="性质" width="120">
+        <el-table-column label="性质" width="90">
           <template #default="{ row }">
             <el-tag size="small" :type="row.provision.nature === 'S' ? 'danger' : 'info'">
-              {{ row.provision.nature === 'S' ? '强制' : '建议' }}
+              {{ row.provision.nature === 'S' ? '强制' : row.provision.nature === 'RP' ? '建议' : '未判定' }}
             </el-tag>
           </template>
         </el-table-column>
@@ -168,10 +169,15 @@ const criterionCount = (m: any) => m?.tiers?.reduce((s: number, t: any) => s + t
             <el-tag size="small" :type="confidenceTag(row.confidence).type">{{ confidenceTag(row.confidence).label }}</el-tag>
           </template>
         </el-table-column>
+        <el-table-column label="校核" width="90">
+          <template #default="{ row }">
+            <el-tag size="small" effect="plain" :type="reviewStatusTag(row.reviewStatus).type">{{ reviewStatusTag(row.reviewStatus).label }}</el-tag>
+          </template>
+        </el-table-column>
       </el-table>
       <el-pagination v-model:current-page="page" :page-size="10" :total="items.total" layout="prev, pager, next" class="pager" />
 
-      <el-drawer v-model="drawer" :title="drawer?.code" size="52%">
+      <el-drawer v-model="drawerOpen" :title="drawer?.code" size="52%">
         <template v-if="drawer">
           <el-descriptions :column="1" border size="small" class="desc">
             <el-descriptions-item label="子部分">{{ drawer.provision.subsection }}</el-descriptions-item>
@@ -222,7 +228,7 @@ const criterionCount = (m: any) => m?.tiers?.reduce((s: number, t: any) => s + t
 </template>
 
 <style scoped>
-.steps { margin-bottom: 24px; }
+.next-step { display: flex; align-items: center; gap: 12px; margin: 10px 0 4px; }
 .form-row { display: flex; gap: 16px; margin-bottom: 16px; }
 .field { flex: 1; max-width: 320px; }
 .field label { display: block; font-size: 12px; color: #909399; margin-bottom: 4px; }

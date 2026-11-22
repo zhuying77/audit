@@ -1,12 +1,13 @@
-// Nuxt 配置。三项依据 ADR-0001（架构决策记录，演示期技术选型）：
+// Nuxt 配置。依据 ADR-0001（架构决策记录，演示期技术选型）：
 // - 演示用 SPA（单页应用）形态
-// - better-sqlite3 是原生模块，声明为服务端外部依赖
 // - 主题色对齐原型（原型主色 #006da6）
+// - better-sqlite3 为原生模块：ADR 写「需声明为服务端外部依赖，脚手架时按实际版本验证」。
+//   2026-11-23 按 Nuxt 4.5.2 验证的结论：配置项 serverExternalPackages 已不存在（nitro 层也不再从本文件传入），
+//   无需声明——端到端测试走的是真实生产构建，不声明也能正常使用。
 export default defineNuxtConfig({
   compatibilityDate: '2025-07-15',
   devtools: { enabled: false },
   ssr: false,
-  serverExternalPackages: ['better-sqlite3'],
   modules: ['@element-plus/nuxt'],
   css: ['~/assets/css/main.css'],
 })

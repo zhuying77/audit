@@ -4,44 +4,9 @@
 import { describe, expect, it } from 'vitest'
 import JSZip from 'jszip'
 import { parseIsmDocx } from '../server/utils/ism-parser'
-
-const p = (text: string) => `<w:p><w:r><w:t xml:space="preserve">${text}</w:t></w:r></w:p>`
-const tc = (inner: string) => `<w:tc><w:tcPr/>${inner}</w:tc>`
-const tr = (cells: string[]) => `<w:tr>${cells.join('')}</w:tr>`
-const tbl = (rows: string[]) => `<w:tbl><w:tblPr/><w:tblGrid/>${rows.join('')}</w:tbl>`
-const FIVE = ['☐ Documented and Implemented (Conformity)', '☐ Documented not Implemented (Finding)',
-  '☐ Implemented not Documented (Finding)', '☐ Not Documented not Implemented (Finding)', '☐ N/A']
-
-/** 前 6 行：条款号 / 正文 / 五选一 / Comments（占位符包在内容控件里，与真实版式一致）/ Actions / Guidance */
-function headRows(code: string, bodyText: string) {
-  return [
-    tr([tc(p(code))]),
-    tr([tc(p(bodyText))]),
-    tr([tc(FIVE.map(p).join(''))]),
-    tr([tc(p('Auditor Comments') + '<w:sdt><w:sdtPr/><w:sdtContent>' + p('Click or tap here to enter text.') + '</w:sdtContent></w:sdt>')]),
-    tr([tc(p('Auditor Actions') + p('☐ Do the audit thing.'))]),
-    tr([tc(p('Guidance') + p('Refer to the IRM.'))]),
-  ]
-}
-/** 第 7 行：标题段 + 嵌套小表（期望结果/适用性）+ 嵌套小表（三档判据） */
-function maturityRow(desired: string, suitability: string, criteria: [string, string, string][] = [['Established', 'C1', 'Criterion one.']]) {
-  const header = tbl([
-    tr([tc(p('Desired Outcome')), tc(p(desired))]),
-    tr([tc(p('Suitability Considerations')), tc(p(suitability))]),
-  ])
-  const tiers = tbl(criteria.map(([level, seq, text]) => tr([tc(level ? p(level) : ''), tc(p(seq)), tc(p(text))])))
-  return tr([tc(p('Assessment Tool') + header + tiers + p(''))])
-}
-
-async function buildDocx(body: string) {
-  const zip = new JSZip()
-  zip.file('word/document.xml',
-    `<?xml version="1.0" encoding="UTF-8"?><w:document><w:body>${body}<w:sectPr/></w:body></w:document>`)
-  return zip.generateAsync({ type: 'nodebuffer' })
-}
+import { FIVE, buildDocx, headRows, main, maturityRow, p, tc, tbl, tr } from './helpers/docx-fixture'
 
 const parse = async (body: string) => parseIsmDocx(await buildDocx(body))
-const main = (rows: string[]) => tbl([...rows])
 
 describe('构造样本：规则分支（按真实版式）', () => {
   it('带成熟度评估的条款：期望结果、适用性、三档判据全部取自第 7 行内的嵌套小表', async () => {

@@ -39,9 +39,11 @@ export interface UploadOutcome {
 
 export const sha256Hex = (data: Buffer | Uint8Array) => createHash('sha256').update(data).digest('hex')
 
+/** 演示版的操作人（导入人、校核人）由服务端给定，不取自客户端——它们是审计留痕字段（ITEM-07） */
+export const DEMO_ACTOR = '演示账号'
+
 /**
  * 受控导入一个 docx 分册：校验 → 查重 → 解析 → 存档 → 批次与逐条结果（事务）。
- * 导入人与目标版本由服务端指定，不取自客户端表单——它们是审计留痕字段（ITEM-07）。
  */
 export async function importDocx(
   fileName: string,
@@ -49,7 +51,7 @@ export async function importDocx(
   options: { versionCode?: string; importer?: string } = {},
 ): Promise<UploadOutcome> {
   const versionCode = options.versionCode ?? 'Ed18R1'
-  const importer = options.importer ?? '演示账号'
+  const importer = options.importer ?? DEMO_ACTOR
 
   const ext = fileName.toLowerCase().split('.').pop()
   if (ext === 'doc')
@@ -68,7 +70,7 @@ export async function importDocx(
       existing: { id: existing.id, fileName: existing.fileName, importTime: existing.importTime, importer: existing.importer },
     }
 
-  const { provisions, stats } = await parseIsmDocx(data)
+  const { provisions, sources, stats } = await parseIsmDocx(data)
   if (!provisions.length)
     throw new ImportRejected('未在该文件中识别到条款结构（主表），请确认上传的是 ISM（IOSA 标准手册）专业分册')
 
@@ -88,12 +90,14 @@ export async function importDocx(
       }).run()
       const id = Number(ins.lastInsertRowid)
       for (const p of provisions) {
+        const display = `${p.discipline} ${p.code}` // 显示编号，如 ORG（组织专业）1.1.1
         tx.insert(importItemResult).values({
           batchId: id,
-          code: `${p.discipline} ${p.code}`, // 显示编号，如 ORG（组织专业）1.1.1
+          code: display,
           subsectionCode: p.subsection?.split(' ')[0] ?? '',
           confidence: confidenceOf(p),
           parsedJson: JSON.stringify(p),
+          sourceJson: JSON.stringify(sources[display] ?? []), // 条款主表内的原文段落行，供校核台对照
         }).run()
       }
       return id
@@ -142,7 +146,17 @@ export interface BatchItemRow {
   code: string
   confidence: Confidence
   reviewStatus: string
+  /** 当前值：有人工修正取修正值，否则取解析原值 */
   provision: Provision
+  revised: boolean
+}
+
+/** 条目的当前值与「是否已修正」；解析原值始终保留在 parsedJson 里不动 */
+export function currentProvision(row: { parsedJson: string; revisedJson: string | null })
+  : { provision: Provision; revised: boolean } {
+  return row.revisedJson
+    ? { provision: JSON.parse(row.revisedJson) as Provision, revised: true }
+    : { provision: JSON.parse(row.parsedJson) as Provision, revised: false }
 }
 
 export function batchExists(batchId: number): boolean {
@@ -171,7 +185,7 @@ export function listBatchItems(batchId: number, subsectionCode?: string, rawPage
     total: rows.length,
     items: rows.slice(start, start + size).map((r) => ({
       id: r.id, code: r.code, confidence: r.confidence as Confidence, reviewStatus: r.reviewStatus,
-      provision: JSON.parse(r.parsedJson) as Provision,
+      ...currentProvision(r),
     })),
   }
 }

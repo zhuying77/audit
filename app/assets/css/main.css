@@ -1,6 +1,7 @@
 /* 主题色：取自原型的主色 #006da6（ADR-0001「主题色设邮航蓝」）。
-   派生色按 Element Plus 的规则与白色/黑色混合得到，为近似值。 */
-:root {
+   派生色按 Element Plus 的规则与白色/黑色混合得到，为近似值。
+   选择器写成 html:root：组件库自己的变量定义用的是 :root 且在本文件之后加载，优先级必须更高才盖得住。 */
+html:root {
   --el-color-primary: #006da6;
   --el-color-primary-light-3: #4999c1;
   --el-color-primary-light-5: #80b6d3;
