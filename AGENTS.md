@@ -23,3 +23,8 @@
 ## 多智能体协作
 
 实现与评审的文件信箱协议见 `docs/agents/multi-agent.md`（v0.1 已生效）。任何一方开工前必读。
+
+## 开发阶段入口（2026-11-22）
+
+- 当前功能：标准库导入（ISM（IOSA 标准手册）Word（微软文字格式）/PDF（便携文档格式）解析）——方案见 `docs/design/standard-import-parsing-solution.md`
+- 冒烟测试待执行：评审请求在 `.scratch/smoke-test/review-request.md`，执行方式见协议第 7 节 L3，报告落盘 `.scratch/smoke-test/reviews/R01-codex.md`（须含 SMOKE: ok 行）
