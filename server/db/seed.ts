@@ -9,7 +9,7 @@
 // 授权表没有唯一键，按（用户, 专业）先查后插。重复执行不新增行：组织、账号、角色、日历例外重置为
 // 本文件的值（状态列不动，已停用的不复活）；配置修订号 1、专业字典、已有授权已存在则不动。
 // 安全：命令行入口只认显式的 DATABASE_URL，不默认指向开发库 data/audit.db；目标正是开发库时还须另设
-// SEED_ALLOW_REAL_DATA=1 才执行（运行手册硬约束：脚本不得触碰真实数据）。
+// SEED_ALLOW_REAL_DATA=1 才执行（运行手册硬约束：脚本不得触碰真实数据；该开关须经用户确认后才设置）。
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { and, eq, inArray, sql } from 'drizzle-orm'
