@@ -4,7 +4,6 @@
 // 用例顺序敏感（发布动作改变库内容），按文件内顺序执行：首发 → 重发拒绝 → 知悉勾选拦截 → 碰撞拦截与覆盖 → 差异报告 → 事务回滚 → PDF 校验。
 // 隔离约定同既有端到端文件：只用 data/test-t4 前缀的专属库与存档目录，结束时比对真实存档与开发库快照。
 // @nuxt/test-utils 的 setup 必须在文件顶层调用（内部挂 vitest 钩子），不能放进 beforeAll。
-import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { afterAll, describe, expect, it } from 'vitest'
 import { setup, $fetch } from '@nuxt/test-utils/e2e'

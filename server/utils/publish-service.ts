@@ -11,7 +11,7 @@ import {
   standardDiscipline, standardSubsection, standardVersion,
 } from '../db/schema'
 import { currentProvision } from './import-service'
-import { DISCIPLINE_CODES, DISCIPLINE_NAMES } from './disciplines'
+import { DISCIPLINE_NAMES, type DisciplineCode } from './disciplines'
 import type { Provision } from './ism-parser'
 
 /** 发布前置不满足或状态不允许，附带给用户看的原因 */
@@ -265,7 +265,8 @@ export function publishBatch(batchId: number, opts: { residualAcknowledged?: boo
 
     const [disc] = tx.select().from(standardDiscipline).where(eq(standardDiscipline.code, disciplineCode)).limit(1).all()
     if (!disc) tx.insert(standardDiscipline).values({
-      code: disciplineCode, name: DISCIPLINE_NAMES[disciplineCode] ?? disciplineCode,
+      // 运行时的专业码来自解析输出（可能超出预定义八码），断言 + fallback 保持原行为
+      code: disciplineCode, name: DISCIPLINE_NAMES[disciplineCode as DisciplineCode] ?? disciplineCode,
       notApplicable: disciplineCode === 'CAB',
     }).run()
 
