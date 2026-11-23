@@ -20,6 +20,7 @@ import { BetterSQLiteSession } from 'drizzle-orm/better-sqlite3/session'
 import { readMigrationFiles } from 'drizzle-orm/migrator'
 import type { MigrationMeta } from 'drizzle-orm/migrator'
 import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core'
+import { TargetRefused, requireTargetUrl } from './target-guard'
 
 export const LEDGER_TABLE = '__drizzle_migrations'
 
@@ -37,7 +38,7 @@ const LEDGER_TABLE_DDL = `
 export type ChainMigration = { tag: string; hash: string; created_at: number; sql: string[] }
 
 /** 迁移链上的一步：index 个迁移已应用（0 = 空库），此时的结构指纹是 shape */
-export type ChainStep = { index: number; tag: string | null; applied: string[]; shape: StructureShape }
+export type ChainStep = { index: number; tag: string | null; shape: StructureShape }
 
 export type LedgerRow = { hash: string; created_at: number }
 export type LedgerStatus = 'missing' | 'match' | 'mismatch'
@@ -56,8 +57,9 @@ export type BaselinePlan = {
   pending: string[]
 }
 
-/** 拒绝执行：前置条件不满足（没给目标库、是开发库而未确认），或目标库不是「停在迁移链某一步」的库。此时不改任何库 */
-export class BaselineRefused extends Error {}
+/** 拒绝基线化：目标库不是「停在迁移链某一步」的库。此时不改库。
+ *  「目标库不合格」的判定（没给地址、是开发库而未确认）在 target-guard.ts，同属这一类拒绝 */
+export class BaselineRefused extends TargetRefused {}
 
 type ColumnInfo = { name: string; type: string; notnull: number; dflt_value: unknown; pk: number }
 type IndexInfo = { name: string; unique: number; origin: string }
@@ -205,7 +207,7 @@ export function buildChainSteps(chain: ChainMigration[]): ChainStep[] {
   try {
     const dialect = new SQLiteSyncDialect()
     const session = new BetterSQLiteSession(sqlite, dialect, undefined)
-    const steps: ChainStep[] = [{ index: 0, tag: null, applied: [], shape: structureShape(sqlite) }]
+    const steps: ChainStep[] = [{ index: 0, tag: null, shape: structureShape(sqlite) }]
     for (let i = 1; i <= chain.length; i += 1) {
       const upto = chain.slice(0, i)
       const last = upto[i - 1]
@@ -218,7 +220,7 @@ export function buildChainSteps(chain: ChainMigration[]): ChainStep[] {
       } catch (error) {
         throw new Error(`迁移链在空库上逐步应用时失败于 ${last?.tag ?? `第 ${i} 步`}：${error instanceof Error ? error.message : String(error)}`)
       }
-      steps.push({ index: i, tag: last?.tag ?? null, applied: upto.map((m) => m.tag), shape: structureShape(sqlite) })
+      steps.push({ index: i, tag: last?.tag ?? null, shape: structureShape(sqlite) })
     }
     stepCache.set(cacheKey, steps)
     return steps
@@ -315,31 +317,15 @@ export function baselineDatabase(sqlite: Database.Database, migrationsFolder: st
   return { plan, changed: true }
 }
 
-/** 真实开发库的路径（不论盘符、斜杠方向与大小写——Windows 下文件名不区分大小写）；与种子脚本同一判定 */
-export const REAL_DATA_DB = /(^|[\\/])data[\\/]audit\.db$/i
-
-/** 目标库地址只认显式给出的 DATABASE_URL：不给出就不动任何库；只支持文件型数据库（不新建库、不接内存库）；
- *  目标正是开发库 data/audit.db 时，还要求显式给出本工具的确认环境变量（值为 1），否则同样不动任何库 */
-export function requireTargetUrl(
-  databaseUrl: string | undefined,
-  allowRealData: string | undefined,
-  tool: { name: string; allowEnvName: string },
-): string {
-  if (!databaseUrl) {
-    throw new BaselineRefused(`未设置 DATABASE_URL：${tool.name}要求显式指定目标库，不默认指向开发库 data/audit.db`)
-  }
-  if (databaseUrl === ':memory:' || databaseUrl.startsWith('file:')) {
-    throw new BaselineRefused(`${tool.name}只支持文件型数据库，收到的是 ${databaseUrl}`)
-  }
-  if (REAL_DATA_DB.test(databaseUrl) && allowRealData !== '1') {
-    throw new BaselineRefused(
-      `目标是开发库 data/audit.db：按硬约束脚本不得触碰它；经用户确认确属有意操作时，另设 ${tool.allowEnvName}=1`,
-    )
-  }
-  return databaseUrl
-}
-
 export const BASELINE_ALLOW_REAL_DATA = 'BASELINE_ALLOW_REAL_DATA'
+
+/** 本入口在目标库防护里的登记：只接文件型数据库（不新建库、不接内存库）；目标是开发库时须另设确认环境变量 */
+const BASELINE_TOOL = {
+  name: '基线化入口',
+  allowEnvName: BASELINE_ALLOW_REAL_DATA,
+  purpose: '确属有意处理开发库的账本',
+  fileOnly: true,
+}
 
 /** 打印基线化方案（命令行输出） */
 export function describePlan(plan: BaselinePlan): string[] {
@@ -364,10 +350,7 @@ export function describePlan(plan: BaselinePlan): string[] {
  *  并以退出码 2 结束，不动任何库；其余失败退出码 1 */
 function main(): void {
   try {
-    const url = requireTargetUrl(process.env.DATABASE_URL, process.env[BASELINE_ALLOW_REAL_DATA], {
-      name: '基线化入口',
-      allowEnvName: BASELINE_ALLOW_REAL_DATA,
-    })
+    const url = requireTargetUrl(process.env.DATABASE_URL, process.env[BASELINE_ALLOW_REAL_DATA], BASELINE_TOOL)
     if (!existsSync(url)) throw new BaselineRefused(`目标库不存在：${resolve(url)}（本工具不新建数据库）`)
     const sqlite = new Database(url, { fileMustExist: true })
     try {
@@ -385,7 +368,7 @@ function main(): void {
     }
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error))
-    process.exitCode = error instanceof BaselineRefused ? 2 : 1
+    process.exitCode = error instanceof TargetRefused ? 2 : 1
   }
 }
 

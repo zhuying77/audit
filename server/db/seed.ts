@@ -15,6 +15,7 @@ import { pathToFileURL } from 'node:url'
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import { useDb } from './index'
+import { requireTargetUrl as requireGuardedTarget } from './target-guard'
 import {
   appSetting,
   appUser,
@@ -414,17 +415,15 @@ export function seed(db: Db, now: string = new Date().toISOString()): SeedSummar
   })
 }
 
-/** 真实开发库的路径（不论盘符、斜杠方向与大小写——Windows 下文件名不区分大小写） */
-const REAL_DATA_DB = /(^|[\\/])data[\\/]audit\.db$/i
-
 /** 目标库地址只认显式给出的 DATABASE_URL：不给出就不动任何库；目标正是开发库 data/audit.db 时，
- *  还要求显式给出 SEED_ALLOW_REAL_DATA=1（须经用户确认确属有意给开发库装演示数据时才设），否则同样不动任何库 */
+ *  还要求显式给出 SEED_ALLOW_REAL_DATA=1（须经用户确认确属有意给开发库装演示数据时才设），否则同样不动任何库。
+ *  判定与另外三个入口（账本基线化、受控升级、标准迁移命令）共用一份，见 target-guard.ts */
 export function requireTargetUrl(databaseUrl: string | undefined, allowRealData: string | undefined): string {
-  if (!databaseUrl) throw new Error('未设置 DATABASE_URL：种子脚本要求显式指定目标库，不默认指向开发库 data/audit.db')
-  if (REAL_DATA_DB.test(databaseUrl) && allowRealData !== '1') {
-    throw new Error('目标是开发库 data/audit.db：按硬约束脚本不得触碰它；经用户确认确属有意给开发库装演示数据时，另设 SEED_ALLOW_REAL_DATA=1')
-  }
-  return databaseUrl
+  return requireGuardedTarget(databaseUrl, allowRealData, {
+    name: '种子脚本',
+    allowEnvName: 'SEED_ALLOW_REAL_DATA',
+    purpose: '确属有意给开发库装演示数据',
+  })
 }
 
 /** 命令行入口（npm run db:seed）：目标库不合格时只打印原因并以退出码 2 结束，不动任何库 */

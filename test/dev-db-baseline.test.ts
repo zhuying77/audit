@@ -6,9 +6,9 @@
 // 账本正确、结构不在迁移链上」等起点。
 // 数据是否无损、账本是否正确，不靠被测工具自己的函数下结论：断言用测试辅助里的「按列取值、排序后逐行比对」
 // 与直接查账本表的语句，参照物是迁移器（公开入口 migrate）在空库上跑完整条迁移链的产物。
+// 临时目录、真实数据守卫、子进程、参照物等脚手架在 test/helpers/db-test-kit.ts，与 test/migrate-command.test.ts 共用。
 // 带数据的库经迁移器本体、经标准命令走完整条迁移链的测试在 test/migrate-command.test.ts（里程碑 0 工单 05）。
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import Database from 'better-sqlite3'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
@@ -24,28 +24,34 @@ import {
   planBaseline,
   readLedger,
   readMigrationChain,
-  requireTargetUrl,
   structureShape,
 } from '../server/db/baseline'
 import type { StructureShape } from '../server/db/baseline'
 import { UpgradeError, defaultBackupRoot, formatReport, tableDigest, upgradeDatabase } from '../server/db/upgrade'
+import { requireTargetUrl } from '../server/db/target-guard'
 import {
   applyChainUpTo,
   businessTables,
+  closeReferences,
+  createRealDataGuard,
+  createTestArea,
   expectSameAsReference,
   ledgerRows,
   must,
   quote,
-  referenceDatabase,
+  referenceFor,
+  repoRoot,
+  runNode,
   schemaText,
+  stepAfter,
+  tsxCli,
   viewOf,
+  viewOfFamily,
   withDb,
   writeChain,
 } from './helpers/db-test-kit'
 import type { View } from './helpers/db-test-kit'
-import { createTestIsolation } from './helpers/test-isolation'
 
-const repoRoot = join(import.meta.dirname, '..')
 const MIGRATIONS = join(repoRoot, 'server/db/migrations')
 /** 开发库停在的迁移（2026-11-24 在副本上实测：账本六行，结构是 0000—0005 应用完的样子） */
 const DEV_STEP_TAG = '0005_sudden_pestilence'
@@ -55,33 +61,16 @@ const CHECKPOINT_STEP_TAG = '0004_flawless_rocket_raccoon'
 const chain = readMigrationChain(MIGRATIONS)
 const steps = buildChainSteps(chain)
 const tail = must(steps.at(-1), '迁移链末端')
-
-/** 停在给定迁移之后时，已应用的迁移个数 */
-function stepAfter(tag: string): number {
-  const index = chain.findIndex((m) => m.tag === tag)
-  if (index < 0) throw new Error(`迁移链里没有 ${tag}（迁移文件改过名？请同步更新本测试的起点定义）`)
-  return index + 1
-}
+const devStep = stepAfter(chain, DEV_STEP_TAG)
 /** 停在给定迁移之后时，尚未应用的迁移名 */
-const pendingAfter = (tag: string): string[] => chain.slice(stepAfter(tag)).map((m) => m.tag)
+const pendingAfter = (tag: string): string[] => chain.slice(stepAfter(chain, tag)).map((m) => m.tag)
 
-// —— 真实数据守卫：测试期间真实存档目录与开发库不应被创建、删除或改写（与端到端测试同一做法）——
-const { snapshot, fileStamp } = createTestIsolation('data/test-baseline')
-const realUploadsBefore = snapshot('data/uploads')
-const REAL_DB_FILES = ['data/audit.db', 'data/audit.db-wal', 'data/audit.db-shm']
-const realDbBefore = REAL_DB_FILES.map(fileStamp)
-
-const tmpRoot = mkdtempSync(join(tmpdir(), 'audit-m0-baseline-test-'))
-/** 每个用例一个专属子目录（名字只用英文字母、数字与连字符） */
-const workDir = (slug: string): string => {
-  const dir = join(tmpRoot, slug)
-  mkdirSync(dir, { recursive: true })
-  return dir
-}
-
-/** 迁移器（公开入口 migrate）在空库上跑完整条迁移链的产物，作为参照物；整个测试文件共用一份 */
-let reference: Database.Database | null = null
-const referenceDb = (): Database.Database => (reference ??= referenceDatabase(MIGRATIONS))
+// —— 真实数据守卫与测试专属的临时目录（实现在测试辅助里）——
+const realData = createRealDataGuard()
+const area = createTestArea('m0-baseline')
+const workDir = area.workDir
+/** 迁移器（公开入口 migrate）在空库上跑完整条迁移链的产物，作为参照物 */
+const referenceDb = (): Database.Database => referenceFor(MIGRATIONS)
 
 /** 开发库现状的数据：与开发库同规模——1 个导入批次、77 条解析结果，标准侧几张表少量行（外键与唯一约束都满足） */
 function seedDevData(sqlite: Database.Database): void {
@@ -117,7 +106,7 @@ function seedDevData(sqlite: Database.Database): void {
 /** 内存库里的仿开发库：跑到迁移 0005、写入数据，再执行 startSql 制造起点；用完即弃 */
 function withDevDb(fn: (sqlite: Database.Database) => void, startSql?: string): void {
   withDb(':memory:', (sqlite) => {
-    applyChainUpTo(sqlite, chain, stepAfter(DEV_STEP_TAG))
+    applyChainUpTo(sqlite, chain, devStep)
     seedDevData(sqlite)
     if (startSql) sqlite.exec(startSql)
     fn(sqlite)
@@ -125,7 +114,7 @@ function withDevDb(fn: (sqlite: Database.Database) => void, startSql?: string): 
 }
 
 /** 文件库里的仿开发库：跑到指定迁移（缺省是开发库停在的那一步）并写入数据 */
-function buildDevDb(path: string, upTo = stepAfter(DEV_STEP_TAG)): void {
+function buildDevDb(path: string, upTo = devStep): void {
   withDb(path, (sqlite) => {
     applyChainUpTo(sqlite, chain, upTo)
     seedDevData(sqlite)
@@ -140,11 +129,11 @@ function buildCheckpointedPair(slug: string): { withWal: string; mainOnly: strin
   const sqlite = new Database(source)
   try {
     sqlite.pragma('journal_mode = WAL')
-    applyChainUpTo(sqlite, chain, stepAfter(CHECKPOINT_STEP_TAG))
+    applyChainUpTo(sqlite, chain, stepAfter(chain, CHECKPOINT_STEP_TAG))
     seedDevData(sqlite)
     sqlite.pragma('wal_checkpoint(TRUNCATE)')
     // 检查点之后的变化只进预写日志：再应用一个迁移，并把解析结果改成「已确认」
-    applyChainUpTo(sqlite, chain, stepAfter(DEV_STEP_TAG))
+    applyChainUpTo(sqlite, chain, devStep)
     sqlite.prepare("update import_item_result set review_status = 'confirmed'").run()
     expect(statSync(`${source}-wal`).size, '预写日志里应有还没写回主文件的内容').toBeGreaterThan(0)
     for (const name of ['with-wal', 'main-only']) mkdirSync(join(dir, name))
@@ -160,19 +149,9 @@ function buildCheckpointedPair(slug: string): { withWal: string; mainOnly: strin
 /** 参照物的账本：迁移器在空库上跑完整条迁移链写下的行 */
 const referenceLedger = (): unknown[] => must(ledgerRows(referenceDb()), '参照物的账本')
 
-/** 把一族文件复制到临时目录再打开取样子（打开带预写日志的库会改动文件，所以不在原件上开），用完删除 */
-function viewOfFamily(mainPath: string): View {
-  const scratch = workDir(`scratch-${Math.random().toString(16).slice(2)}`)
-  const name = mainPath.split(/[\\/]/).pop() ?? 'copy.db'
-  for (const suffix of ['', '-wal', '-shm']) {
-    if (existsSync(mainPath + suffix)) copyFileSync(mainPath + suffix, join(scratch, name + suffix))
-  }
-  try {
-    return withDb(join(scratch, name), viewOf)
-  } finally {
-    rmSync(scratch, { recursive: true, force: true })
-  }
-}
+/** 把一族文件复制到测试专属的临时子目录再打开取样子（实现在测试辅助里） */
+let scratchCount = 0
+const viewOfFamilyIn = (mainPath: string): View => viewOfFamily(mainPath, workDir(`scratch-${++scratchCount}`))
 
 /** 库的完整逻辑状态：账本（带行号）、结构指纹、每张表的全列内容——用来断言「没被改动」 */
 function logicalStateOf(sqlite: Database.Database) {
@@ -220,6 +199,20 @@ function upgradeErrorOf(path: string, options: Parameters<typeof upgradeDatabase
   throw new Error('升级载体应当抛错，却成功了')
 }
 
+/** 把库里某张表根页的页头清零（页类型损坏）：完整性检查遇到它会直接报错。只用于测试专属的临时文件 */
+function damageTablePage(path: string, table: string): void {
+  const [pageSize, rootPage] = withDb(path, (sqlite) => [
+    sqlite.pragma('page_size', { simple: true }) as number,
+    (sqlite.prepare('select rootpage from sqlite_master where name = ?').get(table) as { rootpage: number }).rootpage,
+  ])
+  const fd = openSync(path, 'r+')
+  try {
+    writeSync(fd, Buffer.alloc(12, 0), 0, 12, (rootPage - 1) * pageSize)
+  } finally {
+    closeSync(fd)
+  }
+}
+
 /** 账本出问题的几种起点：一句话说明与制造它的一条语句 */
 const LEDGER_STARTS: Array<[string, string]> = [
   ['账本行被清空', `delete from ${LEDGER_TABLE}`],
@@ -229,15 +222,14 @@ const LEDGER_STARTS: Array<[string, string]> = [
   ['账本不准：少记了最后一个迁移', `delete from ${LEDGER_TABLE} where rowid = (select max(rowid) from ${LEDGER_TABLE})`],
 ]
 
-const TOOL = { name: '测试工具', allowEnvName: 'UPGRADE_ALLOW_REAL_DATA' }
+const TOOL = { name: '测试工具', allowEnvName: 'UPGRADE_ALLOW_REAL_DATA', purpose: '确属有意操作', fileOnly: true }
 
 afterAll(() => {
   try {
-    expect(snapshot('data/uploads')).toEqual(realUploadsBefore)
-    expect(REAL_DB_FILES.map(fileStamp)).toEqual(realDbBefore)
+    realData.assertUntouched()
   } finally {
-    reference?.close()
-    rmSync(tmpRoot, { recursive: true, force: true })
+    closeReferences()
+    area.cleanup()
   }
 })
 
@@ -267,8 +259,8 @@ describe('结构证据判定（内存库与合成指纹）', () => {
   it('链上有两步结构完全相同、分不清停在哪一步时拒绝（不猜）', () => {
     const shape: StructureShape = { tables: {}, others: [] }
     const twins = [
-      { index: 3, tag: '0003_x', applied: ['0003_x'], shape },
-      { index: 4, tag: '0004_y', applied: ['0003_x', '0004_y'], shape },
+      { index: 3, tag: '0003_x', shape },
+      { index: 4, tag: '0004_y', shape },
     ]
     const call = () => detectChainStep(shape, twins)
     expect(call).toThrow(BaselineRefused)
@@ -308,8 +300,8 @@ describe('基线化：各起点（仿开发库，停在迁移 0005，带数据�
         expect(result.plan.step.tag).toBe(DEV_STEP_TAG)
         expect(result.plan.pending).toEqual(pendingAfter(DEV_STEP_TAG))
         // 账本：与「迁移器依次应用 0000—0005 时写下的」逐行相同（时间戳就是账本日志里的 when）
-        expect(ledgerRows(sqlite)).toEqual(referenceLedger().slice(0, stepAfter(DEV_STEP_TAG)))
-        expect(readLedger(sqlite)).toEqual(ledgerFor(chain, stepAfter(DEV_STEP_TAG)))
+        expect(ledgerRows(sqlite)).toEqual(referenceLedger().slice(0, devStep))
+        expect(readLedger(sqlite)).toEqual(ledgerFor(chain, devStep))
         expect(withoutLedger(logicalStateOf(sqlite))).toEqual(withoutLedger(before))
       }, startSql)
     })
@@ -331,7 +323,7 @@ describe('基线化：各起点（仿开发库，停在迁移 0005，带数据�
       const result = baselineDatabase(sqlite, MIGRATIONS)
       expect(result.changed).toBe(true)
       expect(result.plan.drifted).toEqual([3])
-      expect(ledgerRows(sqlite)).toEqual(referenceLedger().slice(0, stepAfter(DEV_STEP_TAG)))
+      expect(ledgerRows(sqlite)).toEqual(referenceLedger().slice(0, devStep))
     }, `update ${LEDGER_TABLE} set hash = 'stale' where rowid = 3`)
   })
 
@@ -379,7 +371,7 @@ describe('基线化：各起点（仿开发库，停在迁移 0005，带数据�
     withDevDb((sqlite) => {
       expect(baselineDatabase(sqlite, MIGRATIONS).changed).toBe(true)
       const view = viewOf(sqlite)
-      expect(view.ledger).toHaveLength(stepAfter(DEV_STEP_TAG))
+      expect(view.ledger).toHaveLength(devStep)
       expect(sqlite.pragma('foreign_keys', { simple: true })).toBe(1)
       migrate(drizzle(sqlite), { migrationsFolder: MIGRATIONS })
       expectSameAsMigrator(sqlite, view)
@@ -408,7 +400,7 @@ describe('升级载体：备份 → 基线化 → 迁移 → 提交前校验', (
     const report = upgradeDatabase(path, { backupRoot })
     expectAppliedOnlyPending(report, DEV_STEP_TAG)
     expect(report.ledgerRewritten).toBe(false)
-    expect(report.tablesBefore).toHaveLength(Object.keys(must(steps[stepAfter(DEV_STEP_TAG)]).shape.tables).length)
+    expect(report.tablesBefore).toHaveLength(Object.keys(must(steps[devStep]).shape.tables).length)
     expect(report.tablesAfter).toHaveLength(Object.keys(tail.shape.tables).length)
     expect(report.tablesAfter.length).toBeGreaterThan(report.tablesBefore.length)
     expect(report.existing.map((t) => t.table)).toEqual([...view.before.keys()])
@@ -472,8 +464,8 @@ describe('升级载体：备份 → 基线化 → 迁移 → 提交前校验', (
     const pair = buildCheckpointedPair('pair-with-wal')
     const backupRoot = join(workDir('pair-with-wal-backups'), 'backups')
     // 升级前：停在迁移 0005，77 条解析结果都是「已确认」（这次更新只在预写日志里）
-    const before = viewOfFamily(pair.withWal)
-    expect(before.ledger).toHaveLength(stepAfter(DEV_STEP_TAG))
+    const before = viewOfFamilyIn(pair.withWal)
+    expect(before.ledger).toHaveLength(devStep)
     const report = upgradeDatabase(pair.withWal, { backupRoot })
     expectAppliedOnlyPending(report, DEV_STEP_TAG)
     expect(report.backup?.files).toEqual(['dev-copy.db', 'dev-copy.db-wal', 'dev-copy.db-shm'])
@@ -488,8 +480,8 @@ describe('升级载体：备份 → 基线化 → 迁移 → 提交前校验', (
     const pair = buildCheckpointedPair('pair-main-only')
     const backupRoot = join(workDir('pair-main-only-backups'), 'backups')
     // 升级前：停在迁移 0004，77 条解析结果还是「待校核」——预写日志里的那次更新不属于这个副本
-    const before = viewOfFamily(pair.mainOnly)
-    expect(before.ledger).toHaveLength(stepAfter(CHECKPOINT_STEP_TAG))
+    const before = viewOfFamilyIn(pair.mainOnly)
+    expect(before.ledger).toHaveLength(stepAfter(chain, CHECKPOINT_STEP_TAG))
     const report = upgradeDatabase(pair.mainOnly, { backupRoot })
     expectAppliedOnlyPending(report, CHECKPOINT_STEP_TAG)
     expect(report.applied).toContain(DEV_STEP_TAG)
@@ -516,7 +508,7 @@ describe('升级载体：备份 → 基线化 → 迁移 → 提交前校验', (
     })
   })
 
-  it('已是最新：不做任何改动、不建备份', () => {
+  it('已是最新：不做任何改动、不建备份，但照样做一遍检查并把结果打印出来', () => {
     const { path, backupRoot } = devFile('upgrade-up-to-date')
     upgradeDatabase(path, { backupRoot })
     const stamp = stampOf(path)
@@ -525,12 +517,69 @@ describe('升级载体：备份 → 基线化 → 迁移 → 提交前校验', (
     expect(again.backup).toBeNull()
     expect(stampOf(path)).toBe(stamp)
     expect(readdirSync(backupRoot)).toHaveLength(1)
+    const lines = formatReport(again)
+    expect(lines).toContain('迁移已全部应用、账本正确：已是最新，没有做任何改动。')
+    expect(lines.join('\n')).toMatch(/检查结果（全部通过）：.*外键检查无违例；完整性检查通过/)
+  })
+
+  /** 造一个「已经升到链尾」的仿开发库文件 */
+  const upgradedFile = (slug: string): { path: string; backupRoot: string } => {
+    const made = devFile(slug)
+    upgradeDatabase(made.path, { backupRoot: made.backupRoot })
+    return made
+  }
+
+  it('已是最新但外键检查发现违例（例如留下了一行指向不存在批次的解析结果）：报出来，不建备份，库未被改动', () => {
+    const { path, backupRoot } = upgradedFile('check-up-to-date-foreign-key')
+    withDb(path, (sqlite) => {
+      // 外键开着时插不进悬空引用：先关掉再插，模拟「迁移期间推迟了外键检查、问题没被发现」留下的后果
+      sqlite.pragma('foreign_keys = OFF')
+      sqlite.prepare("insert into import_item_result (batch_id, code, subsection_code, parsed_json) values (999, 'ORG 9.9.9', '9.9', '{}')").run()
+    })
+    const stamp = stampOf(path)
+    const error = upgradeErrorOf(path, { backupRoot })
+    expect(error.kind).toBe('unhealthy')
+    expect(error.message).toMatch(/库已是最新、没有做任何改动，但外键检查发现 1 条违例/)
+    expect(stampOf(path)).toBe(stamp)
+    expect(readdirSync(backupRoot)).toHaveLength(1)
+  })
+
+  it('已是最新但完整性检查发现问题（库文件里一张表的页头损坏）：同样报出来，库未被改动', () => {
+    const { path, backupRoot } = upgradedFile('check-up-to-date-integrity')
+    damageTablePage(path, 'app_meta')
+    const stamp = stampOf(path)
+    const error = upgradeErrorOf(path, { backupRoot })
+    expect(error.kind).toBe('unhealthy')
+    // 库文件损坏时，完整性检查要么报出问题所在，要么检查语句本身被数据库拒绝——两种都必须当成「没通过」
+    expect(error.message).toMatch(/库已是最新、没有做任何改动，但完整性检查(未通过|没能完成)/)
+    expect(stampOf(path)).toBe(stamp)
+    expect(readdirSync(backupRoot)).toHaveLength(1)
+  })
+
+  it('命令行的退出码：已是最新且检查全过是 0；已是最新但检查发现问题是非零——所以它能当标准命令跑完后的「复核」用', () => {
+    const healthy = upgradedFile('cli-up-to-date-healthy')
+    const fine = runNode([tsxCli(), join(repoRoot, 'server/db/upgrade.ts')], {
+      cwd: repoRoot, tempRoot: area.root, databaseUrl: healthy.path, env: { UPGRADE_BACKUP_DIR: healthy.backupRoot },
+    })
+    expect(fine.status, fine.output).toBe(0)
+    expect(fine.output).toContain('检查结果（全部通过）')
+
+    const broken = upgradedFile('cli-up-to-date-foreign-key')
+    withDb(broken.path, (sqlite) => {
+      sqlite.pragma('foreign_keys = OFF')
+      sqlite.prepare("insert into import_item_result (batch_id, code, subsection_code, parsed_json) values (999, 'ORG 9.9.9', '9.9', '{}')").run()
+    })
+    const failed = runNode([tsxCli(), join(repoRoot, 'server/db/upgrade.ts')], {
+      cwd: repoRoot, tempRoot: area.root, databaseUrl: broken.path, env: { UPGRADE_BACKUP_DIR: broken.backupRoot },
+    })
+    expect(failed.status).not.toBe(0)
+    expect(failed.output).toMatch(/外键检查发现 1 条违例/)
   })
 
   it('备份：一族文件与升级前逐项相同并附清单；按回退办法恢复后，库回到升级前的样子', () => {
     const pair = buildCheckpointedPair('backup-restore')
     const backupRoot = join(workDir('backup-restore-backups'), 'backups')
-    const before = viewOfFamily(pair.withWal)
+    const before = viewOfFamilyIn(pair.withWal)
     const report = upgradeDatabase(pair.withWal, { backupRoot })
     const backup = must(report.backup)
     expect(backup.files).toEqual(['dev-copy.db', 'dev-copy.db-wal', 'dev-copy.db-shm'])
@@ -678,8 +727,10 @@ describe('命令行守卫与辅助函数', () => {
     expect(requireTargetUrl('./data/audit.db', '1', TOOL)).toBe('./data/audit.db')
   })
 
-  it('默认备份根目录在仓库的 data/backups 下（该目录已被版本控制忽略）', () => {
+  it('默认备份根目录在仓库的 data/backups 下；.gitignore 里有 data/ 规则，整个目录（连同备份）被版本控制忽略', () => {
     expect(defaultBackupRoot()).toBe(join(repoRoot, 'data', 'backups'))
+    const ignoreRules = readFileSync(join(repoRoot, '.gitignore'), 'utf8').split(/\r?\n/).map((line) => line.trim())
+    expect(ignoreRules, '备份留在本机、不进版本控制，靠的是这条规则').toContain('data/')
   })
 
   it('内容摘要：与行的物理顺序无关；1 与 "1"、空值与空串分得清', () => {

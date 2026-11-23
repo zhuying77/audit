@@ -1001,7 +1001,6 @@ INSERT INTO `__new_verification_record`("id", "verification_id", "attempt_no", "
 DROP TABLE `verification_record`;--> statement-breakpoint
 ALTER TABLE `__new_verification_record` RENAME TO `verification_record`;--> statement-breakpoint
 CREATE UNIQUE INDEX `uq_verification_attempt` ON `verification_record` (`verification_id`,`attempt_no`);--> statement-breakpoint
-CREATE UNIQUE INDEX `uq_verification_pending` ON `verification_record` (`verification_id`) WHERE conclusion is null;
---> statement-breakpoint
+CREATE UNIQUE INDEX `uq_verification_pending` ON `verification_record` (`verification_id`) WHERE conclusion is null;--> statement-breakpoint
 -- 关掉的同时清掉重建表攒下的未决计数：行已原样复制回去，否则提交时会被误拦
 PRAGMA defer_foreign_keys = OFF;
