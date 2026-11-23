@@ -11,18 +11,13 @@ import {
   standardDiscipline, standardSubsection, standardVersion,
 } from '../db/schema'
 import { currentProvision } from './import-service'
+import { DISCIPLINE_CODES, DISCIPLINE_NAMES } from './disciplines'
 import type { Provision } from './ism-parser'
 
 /** 发布前置不满足或状态不允许，附带给用户看的原因 */
 export class PublishRejected extends Error {}
 /** 批次不存在 */
 export class PublishNotFound extends Error {}
-
-/** 八个专业分册的中文名（显示用；解析器只给代码）。CAB（客舱）按 ITEM-05 口径带不适用标记 */
-const DISCIPLINE_NAMES: Record<string, string> = {
-  ORG: '组织与管理', FLT: '飞行', DSP: '签派', CAB: '客舱',
-  MNT: '维修', GRH: '地面保障', CGO: '货运', SEC: '安保',
-}
 
 /** 演示只发布 Ed18R1（上传页固定目标版本）；版本行在发布时建立 */
 const VERSION_NAME = 'ISM（IOSA 标准手册）Ed 18 Rev 1'

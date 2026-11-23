@@ -7,6 +7,7 @@ import { getDocument, GlobalWorkerOptions } from 'pdfjs-dist/legacy/build/pdf.mj
 import { eq } from 'drizzle-orm'
 import { useDb } from '../db'
 import { auditItem } from '../db/schema'
+import { DISCIPLINE_CODES } from './disciplines'
 
 // pdfjs 在 Node 里走「fake worker」（主线程运行），它要动态 import worker 文件。
 // 生产构建外置/内联都不会把这个动态目标带进产物（实测报「Setting up fake worker failed」），
@@ -19,8 +20,8 @@ for (const base of [`${process.cwd()}/package.json`, import.meta.url]) {
   } catch { /* 试下一个基准 */ }
 }
 
-/** 条款号形态：专业码 + 三段编号（如 ORG 1.1.1）。八专业码与解析器/规格一致 */
-const CLAUSE_RE = /\b(ORG|FLT|DSP|CAB|MNT|GRH|CGO|SEC)\s+(\d+\.\d+\.\d+)\b/g
+/** 条款号形态：专业码 + 三段编号（如 ORG 1.1.1）。八专业码取自共享清单（与解析器/发布入库一致） */
+const CLAUSE_RE = new RegExp(`\\b(${DISCIPLINE_CODES.join('|')})\\s+(\\d+\\.\\d+\\.\\d+)\\b`, 'g')
 
 export class PdfExtractFailed extends Error {}
 

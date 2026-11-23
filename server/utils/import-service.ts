@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:f
 import { and, asc, eq } from 'drizzle-orm'
 import { useDb } from '../db'
 import { importBatch, importItemResult } from '../db/schema'
-import { parseIsmDocx, type ParseStats, type Provision } from './ism-parser'
+import { KIND_STRUCTURAL, parseIsmDocx, REQUIRED_FIELDS, type ParseStats, type Provision } from './ism-parser'
 
 /** 存档根目录：可由环境变量覆盖，供测试指向专属目录——测试不得触碰真实存档。下载接口也用它来限定可访问的文件范围 */
 export const uploadDir = () => process.env.UPLOAD_DIR ?? 'data/uploads'
@@ -13,13 +13,10 @@ export const uploadDir = () => process.env.UPLOAD_DIR ?? 'data/uploads'
 /** 置信标记：正常 / 有残余 / 结构异常 / 必填缺失（工单列举前三种；必填缺失对应「字段完整率」所量化的异常） */
 export type Confidence = 'ok' | 'residual' | 'structural' | 'incomplete'
 
-/** 解析器把残余的类别写在位置文案的开头：结构性异常（版式不合预期）/ 未识别 */
-const KIND_STRUCTURAL = '结构异常'
-
 function confidenceOf(p: Provision): Confidence {
   if (p.residuals.some((r) => r.where.startsWith(KIND_STRUCTURAL))) return 'structural'
   if (p.residuals.length) return 'residual'
-  if (!p.text || !p.nature || !p.subsection) return 'incomplete'
+  if (REQUIRED_FIELDS.some((f) => !p[f])) return 'incomplete'
   return 'ok'
 }
 

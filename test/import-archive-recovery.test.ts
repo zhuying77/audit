@@ -3,7 +3,7 @@
 // 隔离约定同端到端测试：只用 data/test-unit 前缀的专属库与存档目录；结束时比对真实存档与开发库没有被触碰。
 // 专属文件在每次运行的开头清理，不在结尾删：服务里的数据库连接要到进程退出才释放，Windows 下进程内删不掉。
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import Database from 'better-sqlite3'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { eq } from 'drizzle-orm'
@@ -12,39 +12,15 @@ import { useDb } from '../server/db'
 import { importBatch, importItemResult } from '../server/db/schema'
 import { ArchiveFailed, importDocx } from '../server/utils/import-service'
 import { buildDocx, headRows, main, subsectionHeading } from './helpers/docx-fixture'
+import { createTestIsolation } from './helpers/test-isolation'
 
 const DB = 'data/test-unit-import.db'
 const UPLOADS = 'data/test-unit-import-uploads'
 const REAL_UPLOADS = 'data/uploads'
 const REAL_DB = 'data/audit.db'
 
-/** 只清理测试专属路径；路径白名单，防止误删真实存档或数据库 */
-function removeTestPath(p: string) {
-  if (!p.startsWith('data/test-unit')) throw new Error(`拒绝清理非测试专属路径：${p}`)
-  rmSync(p, { recursive: true, force: true })
-}
-
-/** 目录内各文件（含子目录——正式存档按「对象+日期」分目录）的内容散列；目录不存在返回 null */
-function snapshot(dir: string): Record<string, string> | null {
-  if (!existsSync(dir)) return null
-  const out: Record<string, string> = {}
-  const walk = (d: string) => {
-    for (const e of readdirSync(d, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-      const full = `${d}/${e.name}`
-      if (e.isDirectory()) walk(full)
-      else out[full.slice(dir.length + 1)] = createHash('sha256').update(readFileSync(full)).digest('hex')
-    }
-  }
-  walk(dir)
-  return out
-}
-
-/** 文件的大小与修改时间；不存在返回 null */
-function fileStamp(p: string): string | null {
-  if (!existsSync(p)) return null
-  const s = statSync(p)
-  return `${s.size}:${s.mtimeMs}`
-}
+// 测试隔离辅助从 test/helpers/test-isolation.ts 引入（白名单前缀 data/test-unit：本文件的库与存档都在它下面）
+const { removeTestPath, snapshot, fileStamp } = createTestIsolation('data/test-unit')
 
 const realUploadsBefore = snapshot(REAL_UPLOADS)
 const realDbBefore = fileStamp(REAL_DB)

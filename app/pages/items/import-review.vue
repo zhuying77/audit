@@ -243,7 +243,6 @@ function stepBy(delta: number) {
 const currentAt = computed(() => visibleItems.value.findIndex((i) => i.id === detail.value?.id))
 const canStepBack = computed(() => currentAt.value > 0)
 const canStepForward = computed(() => currentAt.value >= 0 && currentAt.value < visibleItems.value.length - 1)
-/** 跳到当前条款之后的下一条待校核；到末尾则从头找 */
 /** 环形顺序上的下一条待校核的编号；没有则 null。只查概览数据，不做任何加载 */
 function nextPendingId(): number | null {
   const items = overview.value?.items ?? []

@@ -5,7 +5,7 @@
 // 隔离约定同既有端到端文件：只用 data/test-t4 前缀的专属库与存档目录，结束时比对真实存档与开发库快照。
 // @nuxt/test-utils 的 setup 必须在文件顶层调用（内部挂 vitest 钩子），不能放进 beforeAll。
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { afterAll, describe, expect, it } from 'vitest'
 import { setup, $fetch } from '@nuxt/test-utils/e2e'
 import { FetchError } from 'ofetch'
@@ -14,6 +14,7 @@ import { migrate } from 'drizzle-orm/better-sqlite3/migrator'
 import { useDb } from '../server/db'
 import { auditItem, importBatch, maturityCriteria, standardDiscipline, standardSubsection, standardVersion } from '../server/db/schema'
 import { publishBatch } from '../server/utils/publish-service'
+import { createTestIsolation } from './helpers/test-isolation'
 import type { DiffReport, PublishOutcome, PublishPreview } from '../server/utils/publish-service'
 import type { PdfCheckReport } from '../server/utils/pdf-check-service'
 import { buildDocx, headRows, main, p, subsectionHeading, tc, tr, FIVE } from './helpers/docx-fixture'
@@ -38,28 +39,8 @@ const spike = JSON.parse(readFileSync('.scratch/spike-org-result.json', 'utf-8')
 const SPIKE_CRITERIA_ROWS = spike
   .reduce((s, x) => s + (x.maturity?.tiers ?? []).reduce((t, tier) => t + (tier.items?.length ?? 0), 0), 0)
 
-function removeTestPath(pth: string) {
-  if (!pth.startsWith('data/test-t4')) throw new Error(`拒绝清理非测试专属路径：${pth}`)
-  rmSync(pth, { recursive: true, force: true })
-}
-function snapshot(dir: string): Record<string, string> | null {
-  if (!existsSync(dir)) return null
-  const out: Record<string, string> = {}
-  const walk = (d: string) => {
-    for (const e of readdirSync(d, { withFileTypes: true }).sort((a, z) => a.name.localeCompare(z.name))) {
-      const full = `${d}/${e.name}`
-      if (e.isDirectory()) walk(full)
-      else out[full.slice(dir.length + 1)] = createHash('sha256').update(readFileSync(full)).digest('hex')
-    }
-  }
-  walk(dir)
-  return out
-}
-function fileStamp(pth: string): string | null {
-  if (!existsSync(pth)) return null
-  const s = statSync(pth)
-  return `${s.size}:${s.mtimeMs}`
-}
+// 测试隔离辅助从 test/helpers/test-isolation.ts 引入（白名单前缀 data/test-t4）
+const { removeTestPath, snapshot, fileStamp } = createTestIsolation('data/test-t4')
 
 const realUploadsBefore = snapshot(REAL_UPLOADS)
 const realDbBefore = fileStamp(REAL_DB)

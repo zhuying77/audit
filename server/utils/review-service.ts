@@ -5,7 +5,7 @@ import { and, asc, eq } from 'drizzle-orm'
 import { useDb } from '../db'
 import { importItemResult } from '../db/schema'
 import { batchExists, currentProvision, DEMO_ACTOR, type Confidence } from './import-service'
-import { MARKER_CODES, type Maturity, type MaturityTier, type Provision } from './ism-parser'
+import { MARKER_CODES, REQUIRED_FIELDS, type Maturity, type MaturityTier, type Provision } from './ism-parser'
 
 export type ReviewStatus = 'pending' | 'confirmed' | 'corrected'
 export type ResidualAction = 'absorbed' | 'ignored'
@@ -35,10 +35,10 @@ export class ReviewNotFound extends Error {}
 type Row = typeof importItemResult.$inferSelect
 /** 演示版的校核人由服务端给定（同导入人），不取自客户端 */
 const REVIEWER = DEMO_ACTOR
-/** 当前值里必须齐全的字段 */
-const REQUIRED = ['subsection', 'text', 'nature'] as const satisfies readonly (keyof Provision)[]
+/** 当前值里必须齐全的字段（与解析器 fillRate、置信标记同一份清单；code 实际不会缺，列进来保持口径统一） */
+const REQUIRED = REQUIRED_FIELDS
 type RequiredField = (typeof REQUIRED)[number]
-const FIELD_LABEL: Record<RequiredField, string> = { subsection: '子部分', text: '正文', nature: '性质' }
+const FIELD_LABEL: Record<RequiredField, string> = { code: '条款编号', subsection: '子部分', text: '正文', nature: '性质' }
 
 export interface ResidualView { index: number; where: string; line: string; disposition: ResidualDisposition | null }
 

@@ -41,4 +41,11 @@ export function reviewStatusTag(s: string): { type: 'info' | 'success' | 'warnin
 export const natureLabel = (n: string | null) =>
   n === 'S' ? '强制（shall）' : n === 'RP' ? '建议（should）' : '未判定'
 
+/** 性质的标签样式（颜色 + 短文案），供表格列等需要区分强制的紧凑场景；长文案用 natureLabel */
+export function natureTag(n: string | null | undefined): { type: 'danger' | 'info'; label: string } {
+  if (n === 'S') return { type: 'danger', label: '强制' }
+  if (n === 'RP') return { type: 'info', label: '建议' }
+  return { type: 'info', label: '未判定' }
+}
+
 export const fmtTime = (t: string | null | undefined) => (t ? t.slice(0, 19).replace('T', ' ') : '')

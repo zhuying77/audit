@@ -15,6 +15,7 @@ import { migrate } from 'drizzle-orm/better-sqlite3/migrator'
 import { useDb } from '../server/db'
 import type { ConfirmManyResult } from '../server/utils/review-service'
 import { FIVE, buildDocx, drawing, headRows, main, p, subsectionHeading, tc, tr } from './helpers/docx-fixture'
+import { createTestIsolation } from './helpers/test-isolation'
 
 const TEST_DB = 'data/test-e2e.db'
 const TEST_UPLOADS = 'data/test-e2e-uploads'
@@ -31,11 +32,8 @@ const ORG_1_1_1_SOURCE_LINES = 48
 /** 演示版的操作人由服务端给定（规格：导入/校核/发布为同一演示账号） */
 const DEMO_ACTOR = '演示账号'
 
-/** 只清理测试专属路径；路径白名单，防止误删真实存档或数据库 */
-function removeTestPath(p: string) {
-  if (!p.startsWith('data/test-e2e')) throw new Error(`拒绝清理非测试专属路径：${p}`)
-  rmSync(p, { recursive: true, force: true })
-}
+// 测试隔离辅助（清理白名单、真实数据快照与指纹）从 test/helpers/test-isolation.ts 引入，三个测试文件共用一份实现
+const { removeTestPath, snapshot, fileStamp } = createTestIsolation('data/test-e2e')
 
 /** 目录下的全部文件（正式存档按「对象+日期」分目录，所以要递归取） */
 function listFiles(dir: string): string[] {
@@ -43,29 +41,6 @@ function listFiles(dir: string): string[] {
     const p = `${dir}/${e.name}`
     return e.isDirectory() ? listFiles(p) : [p]
   })
-}
-
-/** 目录内各文件的散列快照；目录不存在返回 null */
-function snapshot(dir: string): Record<string, string> | null {
-  if (!existsSync(dir)) return null
-  const out: Record<string, string> = {}
-  // 递归取文件（正式存档按「对象+日期」分目录）；跳过目录会让快照漏掉全部存档，等于没在保护真实数据
-  const walk = (d: string) => {
-    for (const e of readdirSync(d, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-      const full = `${d}/${e.name}`
-      if (e.isDirectory()) walk(full)
-      else out[full.slice(dir.length + 1)] = createHash('sha256').update(readFileSync(full)).digest('hex')
-    }
-  }
-  walk(dir)
-  return out
-}
-
-/** 文件的大小与修改时间；不存在返回 null */
-function fileStamp(p: string): string | null {
-  if (!existsSync(p)) return null
-  const s = statSync(p)
-  return `${s.size}:${s.mtimeMs}`
 }
 
 const realUploadsBefore = snapshot(REAL_UPLOADS)

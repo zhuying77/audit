@@ -64,9 +64,12 @@ export const MARKER_CODES = ['[MA]', '(GM)', '►', '[SMS]', '[PCO]'] as const
 const CHECKBOX = '\u2610'
 const PUA = /^[\ue000-\uf8ff]+\s*/
 
-/** 残余的类别前缀：结构性异常（版式不合预期）/ 未识别（认不出的内容） */
-const KIND_STRUCTURAL = '结构异常'
+/** 残余的类别前缀：结构性异常（版式不合预期）/ 未识别（认不出的内容）。KIND_STRUCTURAL 供置信标记判定共用（单一出处） */
+export const KIND_STRUCTURAL = '结构异常'
 const KIND_UNKNOWN = '未识别'
+
+/** 九字段里的必填集（fillRate 的分母口径，也是「必填缺失」置信与确认拦截的口径——三处共用这一份） */
+export const REQUIRED_FIELDS = ['code', 'subsection', 'text', 'nature'] as const satisfies readonly (keyof Provision)[]
 
 // ---- XML（可扩展标记语言）树层 ----
 /** fast-xml-parser 的保序节点：{ '标签名': 子节点[] } 或 { '#text': '文本' } */
@@ -360,7 +363,7 @@ export async function parseIsmDocx(data: Buffer | Uint8Array): Promise<ParseResu
   stats.annexCount = annexes.length
   stats.residualCount = provisions.reduce((s, p) => s + p.residuals.length, 0)
   stats.withMa = provisions.filter((p) => p.markers.includes('[MA]')).length
-  const required: (keyof Provision)[] = ['code', 'subsection', 'text', 'nature']
+  const required = REQUIRED_FIELDS
   const missing = provisions.reduce((s, p) => s + required.filter((f) => !p[f]).length, 0)
   stats.fillRate = provisions.length ? 1 - missing / (provisions.length * required.length) : 0
   return { provisions, sources, annexes, stats }

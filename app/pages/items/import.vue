@@ -4,7 +4,7 @@
 import type { BatchDetail, BatchItemRow } from '~~/server/utils/import-service'
 import type { DiffReport, PublishOutcome, PublishPreview, PublishSummary } from '~~/server/utils/publish-service'
 import type { PdfCheckReport } from '~~/server/utils/pdf-check-service'
-import { confidenceTag, fmtTime, markerLabel, natureLabel, reviewStatusTag } from '~/utils/standard-labels'
+import { confidenceTag, fmtTime, markerLabel, natureLabel, natureTag, reviewStatusTag } from '~/utils/standard-labels'
 import { errorReason } from '~/utils/error-reason'
 
 const route = useRoute()
@@ -415,8 +415,8 @@ const criterionCount = (m: BatchItemRow['provision']['maturity']) =>
         </el-table-column>
         <el-table-column label="性质" width="90">
           <template #default="{ row }">
-            <el-tag size="small" :type="row.provision.nature === 'S' ? 'danger' : 'info'">
-              {{ row.provision.nature === 'S' ? '强制' : row.provision.nature === 'RP' ? '建议' : '未判定' }}
+            <el-tag size="small" :type="natureTag(row.provision.nature).type">
+              {{ natureTag(row.provision.nature).label }}
             </el-tag>
           </template>
         </el-table-column>
