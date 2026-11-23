@@ -1,54 +1,32 @@
 <script setup lang="ts">
-// 页面壳：顶栏 + 左侧两级导航 + 内容区（对齐原型 m3 框架）
+// 应用入口。框架壳（蓝色顶栏 + 左侧两级导航 + 内容区，对齐原型框架）在 layouts/default.vue；登录页不套壳。
+// 这里做两件事：统一的页面标题，以及确认登录状态——
+//   打开系统时向服务端问一次「当前是谁」；已登录时访问登录页 → 回首页。
+// 这里没有登录门，也不做权限拦截：没登录照样能打开任何页面（规格：权限拦截本切片不做，随 M1 起逐模块落实）。
+// 确认登录状态失败时静默按未登录处理（见 app/stores/auth.ts），不弹错误——既有的标准导入等页面打开时不该因此每次都报错。
 // 单页应用形态下没有服务端生成的页面标题，由各页面声明、这里统一加系统名
+import { storeToRefs } from 'pinia'
+import { useAuthStore } from '~/stores/auth'
+
 useHead({ titleTemplate: (title) => (title ? `${title} · 运行质量审计管理系统` : '运行质量审计管理系统') })
-const menus = [
-  {
-    label: '审计事项管理',
-    children: [
-      { label: '标准导入', to: '/items/import' },
-      { label: '事项清单', to: '/items' },
-    ],
-  },
-]
+
 const route = useRoute()
+const auth = useAuthStore()
+const { user } = storeToRefs(auth) // 要在监听里用的用户对象：从 store 里取出来仍是响应式的
+const isLoginPage = computed(() => route.path === '/login')
+
+onMounted(() => {
+  auth.refresh()
+})
+
+// 已登录时访问登录页 → 回首页。登录成功后登录页自己不做跳转，都汇到这里
+watch([user, isLoginPage], () => {
+  if (user.value && isLoginPage.value) navigateTo('/', { replace: true })
+})
 </script>
 
 <template>
-  <el-container class="shell">
-    <el-header class="topbar" height="48px">
-      <span class="brand">运行质量审计管理系统</span>
-      <el-tag size="small" type="info" effect="plain">演示</el-tag>
-    </el-header>
-    <!-- 主体容器必须允许收缩到比内容更矮：否则纵向壳里的子项默认「最小高度 = 内容高度」，会被长页面撑开而溢出壳外 -->
-    <el-container class="shell-body">
-      <el-aside width="200px" class="sidebar">
-        <el-menu :default-active="route.path" router>
-          <template v-for="m in menus" :key="m.label">
-            <div class="menu-group">{{ m.label }}</div>
-            <el-menu-item v-for="c in m.children" :key="c.to" :index="c.to">
-              {{ c.label }}
-            </el-menu-item>
-          </template>
-        </el-menu>
-      </el-aside>
-      <el-main class="content">
-        <NuxtPage />
-      </el-main>
-    </el-container>
-  </el-container>
+  <NuxtLayout>
+    <NuxtPage />
+  </NuxtLayout>
 </template>
-
-<style scoped>
-.shell { height: 100vh; }
-.shell-body { min-height: 0; }
-.topbar {
-  display: flex; align-items: center; gap: 10px;
-  border-bottom: 1px solid var(--el-border-color-light);
-}
-.brand { font-weight: 600; }
-.sidebar { border-right: 1px solid var(--el-border-color-light); }
-.menu-group {
-  padding: 12px 20px 4px; font-size: 12px; color: var(--el-text-color-secondary);
-}
-</style>

@@ -4,11 +4,13 @@
 // - better-sqlite3 为原生模块：ADR（架构决策记录）写「需声明为服务端外部依赖，脚手架时按实际版本验证」。
 //   2026-11-23 按 Nuxt 4.5.2 验证的结论：配置项 serverExternalPackages 已不存在（nitro 层也不再从本文件传入），
 //   无需声明——端到端测试走的是真实生产构建，不声明也能正常使用。
+// - 状态管理用 Pinia（ADR（架构决策记录）第 1 号决策表）：经 @pinia/nuxt 模块接入；
+//   第一个跨页面共享的状态是「当前用户」（M0 工单 03，app/stores/auth.ts）
 export default defineNuxtConfig({
   compatibilityDate: '2025-07-15',
   devtools: { enabled: false },
   ssr: false,
-  modules: ['@element-plus/nuxt'],
+  modules: ['@element-plus/nuxt', '@pinia/nuxt'],
   css: ['~/assets/css/main.css'],
   nitro: {
     externals: {

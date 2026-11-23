@@ -14,13 +14,16 @@
   },
   "dependencies": {
     "@element-plus/nuxt": "^1.1.4",
+    "@pinia/nuxt": "^1.0.3",
+    "@vue/devtools-api": "^8.2.1",
     "better-sqlite3": "^11.10.0",
     "drizzle-orm": "^0.44.2",
     "element-plus": "^2.10.4",
     "fast-xml-parser": "^5.12.1",
     "jszip": "^3.10.2",
     "nuxt": "^4.0.0",
-    "pdfjs-dist": "^6.5.438"
+    "pdfjs-dist": "^6.5.438",
+    "pinia": "^4.1.0"
   },
   "devDependencies": {
     "@nuxt/test-utils": "^4.4.0",

@@ -9,6 +9,36 @@ html:root {
   --el-color-primary-light-8: #cce2ff;
   --el-color-primary-light-9: #e6f0ff;
   --el-color-primary-dark-2: #005785;
+
+  /* 邮航蓝界面规范的共用取值（M0 工单 03）：取值对齐原型共享框架 prototype/assets/sms-frame.css
+     （侧栏底色、菜单项的悬停与当前项、表头的底色与文字、卡片边框） */
+  --audit-nav: #001824;          /* 深色窄侧栏的底色 */
+  --audit-nav-hover: #174766;    /* 侧栏菜单项悬停 */
+  --audit-nav-selected: #075d8d; /* 侧栏当前菜单项 */
+  --audit-head: #dce8ef;         /* 浅蓝表头 */
+  --audit-ink: #244a62;          /* 表头文字 */
+  --audit-line: #dce5ec;         /* 白色卡片的边框 */
+}
+
+/* —— 各页共用的骨架类：页面标题、紧凑筛选条、白色卡片（M0 工单 03）—— */
+/* 页面标题：内容区里的一级标题统一成紧凑样式（各页都在开头放一个 h2） */
+.content h2 {
+  margin: 0 0 12px; font-size: 16px; font-weight: 600; color: #23516f;
+}
+.filterbar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 18px; padding: 4px 0 12px; }
+.filterbar .field { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+.filterbar .field > label { color: #7f909c; font-size: 12px; }
+.filterbar .push { margin-left: auto; }
+.panel { border: 1px solid var(--audit-line); background: #fff; border-radius: 3px; }
+.panel-body { display: flex; align-items: stretch; min-height: 0; }
+.pane-title {
+  flex: none; padding: 8px 12px; font-size: 12px; color: #909399;
+  background: #fafafa; border-bottom: 1px solid #f0f0f0;
+}
+/* 表头改浅蓝：组件库把这两个变量定义在 .el-table 自身上、且在本文件之后加载，选择器要更高一级才盖得住 */
+html:root .el-table {
+  --el-table-header-bg-color: var(--audit-head);
+  --el-table-header-text-color: var(--audit-ink);
 }
 
 html, body, #__nuxt { margin: 0; height: 100%; }

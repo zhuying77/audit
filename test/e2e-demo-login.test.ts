@@ -1,0 +1,544 @@
+// 演示登录与基础查询接口的端到端测试（M0 工单 03 验收）：登录 → 当前用户 → 退出；名册（组织树、按专业与单位筛选）；配置版本。
+// 期望值来自独立真值源：样例名册的独立抄录（姓名、职务、折算后的整专业，不引用种子常量自推）、规格登记的七个配置键名。
+//
+// 隔离约定同既有端到端文件：只用 data/test-m0 前缀的专属库与存档目录（本文件不上传文件，存档目录只是占位）；
+// 专属库先跑完整条迁移链再执行种子；结束时比对真实存档目录 data/uploads 与开发库 data/audit.db 的快照，证明测试没有触碰它们。
+// 会话靠 Cookie（会话小甜饼）维持：测试里的 call() 记下响应设置的会话标识，之后每个请求像浏览器一样自动带上；
+// 另有一项把服务停掉再起，验证会话不依赖服务端内存。
+// 本切片没有登录门，也不做权限拦截：未登录访问页面地址与接口都照常放行，有两项断言守着这一点。
+// 末尾两项守着「库还没有迁移」的情形：出错翻译只认「库里没有这张表」；零张表的空库上页面地址照常返回、接口如实说明原因
+//（库是全新的空文件，也在隔离前缀内；用完删除，最后把服务切回种子库）。
+// @nuxt/test-utils 的 setup 必须在文件顶层调用（内部挂 vitest 钩子），不能放进 beforeAll。
+import { afterAll, describe, expect, it } from 'vitest'
+import Database from 'better-sqlite3'
+import { setup, startServer, stopServer, $fetch, fetch } from '@nuxt/test-utils/e2e'
+import { sql } from 'drizzle-orm'
+import { migrate } from 'drizzle-orm/better-sqlite3/migrator'
+import { useDb } from '../server/db'
+import { seed } from '../server/db/seed'
+import { missingTableReason, readableDbError } from '../server/utils/db-http'
+import type { OrgNode, UserProfile } from '../server/utils/user-service'
+import type { SessionUser } from '../server/utils/session'
+import type { SettingVersion } from '../server/utils/setting-service'
+import { createTestIsolation } from './helpers/test-isolation'
+
+const TEST_DB = 'data/test-m0-login.db'
+const TEST_UPLOADS = 'data/test-m0-login-uploads'
+const REAL_UPLOADS = 'data/uploads'
+const REAL_DB = 'data/audit.db'
+/** 种子写入时间固定：断言录入时间时有确定的期望值 */
+const SEEDED_AT = '2026-11-23T12:00:00.000Z'
+
+/** 样例名册的独立抄录（姓名、职务、折算后的整专业），出处同种子测试：符合性报告（CR）样例第 3 页 */
+const ROSTER: { name: string; jobTitle: string; disciplines: string[] }[] = [
+  { name: '于晓晨', jobTitle: '内审员', disciplines: ['FLT'] },
+  { name: '何佳', jobTitle: '内审员', disciplines: ['FLT'] },
+  { name: '何羿', jobTitle: '内审员', disciplines: ['FLT'] },
+  { name: '史国向', jobTitle: '内审员', disciplines: ['ORG'] },
+  { name: '周昊阳', jobTitle: '内审员', disciplines: ['FLT'] },
+  { name: '张志明', jobTitle: '内审员', disciplines: ['GRH', 'ORG'] },
+  { name: '张远逸', jobTitle: '飞行员', disciplines: ['FLT', 'GRH'] },
+  { name: '曹俊颖', jobTitle: '职员', disciplines: ['FLT'] },
+  { name: '李国珍', jobTitle: '内审员', disciplines: ['CGO', 'GRH'] },
+  { name: '李文彬', jobTitle: '职员', disciplines: ['MNT'] },
+  { name: '李晓春', jobTitle: '副经理', disciplines: ['FLT'] },
+  { name: '王晶晶', jobTitle: '职员', disciplines: ['ORG'] },
+  { name: '王珊华', jobTitle: '内审员', disciplines: ['ORG'] },
+  { name: '王璐', jobTitle: '内审员', disciplines: ['MNT'] },
+  { name: '王鑫', jobTitle: '内审员', disciplines: ['MNT'] },
+  { name: '王鸿威', jobTitle: '机长/内审员', disciplines: ['FLT'] },
+  { name: '茹金', jobTitle: '内审员', disciplines: ['MNT'] },
+  { name: '薛晓青', jobTitle: '内审员', disciplines: ['MNT'] },
+  { name: '郭华', jobTitle: '内审员', disciplines: ['SEC'] },
+  { name: '郭磊', jobTitle: '飞行员/内审员', disciplines: ['FLT'] },
+  { name: '陈文轩', jobTitle: '内审员', disciplines: ['DSP', 'GRH', 'ORG'] },
+  { name: '黄皝', jobTitle: '内审员', disciplines: ['MNT'] },
+]
+/** 八个专业分册的专业码与中文名（专业字典与「授权专业用中文名显示」的独立期望值） */
+const DISCIPLINE_NAMES: Record<string, string> = {
+  ORG: '组织与管理', FLT: '飞行', DSP: '签派', CAB: '客舱',
+  MNT: '维修', GRH: '地面保障', CGO: '货运', SEC: '安保',
+}
+/** 规格登记的七个配置键名与种子里的中文名 */
+const SETTING_NAMES: Record<string, string> = {
+  risk_matrix: '风险矩阵', deadline_rule: '期限规则', audit_frequency: '审计频次', numbering: '编号样式',
+  notification_thresholds: '通知阈值', calendar: '工作日历', company_profile: '公司资料',
+}
+/** 规格与种子票面列出的八个计划实证单位 */
+const UNITS = ['机务工程部', '飞机维修部', '飞行技术部', '飞行部', '运行控制中心', '网络保障部', '保卫部', '南京分公司']
+
+// 测试隔离辅助（清理白名单、真实数据快照与指纹）从 test/helpers/test-isolation.ts 引入，几个测试文件共用一份实现
+const { removeTestPath, snapshot, fileStamp } = createTestIsolation('data/test-m0')
+
+const realUploadsBefore = snapshot(REAL_UPLOADS)
+const realDbBefore = fileStamp(REAL_DB)
+
+for (const f of [TEST_DB, `${TEST_DB}-wal`, `${TEST_DB}-shm`, 'data/test-m0-empty.db', 'data/test-m0-empty.db-wal', 'data/test-m0-empty.db-shm']) removeTestPath(f)
+removeTestPath(TEST_UPLOADS)
+process.env.DATABASE_URL = TEST_DB
+process.env.UPLOAD_DIR = TEST_UPLOADS
+// 专属库：跑完整条迁移链并开启外键（与种子测试同一做法），再写入种子
+const testDb = useDb(TEST_DB)
+migrate(testDb, { migrationsFolder: 'server/db/migrations' })
+seed(testDb, SEEDED_AT)
+
+await setup({ build: true, env: { DATABASE_URL: TEST_DB, UPLOAD_DIR: TEST_UPLOADS } })
+
+// —— 会话保管：模拟浏览器对 Cookie（会话小甜饼）的处理 ——
+const SESSION_COOKIE = 'audit_session'
+let session: string | null = null
+
+/** 响应里设置会话标识的 Set-Cookie 头；响应没有动它时返回空数组 */
+const sessionCookies = (res: Response) => res.headers.getSetCookie().filter((c) => c.startsWith(`${SESSION_COOKIE}=`))
+
+/** 响应设置的会话标识；被清除或没有设置时为空 */
+function sessionFrom(res: Response): string | null {
+  const [cookie] = sessionCookies(res)
+  if (!cookie) return null
+  const [head, ...attributes] = cookie.split(';')
+  const pair = head ?? ''
+  return attributes.some((a) => /^\s*max-age=0$/i.test(a)) ? null : pair.slice(SESSION_COOKIE.length + 1)
+}
+
+/** 像浏览器一样发请求：自动带上已有的会话标识，并记下响应新设的标识 */
+async function call(path: string, init: RequestInit = {}) {
+  const headers = new Headers(init.headers)
+  if (session) headers.set('cookie', `${SESSION_COOKIE}=${session}`)
+  const res = await fetch(path, { ...init, headers })
+  if (sessionCookies(res).length) session = sessionFrom(res)
+  return res
+}
+
+const postJson = (path: string, body?: unknown) => call(path, {
+  method: 'POST', headers: { 'content-type': 'application/json' }, body: body === undefined ? '' : JSON.stringify(body),
+})
+/** 当前用户（带着会话标识） */
+const me = async (): Promise<SessionUser | null> => {
+  const body = (await (await call('/api/auth/me')).json()) as { user: SessionUser | null }
+  return body.user
+}
+const rejectReason = async (res: Response) => String(((await res.json()) as { message?: string }).message ?? '')
+const auditorsOf = async (query = '') => {
+  const url: string = query ? `/api/roster/auditors?${query}` : '/api/roster/auditors'
+  return $fetch<{ total: number; items: UserProfile[] }>(url)
+}
+const namesOf = (rows: UserProfile[]) => rows.map((r) => r.displayName)
+/** 发一个应当被拒绝的名册请求，返回状态码与响应体里的原因 */
+async function rosterRejection(query: string): Promise<[number, string]> {
+  const res = await fetch(`/api/roster/auditors?${query}`)
+  return [res.status, await rejectReason(res)]
+}
+const tree = async () => (await $fetch<{ items: OrgNode[] }>('/api/roster/organizations')).items
+const settings = async () => (await $fetch<{ items: SettingVersion[] }>('/api/settings')).items
+
+afterAll(() => {
+  // 测试期间真实存档目录与开发库不应被创建、删除或改写
+  expect(snapshot(REAL_UPLOADS)).toEqual(realUploadsBefore)
+  expect(fileStamp(REAL_DB)).toBe(realDbBefore)
+})
+
+describe('演示登录（M0 工单 03）', () => {
+  it('未登录：当前用户接口正常回答「空用户」（200，不是报错也不是跳转）；账号清单列出种子账号（演示管理员加 22 名审计员，各带姓名与岗位）', async () => {
+    session = null
+    const res = await call('/api/auth/me')
+    // 没登录是一种正常状态：状态码 200、响应体里用户为空，不重定向
+    expect([res.status, res.headers.get('location')]).toEqual([200, null])
+    expect(await res.json()).toEqual({ user: null })
+    expect(await me()).toBeNull()
+
+    const { items } = await $fetch<{ items: { account: string; displayName: string; jobTitle: string | null }[] }>('/api/auth/accounts')
+    expect(items).toHaveLength(ROSTER.length + 1)
+    // 演示管理员排在最前（录入在先）；其余 22 人与样例名册逐人一致，顺序不变
+    expect(items[0]).toMatchObject({ account: 'admin', displayName: '演示管理员', jobTitle: '系统管理员' })
+    expect(items.slice(1).map((a) => [a.displayName, a.jobTitle])).toEqual(ROSTER.map((r) => [r.name, r.jobTitle]))
+    // 账号各不相同；清单只有账号、姓名、岗位三项——假登录没有密码，也不下发别的字段
+    expect(new Set(items.map((a) => a.account)).size).toBe(items.length)
+    for (const a of items) expect(Object.keys(a).sort()).toEqual(['account', 'displayName', 'jobTitle'])
+  })
+
+  it('没有登录门：未登录直接访问各页面地址，服务端照常返回页面壳、不重定向到登录页；既有接口也不要求登录', async () => {
+    session = null
+    // 单页应用形态：每个页面地址返回的都是同一份页面壳，由浏览器里的脚本渲染；服务端不做任何登录跳转
+    const shells = new Set<string>()
+    for (const path of ['/', '/login', '/auditors', '/settings', '/items', '/items/import', '/items/import-review']) {
+      const res = await call(path)
+      expect([res.status, res.headers.get('location')], path).toEqual([200, null])
+      expect(res.headers.get('content-type') ?? '', path).toContain('text/html')
+      shells.add(await res.text())
+    }
+    expect(shells.size).toBe(1)
+    expect([...shells][0]).toContain('id="__nuxt"')
+    // 既有接口同样不要求登录：不带会话标识照常得到接口自己的回答（批次不存在 → 404），而不是被挡在登录上
+    expect(await $fetch<{ ok: boolean }>('/api/health')).toEqual({ ok: true })
+    await expect($fetch('/api/import/batches/999999')).rejects.toMatchObject({ statusCode: 404 })
+  })
+
+  it('选中账号即登录：返回当前用户，并把账号名写进仅 HTTP（超文本传输协议）可读的 Cookie（会话小甜饼）', async () => {
+    session = null
+    const res = await postJson('/api/auth/login', { account: 'zhangzhiming' })
+    expect(res.status).toBe(200)
+
+    const user = (await res.json()) as SessionUser
+    // 姓名、岗位取自样例名册；等级样例里没有，如实为空；所属单位是公司根节点
+    expect(user).toMatchObject({ account: 'zhangzhiming', displayName: '张志明', jobTitle: '内审员', grade: null })
+    expect(user.organization.name).toBe('中国邮政航空有限责任公司')
+    // 授权专业是整专业（样例的检查单范围是地面保障第 2—4 子部分、组织第 1—4 子部分，按整专业折算成两个专业），用中文名显示
+    expect([...user.disciplines].sort((a, b) => a.code.localeCompare(b.code))).toEqual([
+      { code: 'GRH', name: '地面保障' }, { code: 'ORG', name: '组织与管理' },
+    ])
+    expect(user).not.toHaveProperty('status')
+    expect(user).not.toHaveProperty('authorizations')
+
+    // 会话标识：值是账号名；页面脚本读不到（HttpOnly）；七天有效；同站请求才会带上
+    const [cookie] = sessionCookies(res)
+    if (!cookie) throw new Error('登录响应没有设置会话标识')
+    const attributes = cookie.split(';').map((a) => a.trim().toLowerCase())
+    expect(cookie.startsWith(`${SESSION_COOKIE}=zhangzhiming`)).toBe(true)
+    expect(attributes).toContain('httponly')
+    expect(attributes).toContain('samesite=lax')
+    expect(attributes).toContain('path=/')
+    expect(attributes).toContain('max-age=604800')
+    expect(session).toBe('zhangzhiming')
+  })
+
+  it('会话保持有效：之后的请求只带着会话标识，查到的仍是这位用户；换一个账号登录后才换成另一个人', async () => {
+    session = null
+    const first = (await (await postJson('/api/auth/login', { account: 'guohua' })).json()) as SessionUser
+    expect(session).toBe('guohua')
+    expect(first).toMatchObject({ account: 'guohua', displayName: '郭华', jobTitle: '内审员' })
+    expect(first.disciplines).toEqual([{ code: 'SEC', name: '安保' }])
+    // 之后的请求不再提供账号，只带会话标识——查到的仍是同一个人、内容不变
+    expect(await me()).toEqual(first)
+    expect(await me()).toEqual(first)
+
+    // 换人登录：会话标识随之更换，当前用户变成新账号
+    const second = (await (await postJson('/api/auth/login', { account: 'liguozhen' })).json()) as SessionUser
+    expect(session).toBe('liguozhen')
+    expect(await me()).toEqual(second)
+    expect(await me()).toMatchObject({ account: 'liguozhen', displayName: '李国珍' })
+    // 不带标识的请求仍是未登录
+    expect((await $fetch<{ user: SessionUser | null }>('/api/auth/me')).user).toBeNull()
+  })
+
+  it('登录校验：账号缺失、类型不对、格式不对、不存在都被拒绝，且不建立会话', async () => {
+    const bad = [undefined, {}, { account: 42 }, { account: '' }, { account: '   ' }, { account: 'not an account!' }, { account: 'nobody-here' }]
+    for (const body of bad) {
+      session = 'sentinel' // 已有登录不变：被拒绝的登录既不建立新会话，也不改写已有标识
+      const res = await postJson('/api/auth/login', body)
+      expect([res.status, sessionCookies(res).length, session], JSON.stringify(body)).toEqual([400, 0, 'sentinel'])
+    }
+    expect(await rejectReason(await postJson('/api/auth/login', { account: 'nobody-here' }))).toBe('账号不存在')
+    expect(await rejectReason(await postJson('/api/auth/login', { account: 'not an account!' }))).toBe('账号格式不正确')
+    session = null
+  })
+
+  it('已停用的账号不能登录、不出现在账号清单，带着它的旧会话标识也不算已登录；恢复在用后一切照旧', async () => {
+    const setStatus = (status: 'active' | 'inactive') =>
+      testDb.run(sql`update app_user set status = ${status} where account = 'wanglu'`)
+    try {
+      // 先登录拿到会话标识，再把账号停用：模拟「登录之后被停用」
+      await postJson('/api/auth/login', { account: 'wanglu' })
+      expect(await me()).toMatchObject({ account: 'wanglu', displayName: '王璐' })
+      setStatus('inactive')
+
+      expect(await me()).toBeNull()
+      const res = await postJson('/api/auth/login', { account: 'wanglu' })
+      expect([res.status, await rejectReason(res)]).toEqual([400, '账号已停用，不能登录'])
+      const { items } = await $fetch<{ items: { account: string }[] }>('/api/auth/accounts')
+      expect(items.map((a) => a.account)).not.toContain('wanglu')
+      expect(items).toHaveLength(ROSTER.length)
+    } finally {
+      setStatus('active')
+    }
+    expect((await postJson('/api/auth/login', { account: 'wanglu' })).status).toBe(200)
+    expect(await me()).toMatchObject({ account: 'wanglu', displayName: '王璐' })
+  })
+
+  it('手工伪造或过期的会话标识不被认作已登录：指向不存在的账号、格式不对的值都按未登录处理', async () => {
+    for (const cookie of ['audit_session=nobody-here', 'audit_session=', 'audit_session=%3Cscript%3E', `audit_session=${'a'.repeat(40)}`]) {
+      const { user } = await $fetch<{ user: SessionUser | null }>('/api/auth/me', { headers: { cookie } })
+      expect(user, cookie).toBeNull()
+    }
+  })
+
+  it('退出登录：服务端让浏览器清除会话标识，之后查当前用户为空；没有会话时退出也照常成功', async () => {
+    await postJson('/api/auth/login', { account: 'chenwenxuan' })
+    expect(await me()).toMatchObject({ account: 'chenwenxuan', displayName: '陈文轩' })
+
+    const res = await postJson('/api/auth/logout')
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ ok: true })
+    const [cookie] = sessionCookies(res)
+    if (!cookie) throw new Error('退出响应没有清除会话标识')
+    expect(cookie.split(';').map((a) => a.trim().toLowerCase())).toContain('max-age=0')
+    expect(session).toBeNull() // 浏览器据此丢弃标识
+    expect(await me()).toBeNull()
+
+    expect((await postJson('/api/auth/logout')).status).toBe(200)
+    expect(await me()).toBeNull()
+  })
+
+  it('服务重启后会话仍然有效：会话不记在服务端内存里，重启后带着同一个标识查到的还是这位用户', async () => {
+    await postJson('/api/auth/login', { account: 'shiguoxiang' })
+    const before = await me()
+    expect(before).toMatchObject({ account: 'shiguoxiang', displayName: '史国向' })
+
+    await stopServer()
+    await startServer()
+
+    expect(await me()).toEqual(before)
+    expect(session).toBe('shiguoxiang')
+  })
+})
+
+describe('审计员名册（M0 工单 03）', () => {
+  it('组织树：公司根节点下挂八个计划实证单位，层级与编码齐全', async () => {
+    const items = await tree()
+    expect(items).toHaveLength(1)
+    const [company] = items
+    if (!company) throw new Error('组织树没有根节点')
+    expect(company).toMatchObject({ name: '中国邮政航空有限责任公司', kind: 'company', parentId: null })
+    expect(company.children.map((c) => c.name)).toEqual(UNITS)
+    for (const unit of company.children) {
+      expect(unit.parentId, unit.name).toBe(company.id)
+      expect(unit.children, unit.name).toEqual([])
+    }
+    const codes = [company, ...company.children].map((o) => o.code)
+    expect(codes.every((c) => typeof c === 'string' && c.length > 0)).toBe(true)
+    expect(new Set(codes).size).toBe(codes.length)
+  })
+
+  it('专业字典：八个专业、中文名齐全，客舱标记不适用', async () => {
+    const { items } = await $fetch<{ items: { code: string; name: string; notApplicable: boolean }[] }>('/api/disciplines')
+    expect(items.map((d) => d.code)).toEqual(['ORG', 'FLT', 'DSP', 'CAB', 'MNT', 'GRH', 'CGO', 'SEC'])
+    for (const d of items) expect([d.code, d.name]).toEqual([d.code, DISCIPLINE_NAMES[d.code]])
+    expect(items.filter((d) => d.notApplicable).map((d) => d.code)).toEqual(['CAB'])
+  })
+
+  it('名册：22 名审计员逐人核对姓名、岗位与授权专业；演示管理员不在册；等级全部未登记（不编造）', async () => {
+    const { total, items } = await auditorsOf()
+    expect(total).toBe(ROSTER.length)
+    expect(namesOf(items)).toEqual(ROSTER.map((r) => r.name)) // 顺序与样例一致
+    expect(items.some((r) => r.account === 'admin')).toBe(false)
+    for (const [i, row] of items.entries()) {
+      const expected = ROSTER[i]
+      if (!expected) throw new Error(`名册多出一人：${row.displayName}`)
+      expect([row.displayName, row.jobTitle]).toEqual([expected.name, expected.jobTitle])
+      expect(row.grade, row.displayName).toBeNull() // 样例名册没有等级一栏：如实为空
+      expect([row.status, row.organization.name], row.displayName)
+        .toEqual(['active', '中国邮政航空有限责任公司'])
+      // 授权是整专业记录：专业码、中文名、有效期与状态都如实返回
+      const codes = row.authorizations.map((a) => a.disciplineCode).sort()
+      expect(codes, row.displayName).toEqual([...expected.disciplines].sort())
+      for (const a of row.authorizations) {
+        expect(a.disciplineName, row.displayName).toBe(DISCIPLINE_NAMES[a.disciplineCode])
+        expect([a.status, a.validFrom, a.validUntil], row.displayName).toEqual(['active', '2026-01-01', '2027-12-31'])
+      }
+    }
+    // 22 人合计 27 条整专业授权
+    expect(items.reduce((n, r) => n + r.authorizations.length, 0)).toBe(27)
+  })
+
+  it('按专业筛选：八个专业各自的结果与样例名册折算的整专业一致（客舱没有人）', async () => {
+    for (const code of Object.keys(DISCIPLINE_NAMES)) {
+      const { total, items } = await auditorsOf(`discipline=${code}`)
+      const expected = ROSTER.filter((r) => r.disciplines.includes(code)).map((r) => r.name)
+      expect([total, namesOf(items)], code).toEqual([expected.length, expected])
+    }
+    // 抽查两个人数：飞行 9 人（于晓晨、何佳、何羿、周昊阳、张远逸、曹俊颖、李晓春、王鸿威、郭磊），维修 6 人
+    expect(namesOf((await auditorsOf('discipline=FLT')).items)).toEqual([
+      '于晓晨', '何佳', '何羿', '周昊阳', '张远逸', '曹俊颖', '李晓春', '王鸿威', '郭磊',
+    ])
+    expect((await auditorsOf('discipline=MNT')).total).toBe(6)
+    expect(await auditorsOf('discipline=CAB')).toEqual({ total: 0, items: [] })
+  })
+
+  it('按单位筛选：公司（含全部下级）名下 22 人；部门名下暂时没有人；可以与专业筛选叠加', async () => {
+    const [company] = await tree()
+    if (!company) throw new Error('组织树没有根节点')
+    const companyQuery = `organizationId=${company.id}`
+    expect(namesOf((await auditorsOf(companyQuery)).items)).toEqual(ROSTER.map((r) => r.name))
+
+    // 种子数据里 22 人统一挂公司根节点（样例没有部门一栏），所以按部门筛不到人——如实为空，不是接口出错
+    for (const unit of company.children) {
+      expect(await auditorsOf(`organizationId=${unit.id}`), unit.name).toEqual({ total: 0, items: [] })
+    }
+
+    // 叠加：公司名下 + 维修专业 = 名册里有维修授权的 6 个人
+    const maintenance = ROSTER.filter((r) => r.disciplines.includes('MNT')).map((r) => r.name)
+    const both = await auditorsOf(`${companyQuery}&discipline=MNT`)
+    expect([both.total, namesOf(both.items)]).toEqual([6, maintenance])
+  })
+
+  it('授权记录的状态如实返回：按专业筛选只算「有效」记录；有暂停或撤销记录的人仍然在册', async () => {
+    const setAuthorizationStatus = (account: string, disciplineCode: string, status: string) =>
+      testDb.run(sql`update auditor_authorization set status = ${status}
+        where user_id = (select id from app_user where account = ${account}) and discipline_code = ${disciplineCode}`)
+    try {
+      setAuthorizationStatus('chenwenxuan', 'DSP', 'revoked') // 他另有地面保障、组织两个专业
+      setAuthorizationStatus('guohua', 'SEC', 'suspended') // 他只有安保一个专业
+      const { total, items } = await auditorsOf()
+      expect(total).toBe(ROSTER.length) // 两人都仍在册
+      const chen = items.find((r) => r.account === 'chenwenxuan')
+      const guo = items.find((r) => r.account === 'guohua')
+      expect(chen?.authorizations.find((a) => a.disciplineCode === 'DSP')).toMatchObject({ status: 'revoked', disciplineName: '签派' })
+      expect(guo?.authorizations.map((a) => [a.disciplineCode, a.status])).toEqual([['SEC', 'suspended']])
+
+      // 筛选只认「有效」记录：签派、安保现在都没有人；地面保障不受影响
+      expect(await auditorsOf('discipline=DSP')).toEqual({ total: 0, items: [] })
+      expect(await auditorsOf('discipline=SEC')).toEqual({ total: 0, items: [] })
+      expect(namesOf((await auditorsOf('discipline=GRH')).items)).toEqual(['张志明', '张远逸', '李国珍', '陈文轩'])
+    } finally {
+      setAuthorizationStatus('chenwenxuan', 'DSP', 'active')
+      setAuthorizationStatus('guohua', 'SEC', 'active')
+    }
+    expect(namesOf((await auditorsOf('discipline=DSP')).items)).toEqual(['陈文轩'])
+    expect(namesOf((await auditorsOf('discipline=SEC')).items)).toEqual(['郭华'])
+  })
+
+  it('筛选值不合法：未知的专业码、不存在的单位、不是正整数的单位标识都返回 400 并说明原因；空串视为不限', async () => {
+    expect(await rosterRejection('discipline=XYZ')).toEqual([400, '未知的专业编码：XYZ'])
+    expect(await rosterRejection('discipline=mnt')).toEqual([400, '未知的专业编码：mnt']) // 专业码区分大小写
+    expect(await rosterRejection('organizationId=999999')).toEqual([400, '组织不存在'])
+    for (const bad of ['abc', '-1', '1.5', '0']) {
+      expect(await rosterRejection(`organizationId=${bad}`), bad).toEqual([400, '组织标识必须是正整数'])
+    }
+    expect((await auditorsOf('discipline=&organizationId=')).total).toBe(ROSTER.length)
+  })
+
+  it('本切片不做权限拦截：名册、组织树、专业字典与配置版本不要求登录就能查看（权限校验随 M1 落实）', async () => {
+    session = null
+    for (const path of ['/api/roster/auditors', '/api/roster/organizations', '/api/disciplines', '/api/settings']) {
+      expect((await call(path)).status, path).toBe(200)
+    }
+  })
+})
+
+describe('配置版本（M0 工单 03）', () => {
+  it('七个编码各一个版本，都是当前生效（修订号 1）；录入人与录入时间照种子；取值已解析成对象', async () => {
+    const items = await settings()
+    expect(items).toHaveLength(7)
+    expect([...new Set(items.map((s) => s.code))].sort()).toEqual(Object.keys(SETTING_NAMES).sort())
+    for (const s of items) {
+      expect([s.name, s.status, s.revisionNo], s.code).toEqual([SETTING_NAMES[s.code], 'active', 1])
+      expect([s.effectiveAt, s.createdBy, s.createdAt], s.code).toEqual(['2026-01-01', '演示管理员', SEEDED_AT])
+      expect(typeof s.value, s.code).toBe('object')
+      expect(s, s.code).not.toHaveProperty('valueJson') // 下发的是解析后的取值，不是存储用的文本
+    }
+    // 取值抽查：证明已解析且内容与种子一致（完整取值由种子测试逐项核对）
+    const valueOf = (code: string) => {
+      const item = items.find((s) => s.code === code)
+      if (!item) throw new Error(`缺少配置 ${code}`)
+      return item.value as Record<string, unknown>
+    }
+    expect(valueOf('deadline_rule')).toMatchObject({ defaultWorkdays: 10 })
+    expect(valueOf('calendar')).toMatchObject({ year: 2026 })
+    const levels = (valueOf('risk_matrix').levels as { level: number; min: number; max: number }[])
+      .map((l) => [l.level, l.min, l.max])
+    expect(levels).toEqual([[1, 1, 3], [2, 4, 12], [3, 15, 16], [4, 20, 25]])
+  })
+
+  it('同一编码的多个版本都列出（修订号从大到小），状态照实返回；每个编码最多一个「当前生效」版本', async () => {
+    testDb.run(sql`insert into app_setting (code, revision_no, name, value_json, status, effective_at, created_by, created_at)
+      values ('numbering', 2, '编号样式', '{"pattern":"demo"}', 'draft', null,
+              (select id from app_user where account = 'admin'), '2026-11-24T01:00:00.000Z')`)
+    try {
+      const items = await settings()
+      expect(items).toHaveLength(8)
+      const numbering = items.filter((s) => s.code === 'numbering')
+      expect(numbering.map((s) => [s.revisionNo, s.status, s.effectiveAt])).toEqual([[2, 'draft', null], [1, 'active', '2026-01-01']])
+      expect(numbering.map((s) => s.value)).toEqual([{ pattern: 'demo' }, expect.any(Object)])
+      const active = items.filter((s) => s.status === 'active')
+      expect(active).toHaveLength(7)
+      expect(new Set(active.map((s) => s.code)).size).toBe(7)
+    } finally {
+      testDb.run(sql`delete from app_setting where code = 'numbering' and revision_no = 2`)
+    }
+    expect(await settings()).toHaveLength(7)
+  })
+
+  it('只读：配置接口没有写入口，写请求进不了任何处理器，版本列表不变', async () => {
+    const before = await settings()
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE'] as const) {
+      const res = await fetch('/api/settings', {
+        method, headers: { 'content-type': 'application/json' },
+        body: method === 'DELETE' ? undefined : JSON.stringify({ code: 'numbering', revisionNo: 1, value: { pattern: 'tampered' } }),
+      })
+      // 这个地址只注册了读取处理器：写请求匹配不到任何处理器，框架照例回单页应用的页面壳（超文本标记语言），
+      // 不会是接口结果。将来若补上写接口，这里的响应会变成 JSON（JavaScript 对象表示法），断言随之提醒更新
+      expect(res.headers.get('content-type') ?? '', method).not.toContain('application/json')
+    }
+    expect(await settings()).toEqual(before)
+  })
+})
+
+describe('库还没有迁移时（M0 工单 03）', () => {
+  const MISSING = (table: string) => `数据库里没有数据表「${table}」：这个库可能还没有执行迁移，或者连接的不是预期的库`
+
+  it('出错翻译：只把「库里没有这张表」译成可读原因，别的错误原样抛出', () => {
+    expect(missingTableReason(new Error('no such table: app_user'))).toBe(MISSING('app_user'))
+    for (const other of [new Error('no such column: "importer_user_id"'), new Error('database is locked'), 'no such table: x', null, undefined]) {
+      expect(missingTableReason(other)).toBeNull()
+    }
+    // 正常返回值原样透传；别的错误是同一个对象原样再抛出，不改写
+    expect(readableDbError(() => 42)).toBe(42)
+    const original = new Error('磁盘已满')
+    let thrown: unknown
+    try { readableDbError(() => { throw original }) } catch (e) { thrown = e }
+    expect(thrown).toBe(original)
+    // 没有表：仍按服务端故障 500 返回，原因放响应体
+    let missing: unknown
+    try { readableDbError(() => { throw new Error('no such table: app_setting') }) } catch (e) { missing = e }
+    expect(missing).toMatchObject({ statusCode: 500, message: MISSING('app_setting') })
+  })
+
+  it('零张表的空库：页面地址照常返回；「当前用户」未登录时照常回答；其余接口如实说明「库里没有这张表」；回到种子库后一切照旧', async () => {
+    const EMPTY_DB = 'data/test-m0-empty.db'
+    const emptyFiles = [EMPTY_DB, `${EMPTY_DB}-wal`, `${EMPTY_DB}-shm`]
+    for (const f of emptyFiles) removeTestPath(f)
+    new Database(EMPTY_DB).close() // 全新的空库：零张表（只在隔离前缀内）
+    session = null
+    await stopServer()
+    await startServer({ env: { DATABASE_URL: EMPTY_DB } })
+    try {
+      // 没登录：「当前用户」不查库，照常回答空用户
+      const meRes = await call('/api/auth/me')
+      expect([meRes.status, await meRes.json()]).toEqual([200, { user: null }])
+      // 页面地址照常返回页面壳：库是空的，既有页面也不会被挡在外面
+      for (const path of ['/', '/items/import', '/auditors', '/login']) {
+        const res = await call(path)
+        expect([res.status, res.headers.get('location')], path).toEqual([200, null])
+        expect(res.headers.get('content-type') ?? '', path).toContain('text/html')
+      }
+      // 账号清单：如实说明为什么列不出账号（未处理的服务端错误会被框架统一成「Server Error」，所以接口要自己给出原因）
+      const accounts = await call('/api/auth/accounts')
+      expect([accounts.status, await rejectReason(accounts)]).toEqual([500, MISSING('app_user')])
+      // 带着旧的会话标识来问当前用户：同样如实说明（页面那边静默按未登录处理）
+      const stale = await fetch('/api/auth/me', { headers: { cookie: 'audit_session=zhangzhiming' } })
+      expect([stale.status, await rejectReason(stale)]).toEqual([500, MISSING('app_user')])
+      // 其余读基础表的接口也一样：先碰到的缺表各异，原因里写明是哪张表
+      for (const [path, table] of [
+        ['/api/roster/organizations', 'organization'], ['/api/disciplines', 'standard_discipline'], ['/api/settings', 'app_setting'],
+      ] as const) {
+        const res = await fetch(path)
+        expect([res.status, await rejectReason(res)], path).toEqual([500, MISSING(table)])
+      }
+      expect(await rejectReason(await fetch('/api/roster/auditors'))).toMatch(/^数据库里没有数据表「[a-z_]+」：/)
+    } finally {
+      await stopServer()
+      await startServer()
+      session = null
+      for (let attempt = 0; attempt < 5; attempt++) {
+        try {
+          for (const f of emptyFiles) removeTestPath(f)
+          break
+        } catch {
+          await new Promise((resolve) => setTimeout(resolve, 300)) // 进程刚结束，文件句柄可能还没放开
+        }
+      }
+    }
+    // 回到种子库：一切照旧
+    expect(await me()).toBeNull()
+    expect((await $fetch<{ items: unknown[] }>('/api/auth/accounts')).items).toHaveLength(ROSTER.length + 1)
+  })
+})

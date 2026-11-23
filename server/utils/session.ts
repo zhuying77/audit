@@ -1,0 +1,87 @@
+// 演示会话（M0 工单 03）：假登录——在登录页选中账号即建立会话，无密码（ADR（架构决策记录）第 1 号既定裁剪）。
+// 会话标识存在 Cookie（会话小甜饼）里：值是账号名，仅 HTTP（超文本传输协议）可读（页面脚本读不到），
+// 之后每次请求由浏览器自动带上，「当前用户」接口据此查出用户；开发服务器重启后会话照样有效。
+// 不签名、服务端不记会话表，这是有意的取舍：
+//   假登录下任何人都能选任意账号，签名挡不住冒用；服务端会话表在开发服务器重启后会丢失，反而不「保持有效」。
+//   代价是「退出」只让浏览器丢弃标识，服务端无法吊销已被复制的旧标识——演示版接受。
+// 本切片不做登录门，也不做权限拦截：这里只回答「当前是谁」——不要求先登录才能访问页面或接口，
+// 也不按角色或授权拦截任何操作（随 M1 起逐模块落实）。没带会话标识的请求直接按未登录返回，不查库：
+// 这样库还没有迁移（没有用户表）时，既有页面打开时确认登录状态的那一次询问照样正常得到回答。
+import { deleteCookie, getCookie, setCookie, type H3Event } from 'h3'
+import { findUserProfile, type UserProfile } from './user-service'
+
+/** 会话标识所在的 Cookie（会话小甜饼）名 */
+export const SESSION_COOKIE = 'audit_session'
+/** 会话有效期：七天（单位秒） */
+const SESSION_MAX_AGE_SECONDS = 7 * 24 * 60 * 60
+/** 账号名的合法形态：字母、数字、下划线、点、连字符，最长 64 个字符；也用来挡住手工改坏的 Cookie（会话小甜饼）值 */
+const ACCOUNT_PATTERN = /^[a-z0-9_.-]{1,64}$/i
+
+/** 框架页与「我的档案」需要的当前用户信息 */
+export interface SessionUser {
+  id: number
+  account: string
+  displayName: string
+  /** 岗位；未登记为空 */
+  jobTitle: string | null
+  /** 资质等级：仅档案信息，不绑定操作权限；未登记为空 */
+  grade: string | null
+  organization: { id: number; name: string }
+  /** 记录状态为「有效」的专业授权（仅档案展示） */
+  disciplines: { code: string; name: string }[]
+}
+
+/** 登录被拒绝（账号格式不对、不存在或已停用） */
+export class LoginRejected extends Error {
+  constructor(message: string) {
+    super(message)
+  }
+}
+
+function toSessionUser(profile: UserProfile): SessionUser {
+  return {
+    id: profile.id,
+    account: profile.account,
+    displayName: profile.displayName,
+    jobTitle: profile.jobTitle,
+    grade: profile.grade,
+    organization: profile.organization,
+    disciplines: profile.authorizations
+      .filter((a) => a.status === 'active')
+      .map((a) => ({ code: a.disciplineCode, name: a.disciplineName })),
+  }
+}
+
+/** 请求带来的会话标识（账号名）；没带或形态不对返回空 */
+export function sessionAccount(event: H3Event): string | null {
+  const value = getCookie(event, SESSION_COOKIE)
+  return value && ACCOUNT_PATTERN.test(value) ? value : null
+}
+
+/** 当前登录用户：没登录、账号不存在或已停用，都返回空。没带会话标识时不查库 */
+export function currentUser(event: H3Event): SessionUser | null {
+  const account = sessionAccount(event)
+  if (!account) return null
+  const profile = findUserProfile(account)
+  return profile?.status === 'active' ? toSessionUser(profile) : null
+}
+
+/** 选中账号即登录：账号必须存在且在用；成功时把账号名写进仅 HTTP（超文本传输协议）可读的 Cookie（会话小甜饼） */
+export function login(event: H3Event, account: string): SessionUser {
+  if (!ACCOUNT_PATTERN.test(account)) throw new LoginRejected('账号格式不正确')
+  const profile = findUserProfile(account)
+  if (!profile) throw new LoginRejected('账号不存在')
+  if (profile.status !== 'active') throw new LoginRejected('账号已停用，不能登录')
+  setCookie(event, SESSION_COOKIE, account, {
+    httpOnly: true,
+    sameSite: 'lax',
+    path: '/',
+    maxAge: SESSION_MAX_AGE_SECONDS,
+  })
+  return toSessionUser(profile)
+}
+
+/** 退出登录：让浏览器丢弃会话标识 */
+export function logout(event: H3Event): void {
+  deleteCookie(event, SESSION_COOKIE, { path: '/' })
+}
