@@ -1,9 +1,9 @@
-# 评审请求 R03：foundation-m0（工单 01 第二轮通过轮）
+# 评审请求 R04：foundation-m0（工单 02：幂等种子数据，首轮）
 
-- 评审范围：git diff c80ce44...HEAD（当前 HEAD：75c00dd；ff1312b 首轮实现 → 643e211 工单记录 → 9444ac4 R01 返工 → 75c00dd R02 报告与跟进票）
-- 规格来源：.scratch/foundation-m0/spec.md、.scratch/foundation-m0/issues/01-schema-migration-parity.md（含 R01/R02 处置记录）
-- 规范来源：docs/adr/、docs/design/database-design.md（第 1.1 版）、GLOSSARY.md、AGENTS.md 写作规范
-- 权威结构基准：docs/design/database-schema.sql（隔离校验 33 项通过）
-- 上一轮报告：reviews/R02-review.md（结论=通过〔首轮〕；非阻塞跟进两条：账本基线化票已立〔issues/04〕、非唯一索引对拍精度为可选项）
-- 重点：R02 残留是否构成阻塞（状态域清单单一枚举源、business_event.state 命名、check 计数不比文本）；返工后是否引入新问题
-- 输出：按协议第 5 节格式落盘 .scratch/foundation-m0/reviews/R03-review.md，每轴 400 字以内
+- 评审范围：git diff d7671f6...HEAD（当前 HEAD：ad62397；仅含工单 02 实施提交）
+- 规格来源：.scratch/foundation-m0/spec.md、.scratch/foundation-m0/issues/02-seed-data.md（含实施记录）
+- 规范来源：docs/adr/、docs/design/database-design.md（第 1.1 版，§5 存储约定）、GLOSSARY.md、AGENTS.md 写作规范
+- 数据来源：materials/sample/IOSAConformanceReport (2025年).pdf 第 3 页名册；需求说明书 4.1、10.3、14.2 节与 D-02；国务院办公厅 2026 年节假日安排
+- 上一轮报告：本功能目录 R01—R03 属工单 01；工单 02 首轮，编号顺延为 R04
+- 实施摘要：server/db/seed.ts（幂等种子 + 命令行入口）、test/seed-data.test.ts（11 项）、package.json 增 `db:seed`；全量 125 项通过、typecheck（类型检查）退出码 0；替用户先做的取舍见 .scratch/autopilot/deferred.md 第 5—8 条
+- 输出：按协议第 5 节格式落盘 .scratch/foundation-m0/reviews/R04-review.md，每轴 400 字以内

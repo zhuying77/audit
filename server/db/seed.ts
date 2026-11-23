@@ -7,8 +7,9 @@
 // - 2026 年日历按国务院办公厅节假日安排摘录，只记例外日（工作日放假、非工作日补班）。
 // 幂等：全部按稳定业务键写入——组织编码、账号、角色编码、专业编码、配置编码+修订号、日历日期；
 // 授权表没有唯一键，按（用户, 专业）先查后插。重复执行不新增行：组织、账号、角色、日历例外重置为
-// 本文件的值；配置修订号 1、专业字典、已有授权已存在则不动。
-// 安全：命令行入口只认显式的 DATABASE_URL，不默认指向开发库 data/audit.db。
+// 本文件的值（状态列不动，已停用的不复活）；配置修订号 1、专业字典、已有授权已存在则不动。
+// 安全：命令行入口只认显式的 DATABASE_URL，不默认指向开发库 data/audit.db；目标正是开发库时还须另设
+// SEED_ALLOW_REAL_DATA=1 才执行（运行手册硬约束：脚本不得触碰真实数据）。
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { and, eq, inArray, sql } from 'drizzle-orm'
@@ -88,15 +89,19 @@ export const SEED_ROLES = [
 const SEED_SETTINGS = [
   {
     code: 'risk_matrix', name: '风险矩阵',
-    // 区间与颜色取自需求说明书 10.3 节；一级为观察项、二级及以上为发现项（D-02）
+    // 区间与颜色取自需求说明书 10.3 节；类别映射只用于内部与临时项（确认记录第 2 节第 3 项），
+    // 标准条款仍按强制/建议性质分类
     value: {
       axes: { severity: { min: 1, max: 5 }, likelihood: { min: 1, max: 5 } },
-      formula: 'severity * likelihood',
       levels: [
-        { level: 1, name: '一级', color: 'green', min: 1, max: 3, issueCategory: 'observation' },
-        { level: 2, name: '二级', color: 'yellow', min: 4, max: 12, issueCategory: 'finding' },
-        { level: 3, name: '三级', color: 'orange', min: 15, max: 16, issueCategory: 'finding' },
-        { level: 4, name: '四级', color: 'red', min: 20, max: 25, issueCategory: 'finding' },
+        { level: 1, name: '一级', color: 'green', min: 1, max: 3 },
+        { level: 2, name: '二级', color: 'yellow', min: 4, max: 12 },
+        { level: 3, name: '三级', color: 'orange', min: 15, max: 16 },
+        { level: 4, name: '四级', color: 'red', min: 20, max: 25 },
+      ],
+      internalAndTemporaryCategory: [
+        { minLevel: 1, maxLevel: 1, category: 'observation' },
+        { minLevel: 2, maxLevel: 4, category: 'finding' },
       ],
     },
   },
@@ -107,12 +112,12 @@ const SEED_SETTINGS = [
       defaultWorkdays: 10,
       startRule: 'next_workday_after_confirmation_effective',
       extensionApprover: 'unit_leader',
-      extensionHardLimit: null,
     },
   },
   {
     code: 'audit_frequency', name: '审计频次',
-    // 三档间隔：年度十二个月、注册期二十四个月、三年三十六个月
+    // 三档间隔：年度十二个月、注册期二十四个月、三年三十六个月；
+    // 临期与逾期提醒阈值随频次配置存放（设计文档 8.4 节），提前天数为演示值
     value: {
       tiers: [
         { code: 'annual', name: '年度', intervalMonths: 12 },
@@ -125,16 +130,19 @@ const SEED_SETTINGS = [
         { target: 'office', tier: 'triennial', minTimes: 1 },
         { target: 'contractor', tier: 'triennial', minTimes: 1 },
       ],
+      dueWarnDays: 60,
+      overdueEscalationDays: [3, 7],
     },
   },
   {
     code: 'numbering', name: '编号样式',
     // 类型码：FA（全面审计）/SA（系统审计）/SP（专项审计）/AO（航站外委审计）/AI（驻站机构审计）；
-    // 种类码：AR（审计报告）/FO（整改报告单）
+    // 种类码：AR（审计报告）/FO（问题编号，发现项与观察项）——不另设整改报告单（确认记录第 2 节第 21 项），
+    // 正式编号样式待公司核对（同节第 22 项）
     value: {
       pattern: '{YYYYMM}-{TYPE}-{KIND}-{SITE}-{SEQ}',
       auditTypes: ['FA', 'SA', 'SP', 'AO', 'AI'],
-      kinds: { AR: '审计报告', FO: '整改报告单' },
+      kinds: { AR: '审计报告', FO: '问题编号（发现项与观察项）' },
       sequenceWidth: 3,
     },
   },
@@ -144,9 +152,7 @@ const SEED_SETTINGS = [
     value: {
       taskDueRemindDays: [3, 7],
       rectificationDueRemindDays: [2, 5],
-      overdueEscalationDays: [3, 7],
       authorizationExpiryRemindDays: [30],
-      auditDueRemindDays: [60],
     },
   },
   {
@@ -221,8 +227,11 @@ export function calendarExceptions2026(): CalendarException[] {
   return out.sort((a, b) => a.calendarDate.localeCompare(b.calendarDate))
 }
 
-/** 检查单范围（如 FLT2）→ 专业码（FLT） */
+/** 检查单范围（如 FLT2，飞行分册第 2 子部分）→ 专业码（FLT，飞行） */
 const disciplineOf = (checklist: string): string => /^[A-Z]+/.exec(checklist)?.[0] ?? ''
+
+/** 授权去重键：用户标识加专业码 */
+const grantKey = (userId: number, disciplineCode: string): string => `${userId}|${disciplineCode}`
 
 /** 名册一人折算出的整专业清单（去重，保持样例顺序）；出现字典外专业或客舱即视为名册抄录有误 */
 function auditorDisciplines(auditor: { checklists: readonly string[] }): string[] {
@@ -247,7 +256,7 @@ export type SeedSummary = {
   calendarExceptions: number
 }
 
-/** 写入全套种子数据并返回种子行数（不含库内其他数据）；同一库重复执行结果不变 */
+/** 写入全套种子数据并返回种子行数（授权数是种子审计员名下的授权行总数，含库里已有的）；同一库重复执行结果不变 */
 export function seed(db: Db, now: string = new Date().toISOString()): SeedSummary {
   return db.transaction((tx) => {
     // 1. 组织树（数组顺序保证父节点先于子节点）
@@ -264,7 +273,7 @@ export function seed(db: Db, now: string = new Date().toISOString()): SeedSummar
         updatedAt: now,
       }).onConflictDoUpdate({
         target: organization.code,
-        set: { parentId, name: org.name, kind: org.kind, status: 'active' },
+        set: { parentId, name: org.name, kind: org.kind },
       }).returning({ id: organization.id }).get()
       if (!row) throw new Error(`组织写入失败：${org.code}`)
       orgIds.set(org.code, row.id)
@@ -281,7 +290,7 @@ export function seed(db: Db, now: string = new Date().toISOString()): SeedSummar
         status: 'active',
         createdAt: now,
         updatedAt: now,
-      }).onConflictDoUpdate({ target: role.code, set: { name: r.name, status: 'active' } }).run()
+      }).onConflictDoUpdate({ target: role.code, set: { name: r.name } }).run()
     }
 
     // 3. 专业字典：与发布入库同一口径（只补缺失，不改已有行）
@@ -307,7 +316,7 @@ export function seed(db: Db, now: string = new Date().toISOString()): SeedSummar
         updatedAt: now,
       }).onConflictDoUpdate({
         target: appUser.account,
-        set: { organizationId: companyId, displayName: u.name, jobTitle: u.jobTitle, profileJson, status: 'active' },
+        set: { organizationId: companyId, displayName: u.name, jobTitle: u.jobTitle, profileJson },
       }).returning({ id: appUser.id }).get()
       if (!row) throw new Error(`用户写入失败：${u.account}`)
       return row.id
@@ -370,12 +379,12 @@ export function seed(db: Db, now: string = new Date().toISOString()): SeedSummar
     const existing = new Set<string>()
     for (const row of tx.select({ userId: auditorAuthorization.userId, disciplineCode: auditorAuthorization.disciplineCode })
       .from(auditorAuthorization).where(inArray(auditorAuthorization.userId, userIds)).all()) {
-      existing.add(`${row.userId}|${row.disciplineCode}`)
+      existing.add(grantKey(row.userId, row.disciplineCode))
     }
     const grants: { userId: number; disciplineCode: string }[] = []
     for (const { auditor, id } of auditorIds) {
       for (const disciplineCode of auditorDisciplines(auditor)) {
-        if (!existing.has(`${id}|${disciplineCode}`)) grants.push({ userId: id, disciplineCode })
+        if (!existing.has(grantKey(id, disciplineCode))) grants.push({ userId: id, disciplineCode })
       }
     }
     if (grants.length > 0) {
@@ -403,17 +412,24 @@ export function seed(db: Db, now: string = new Date().toISOString()): SeedSummar
   })
 }
 
-/** 目标库地址只认显式给出的 DATABASE_URL：不给出就不动任何库，防止误写开发库 */
-export function requireTargetUrl(databaseUrl: string | undefined): string {
+/** 真实开发库的路径（不论盘符与斜杠方向） */
+const REAL_DATA_DB = /(^|[\\/])data[\\/]audit\.db$/
+
+/** 目标库地址只认显式给出的 DATABASE_URL：不给出就不动任何库；目标正是开发库 data/audit.db 时，
+ *  还要求显式给出 SEED_ALLOW_REAL_DATA=1（确属有意给开发库装演示数据时才设），否则同样不动任何库 */
+export function requireTargetUrl(databaseUrl: string | undefined, allowRealData: string | undefined): string {
   if (!databaseUrl) throw new Error('未设置 DATABASE_URL：种子脚本要求显式指定目标库，不默认指向开发库 data/audit.db')
+  if (REAL_DATA_DB.test(databaseUrl) && allowRealData !== '1') {
+    throw new Error('目标是开发库 data/audit.db：按硬约束脚本不得触碰它；确属有意给开发库装演示数据时，另设 SEED_ALLOW_REAL_DATA=1')
+  }
   return databaseUrl
 }
 
-/** 命令行入口（npm run db:seed）：缺目标库地址时只打印原因并以退出码 2 结束，不动任何库 */
+/** 命令行入口（npm run db:seed）：目标库不合格时只打印原因并以退出码 2 结束，不动任何库 */
 function main(): void {
   let url: string
   try {
-    url = requireTargetUrl(process.env.DATABASE_URL)
+    url = requireTargetUrl(process.env.DATABASE_URL, process.env.SEED_ALLOW_REAL_DATA)
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error))
     process.exitCode = 2
