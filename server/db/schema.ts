@@ -1,4 +1,4 @@
-// Drizzle schema：标准侧五表（T1）+ 空迁移链验证表；import_* 两表在 T4 落地
+// Drizzle schema：标准侧五表（T1）+ 空迁移链验证表 + import_* 两表（T2 已建，T4 补发布留痕两列）
 // 对齐设计文档 §6 与 spec「解析目标」九字段
 import { sqliteTable, text, integer, uniqueIndex } from 'drizzle-orm/sqlite-core'
 
@@ -75,6 +75,9 @@ export const importBatch = sqliteTable('import_batch', {
   status: text('status').notNull().default('parsed'), // parsed 已解析/published 已发布
   uploadPath: text('upload_path').notNull(), // 批次存档文件路径（入库时一次写入）
   statsJson: text('stats_json').notNull().default('{}'), // 四数字等解析统计
+  // 发布留痕（T4，D4：确认记录入库）：发布时间与「已知悉未识别残余」勾选（无残余批次为空）
+  publishTime: text('publish_time'),
+  publishResidualAck: integer('publish_residual_ack', { mode: 'boolean' }),
 })
 
 /** 逐条解析结果（T2 建表，T3 校核状态流转、T4 发布消费） */

@@ -332,8 +332,13 @@ onMounted(async () => {
             <el-button type="primary" plain :disabled="!batchConfirmable" @click="confirmMany">
               批量确认可确认的条款（{{ batchConfirmable }}）
             </el-button>
-            <el-tooltip content="发布入库是后续步骤，本阶段未开放" placement="bottom">
-              <span><el-button disabled>发布入库</el-button></span>
+            <el-tooltip :content="countOf('pending') > 0 ? `还有 ${countOf('pending')} 条待校核，全部校核完成后才能发布` : '进入第④步：确认残余知悉并发布入库'" placement="bottom">
+              <span>
+                <el-button type="primary" plain :disabled="countOf('pending') > 0"
+                  @click="navigateTo({ path: '/items/import', query: { batch: batchId, step: 'publish' } })">
+                  发布入库
+                </el-button>
+              </span>
             </el-tooltip>
           </div>
         </div>

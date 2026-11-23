@@ -10,4 +10,12 @@ export default defineNuxtConfig({
   ssr: false,
   modules: ['@element-plus/nuxt'],
   css: ['~/assets/css/main.css'],
+  nitro: {
+    externals: {
+      // pdfjs-dist（T4 的 PDF 交叉校验）必须内联打包：外置时 Nitro 只拷入口文件，
+      // 它的 fake worker 要动态 import 同目录的 pdf.worker.mjs，运行时找不到
+      // （实测报「Setting up fake worker failed」）。内联后动态导入随包生成，部署自洽。
+      inline: ['pdfjs-dist'],
+    },
+  },
 })

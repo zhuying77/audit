@@ -18,7 +18,8 @@
     "element-plus": "^2.10.4",
     "fast-xml-parser": "^5.12.1",
     "jszip": "^3.10.2",
-    "nuxt": "^4.0.0"
+    "nuxt": "^4.0.0",
+    "pdfjs-dist": "^6.5.438"
   },
   "devDependencies": {
     "@nuxt/test-utils": "^4.4.0",
