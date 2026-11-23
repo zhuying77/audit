@@ -140,6 +140,7 @@ const criterionCount = (m: BatchItemRow['provision']['maturity']) =>
       <p v-else class="muted archive-ok">
         原件存档在位。
         <a :href="`/api/import/batches/${detail.batch.id}/archive`" download>下载批次原件</a>
+        <span>（按人授权未完成：延期至权限体系实施时补做）</span>
       </p>
 
       <div class="toolbar">

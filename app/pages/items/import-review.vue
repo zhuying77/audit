@@ -97,13 +97,13 @@ function guardUnsaved(action: string): boolean {
 }
 
 /**
- * 切换条款。提交进行中不切换：响应回来后会刷新当前条款。
- * 唯一的例外是提交内部自己发起的切换（「保存并下一条待校核」保存成功后切到下一条），见 save。
+ * 切换条款（用户点击）。提交进行中不切换：响应回来后会刷新当前条款。
+ * 「保存并下一条待校核」保存成功后的内部跳转不经这里（见 save）——不能给用户点击开锁：
+ * 内部加载期间若放行点选，提交锁会随先返回的那次加载释放，这期间的输入会被后返回的响应覆盖掉。
  */
-let switchingInSubmit = false
 async function selectItem(id: number) {
   if (detail.value?.id === id) return
-  if (busy.value && !switchingInSubmit) return
+  if (busy.value) return
   if (dirty.value) {
     try {
       await ElMessageBox.confirm('当前条款有未保存的修正，切换后将丢失。', '有未保存的修正', {
@@ -127,14 +127,12 @@ async function save(andNext = false) {
       ElMessage.success('修正已保存，解析原值保留不动')
       await refresh()
       if (andNext) {
-        // 在锁内切换，直到下一条加载完才解锁。不能先解锁再切换：下一条加载完成之前表单是可编辑的，
-        // 这期间的输入会在加载完成时被覆盖掉
-        switchingInSubmit = true
-        try {
-          await gotoNextPending()
-        } finally {
-          switchingInSubmit = false
-        }
+        // 在锁内直接加载下一条待校核，加载完才解锁。不能先解锁再切换：下一条加载完成之前表单是
+        // 可编辑的，这期间的输入会在加载完成时被覆盖掉。也不经 selectItem——它面向用户点击；
+        // 此刻表单刚保存过是干净的，直接加载即可，且整个窗口期对用户点选保持关闭。
+        const next = nextPendingId()
+        if (next === null) ElMessage.success('本批次没有待校核的条款了')
+        else await loadItem(next)
       }
     } catch (err) {
       ElMessage.error(reason(err))
@@ -246,13 +244,19 @@ const currentAt = computed(() => visibleItems.value.findIndex((i) => i.id === de
 const canStepBack = computed(() => currentAt.value > 0)
 const canStepForward = computed(() => currentAt.value >= 0 && currentAt.value < visibleItems.value.length - 1)
 /** 跳到当前条款之后的下一条待校核；到末尾则从头找 */
-async function gotoNextPending() {
+/** 环形顺序上的下一条待校核的编号；没有则 null。只查概览数据，不做任何加载 */
+function nextPendingId(): number | null {
   const items = overview.value?.items ?? []
   const at = items.findIndex((i) => i.id === detail.value?.id)
   const ordered = [...items.slice(at + 1), ...items.slice(0, Math.max(at, 0))]
-  const next = ordered.find((i) => i.reviewStatus === 'pending')
-  if (next) await selectItem(next.id)
-  else ElMessage.success('本批次没有待校核的条款了')
+  return ordered.find((i) => i.reviewStatus === 'pending')?.id ?? null
+}
+
+/** 用户点的「下一条待校核」：有未保存修正时 selectItem 会先确认，不会静默丢弃 */
+async function gotoNextPending() {
+  const next = nextPendingId()
+  if (next === null) ElMessage.success('本批次没有待校核的条款了')
+  else await selectItem(next)
 }
 
 const targetLabel = (t: ResidualTarget) => RESIDUAL_TARGET_OPTIONS.find((o) => o.value === t)?.label ?? t
@@ -318,7 +322,10 @@ onMounted(async () => {
           <div>
             <b>批次 {{ batchInfo.batch.id }}</b> · {{ batchInfo.batch.fileName }} · 导入人 {{ batchInfo.batch.importer }} · {{ fmtTime(batchInfo.batch.importTime) }}
             <el-tag v-if="!batchInfo.archiveExists" type="danger" size="small">原件存档缺失</el-tag>
-            <a v-else-if="batchId" class="archive-link" :href="archiveUrl" download>下载批次原件</a>
+            <template v-else-if="batchId">
+              <a class="archive-link" :href="archiveUrl" download>下载批次原件</a>
+              <span class="muted">（按人授权未完成：延期至权限体系实施时补做）</span>
+            </template>
           </div>
           <div class="overview-actions">
             <el-button :disabled="busy" @click="navigateTo({ path: '/items/import', query: { batch: batchId } })">查看解析预览</el-button>
@@ -384,9 +391,10 @@ onMounted(async () => {
               <b class="code">{{ detail.code }}</b>
               <el-tag size="small" :type="reviewStatusTag(detail.reviewStatus).type" class="gap">{{ reviewStatusTag(detail.reviewStatus).label }}</el-tag>
               <el-tag size="small" :type="confidenceTag(detail.confidence).type" class="gap">{{ confidenceTag(detail.confidence).label }}</el-tag>
-              <el-tooltip v-if="detail.hasAnnex" content="条款主表里有图片或嵌入对象，未提取内容；点此打开批次原件核对" placement="bottom">
+              <el-tooltip v-if="detail.hasAnnex" content="条款主表里有图片或嵌入对象，未提取内容；点此打开批次原件核对。下载未做按人授权校验（延期，未完成）" placement="bottom">
                 <a class="archive-link gap" :href="archiveUrl" download>有附件，见批次原件</a>
               </el-tooltip>
+              <span v-if="detail.hasAnnex" class="muted gap">（按人授权未完成：延期至权限体系实施时补做）</span>
               <span v-if="detail.reviewer" class="muted gap">校核人 {{ detail.reviewer }} · {{ fmtTime(detail.reviewedAt) }}</span>
             </div>
             <div>

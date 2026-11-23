@@ -3,7 +3,7 @@
 // 隔离约定同端到端测试：只用 data/test-unit 前缀的专属库与存档目录；结束时比对真实存档与开发库没有被触碰。
 // 专属文件在每次运行的开头清理，不在结尾删：服务里的数据库连接要到进程退出才释放，Windows 下进程内删不掉。
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
 import Database from 'better-sqlite3'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { eq } from 'drizzle-orm'
@@ -58,6 +58,14 @@ const files = () => {
   const walk = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
     const p = `${dir}/${e.name}`
     return e.isDirectory() ? walk(p) : [p]
+  }) : [])
+  return walk(UPLOADS).map((p) => p.slice(UPLOADS.length + 1)).sort()
+}
+/** 同 files，但目录本身也作为条目返回——「清不掉的残留」可能是一个删不掉的目录而不是文件 */
+const entries = () => {
+  const walk = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    const p = `${dir}/${e.name}`
+    return e.isDirectory() ? [p, ...walk(p)] : [p]
   }) : [])
   return walk(UPLOADS).map((p) => p.slice(UPLOADS.length + 1)).sort()
 }
@@ -118,5 +126,26 @@ describe('导入服务：原件存档归位失败后的恢复', () => {
     expect((err as Error).message).not.toContain('已撤销')
     // 这次失败的批次留在库里是如实的现状；它没有原件，对应文件只有上一步成功入库的那一份
     expect(files()).toHaveLength(1)
+  })
+
+  it('改名失败且临时文件也清不掉 → 撤销照样执行并如实报「已撤销」；清不掉的残留如实留在目录里（Codex 评审 R03「中·清理失败会跳过批次撤销」）', async () => {
+    // 在「改名」里把临时文件换成同名目录：随后的清理 rmSync（不带 recursive）必抛 ERR_FS_EISDIR（实测），
+    // 等价模拟 Windows 下「文件被占用、删不掉」的收尾失败
+    const err = await importDocx('recovery-rmfail.docx', await sample('rmfail'), {
+      finalizeArchive: (from: string) => {
+        rmSync(from)
+        mkdirSync(from)
+        throw new Error('模拟改名失败')
+      },
+    }).catch((e: unknown) => e)
+
+    expect(err).toBeInstanceOf(ArchiveFailed)
+    expect((err as Error).message).toContain('本次导入已撤销')
+    // 撤销没有被清理失败拦住：这个批次连同逐条结果都不在库里，重传即可恢复
+    expect(batches().find((b) => b.fileName === 'recovery-rmfail.docx')).toBeUndefined()
+    // 清不掉的残留如实留在存档目录里（.part 临时文件名，此时是一个删不掉的目录），不谎称已清干净
+    const leftover = entries().filter((f) => f.endsWith('.part'))
+    expect(leftover).toHaveLength(1)
+    removeTestPath(`${UPLOADS}/${leftover[0]}`)
   })
 })

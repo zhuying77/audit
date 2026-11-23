@@ -123,8 +123,13 @@ export async function importDocx(
       return id
     })
   } catch (e) {
-    // 库记录已回滚：只清掉本请求写的那份临时文件
-    rmSync(tempPath, { force: true })
+    // 库记录已回滚：只清掉本请求写的那份临时文件。清理失败只记日志、继续往下走——它不能吞掉
+    // 下面的查重兜底（另一个请求可能已入库，按重复处理比报错更接近真相）
+    try {
+      rmSync(tempPath, { force: true })
+    } catch (rmErr) {
+      console.error('[导入] 入库失败后的临时文件清理失败：', rmErr)
+    }
     // 另一个请求可能抢在前面把同一文件入库了（查重与入库之间不是原子的）：按重复处理，而不是报错
     const [winner] = db.select().from(importBatch).where(eq(importBatch.fileHash, fileHash)).limit(1).all()
     if (winner) return duplicateOf(winner)
@@ -135,10 +140,16 @@ export async function importDocx(
   try {
     finalizeArchive(tempPath, uploadPath)
   } catch (e) {
-    // 临时文件是本请求写的，先清掉；再把刚入库的批次连同逐条结果一并撤掉。
-    // 不撤的后果：库里留下一个「存档缺失」的批次，而重传同一文件又会被判重复，用户没有办法恢复。
+    // 临时文件是本请求写的，先清掉。清理本身也可能失败（如文件被占用）：它只是收尾动作，
+    // 不能拦住后面的撤销——撤销被跳过的后果是库里留下一个「存档缺失」的批次，
+    // 而重传同一文件又会被判重复，用户没有办法恢复。清不掉的残留只记日志，不谎称已清干净。
+    try {
+      rmSync(tempPath, { force: true })
+    } catch (rmErr) {
+      console.error(`[导入] 批次 ${batchId} 的临时文件清理失败：`, rmErr)
+    }
+    // 再把刚入库的批次连同逐条结果一并撤掉。
     // 底层原因（多为系统报错，带服务器路径）只记在服务端日志里，不进给用户的提示。
-    rmSync(tempPath, { force: true })
     console.error(`[导入] 批次 ${batchId} 的原件存档未能归位：`, e)
     try {
       db.transaction((tx) => {
