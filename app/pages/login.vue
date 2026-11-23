@@ -1,5 +1,8 @@
 <script setup lang="ts">
-// 演示登录（M0 工单 03）：假登录，无密码——在种子账号里选中一个即建立会话（ADR（架构决策记录）第 1 号既定裁剪）。
+// 演示登录（M0 工单 03）：假登录，无密码——在种子账号里选中一个即建立会话。
+// 依据是规格（.scratch/foundation-m0/spec.md「演示登录」：登录页列出种子账号，选中即建立会话，无密码）。
+// 它与架构决策记录第 1 号「假登录（选角色即进）」相对应：决策记录定的是用假登录替代真实登录、选一个身份即进；
+// 本切片的种子还没有绑定角色，规格把它落为选择演示账号。
 // 本页不套框架壳（没有导航，也还没有当前用户）。登录成功后的跳转由 app.vue 统一处理（已登录访问登录页 → 回首页）。
 import type { AccountOption } from '~~/server/utils/user-service'
 import { errorReason } from '~/utils/error-reason'
@@ -47,11 +50,7 @@ onMounted(loadAccounts)
   <div class="login-page">
     <div class="login-card">
       <div class="login-brand">
-        <svg class="brandmark" viewBox="0 0 20 20" width="28" height="28" fill="none" stroke="currentColor"
-          stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M10 2 3 5v5c0 4 3 7 7 8 4-1 7-4 7-8V5z" />
-          <path d="M6.5 10.2 9 12.7 13.6 8" />
-        </svg>
+        <BrandMark :size="28" />
         <h1>运行质量审计管理系统</h1>
       </div>
       <p class="login-sub">演示登录：选择一个账号即可进入，无需密码。</p>

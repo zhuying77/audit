@@ -3,13 +3,14 @@
 // 用户故事 8：审计员登录后能看到自己的岗位、等级与专业授权——等级与授权仅作档案展示，不绑定操作权限。
 // 这里没有登录门：没登录时档案卡给出「去登录」的入口。
 import { storeToRefs } from 'pinia'
+import { authorizedDisciplineText, todayInChina } from '~/utils/china-time'
 import { useAuthStore } from '~/stores/auth'
 
 useHead({ title: '工作台' })
 const auth = useAuthStore()
 const { user } = storeToRefs(auth)
-
-const disciplineNames = computed(() => user.value?.disciplines.map((d) => d.name).join('、') || '无')
+/** 「授权专业」的文本：与名册页、顶栏用户卡同一套显示（过了有效期的标「已过期」） */
+const disciplineText = computed(() => authorizedDisciplineText(user.value?.disciplines ?? [], todayInChina()))
 </script>
 
 <template>
@@ -23,7 +24,7 @@ const disciplineNames = computed(() => user.value?.disciplines.map((d) => d.name
           <el-descriptions-item label="姓名">{{ user.displayName }}</el-descriptions-item>
           <el-descriptions-item label="岗位">{{ user.jobTitle ?? '未登记' }}</el-descriptions-item>
           <el-descriptions-item label="资质等级">{{ user.grade ?? '未登记' }}</el-descriptions-item>
-          <el-descriptions-item label="授权专业" :span="2">{{ disciplineNames }}</el-descriptions-item>
+          <el-descriptions-item label="授权专业" :span="2">{{ disciplineText }}</el-descriptions-item>
           <el-descriptions-item label="所属单位">{{ user.organization.name }}</el-descriptions-item>
         </el-descriptions>
         <p class="muted profile-note">资质等级与专业授权仅作档案展示，不绑定操作权限。</p>

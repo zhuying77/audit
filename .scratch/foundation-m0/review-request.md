@@ -1,9 +1,9 @@
-# 评审请求 R06：foundation-m0（工单 02：幂等种子数据，第二个通过轮）
+# 评审请求 R07：foundation-m0（工单 03：演示登录与基础查询页，首轮）
 
-- 评审范围：git diff d7671f6...HEAD（当前 HEAD（最新提交）：c469065；含工单 02 实施 ad62397、R04 返工 d0a5b68、R05 通过后的顺手处理 c469065）
-- 规格来源：.scratch/foundation-m0/spec.md、.scratch/foundation-m0/issues/02-seed-data.md（含实施、R04 返工、R05 处置记录，以及「要做什么」下的实施注）
-- 规范来源：docs/adr/、docs/design/database-design.md（第 1.1 版，§5 存储约定、§8.4 频次配置）、GLOSSARY.md、AGENTS.md 写作规范
-- 数据来源：materials/sample/IOSAConformanceReport (2025年).pdf 第 3 页名册；需求说明书 4.1、10.3、14.2 节与 D-02；需求逻辑自查与待确认清单第 2 节第 3、21、22、23 项；国务院办公厅 2026 年节假日安排
-- 上一轮报告：reviews/R05-review.md（结论=通过，无必改项；非阻塞提醒的处置见报告末尾 Comments 与工单 02 Comments 的「R05 复轮通过」段）
-- 重点：R05 两轴各自列出的非阻塞提醒是否处置到位（规范轴 4 条：开发库路径大小写、放行开关单列待裁定、提醒天数形态与整改逾期分级、次要四项；规格轴 3 条：票面实施注与返工记录补提、放行开关须经用户确认、整改逾期分级字段）；顺手处理是否引入新问题
-- 输出：按协议第 5 节格式落盘 .scratch/foundation-m0/reviews/R06-review.md，每轴 400 字以内
+- 评审范围：git diff 7605366...HEAD（当前 HEAD（最新提交）：3cc5478；仅含工单 03 实施提交）
+- 规格来源：.scratch/foundation-m0/spec.md、.scratch/foundation-m0/issues/03-demo-login-pages.md（含实施记录）
+- 规范来源：docs/adr/（重点 0001 演示期技术选型）、docs/design/database-design.md（第 1.1 版，§5 存储约定）、设计要点总结-交接.md 第 5 节（界面规范与导航框架）、GLOSSARY.md、AGENTS.md 写作规范
+- 相关原始依据：需求说明书 4.1、14.1 节；需求逻辑自查与待确认清单第 2 节第 23、30 项；种子数据由工单 02 提供（`server/db/seed.ts`）
+- 实施摘要：实施由窗口拉起的子代理完成，窗口退回两处后提交——去掉页面登录门（会把未迁移开发库上的既有页面锁在外面）；状态管理改用已批准选型 Pinia。替用户先做的取舍见 `.scratch/autopilot/deferred.md` 第 10—16 条
+- 上一轮报告：本功能目录 R01—R03 属工单 01、R04—R06 属工单 02；工单 03 首轮，编号顺延为 R07
+- 输出：按协议第 5 节格式落盘 .scratch/foundation-m0/reviews/R07-review.md，每轴 400 字以内

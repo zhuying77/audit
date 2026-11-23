@@ -12,11 +12,12 @@
 import { afterAll, describe, expect, it } from 'vitest'
 import Database from 'better-sqlite3'
 import { setup, startServer, stopServer, $fetch, fetch } from '@nuxt/test-utils/e2e'
-import { sql } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator'
 import { useDb } from '../server/db'
+import { appUser, auditorAuthorization } from '../server/db/schema'
 import { seed } from '../server/db/seed'
-import { missingTableReason, readableDbError } from '../server/utils/db-http'
+import { badRequest, missingTableReason, withMissingTableReason } from '../server/utils/http-errors'
 import type { OrgNode, UserProfile } from '../server/utils/user-service'
 import type { SessionUser } from '../server/utils/session'
 import type { SettingVersion } from '../server/utils/setting-service'
@@ -71,7 +72,9 @@ const UNITS = ['机务工程部', '飞机维修部', '飞行技术部', '飞行�
 const { removeTestPath, snapshot, fileStamp } = createTestIsolation('data/test-m0')
 
 const realUploadsBefore = snapshot(REAL_UPLOADS)
-const realDbBefore = fileStamp(REAL_DB)
+/** 真实开发库的三个文件：主文件、预写日志、共享内存。库一旦被打开，后两个就可能被改动，所以三个文件一起比 */
+const REAL_DB_FILES = [REAL_DB, `${REAL_DB}-wal`, `${REAL_DB}-shm`]
+const realDbBefore = REAL_DB_FILES.map(fileStamp)
 
 for (const f of [TEST_DB, `${TEST_DB}-wal`, `${TEST_DB}-shm`, 'data/test-m0-empty.db', 'data/test-m0-empty.db-wal', 'data/test-m0-empty.db-shm']) removeTestPath(f)
 removeTestPath(TEST_UPLOADS)
@@ -118,9 +121,11 @@ const me = async (): Promise<SessionUser | null> => {
   return body.user
 }
 const rejectReason = async (res: Response) => String(((await res.json()) as { message?: string }).message ?? '')
-const auditorsOf = async (query = '') => {
+/** 名册接口返回的清单（接口不分页、一次给全，没有另给总数） */
+const auditorsOf = async (query = ''): Promise<UserProfile[]> => {
   const url: string = query ? `/api/roster/auditors?${query}` : '/api/roster/auditors'
-  return $fetch<{ total: number; items: UserProfile[] }>(url)
+  const { items } = await $fetch<{ items: UserProfile[] }>(url)
+  return items
 }
 const namesOf = (rows: UserProfile[]) => rows.map((r) => r.displayName)
 /** 发一个应当被拒绝的名册请求，返回状态码与响应体里的原因 */
@@ -132,9 +137,10 @@ const tree = async () => (await $fetch<{ items: OrgNode[] }>('/api/roster/organi
 const settings = async () => (await $fetch<{ items: SettingVersion[] }>('/api/settings')).items
 
 afterAll(() => {
-  // 测试期间真实存档目录与开发库不应被创建、删除或改写
+  // 测试期间真实存档目录与开发库不应被创建、删除或改写。
+  // 开发库连预写日志、共享内存两个文件一起比：库哪怕只是被打开过，这两个文件也会变；原本不存在的文件不能被创建出来
   expect(snapshot(REAL_UPLOADS)).toEqual(realUploadsBefore)
-  expect(fileStamp(REAL_DB)).toBe(realDbBefore)
+  expect(REAL_DB_FILES.map(fileStamp)).toEqual(realDbBefore)
 })
 
 describe('演示登录（M0 工单 03）', () => {
@@ -182,9 +188,10 @@ describe('演示登录（M0 工单 03）', () => {
     // 姓名、岗位取自样例名册；等级样例里没有，如实为空；所属单位是公司根节点
     expect(user).toMatchObject({ account: 'zhangzhiming', displayName: '张志明', jobTitle: '内审员', grade: null })
     expect(user.organization.name).toBe('中国邮政航空有限责任公司')
-    // 授权专业是整专业（样例的检查单范围是地面保障第 2—4 子部分、组织第 1—4 子部分，按整专业折算成两个专业），用中文名显示
+    // 授权专业是整专业（样例的检查单范围是地面保障第 2—4 子部分、组织第 1—4 子部分，按整专业折算成两个专业），用中文名显示；
+    // 每条带截止日，界面据此标「已过期」
     expect([...user.disciplines].sort((a, b) => a.code.localeCompare(b.code))).toEqual([
-      { code: 'GRH', name: '地面保障' }, { code: 'ORG', name: '组织与管理' },
+      { code: 'GRH', name: '地面保障', validUntil: '2027-12-31' }, { code: 'ORG', name: '组织与管理', validUntil: '2027-12-31' },
     ])
     expect(user).not.toHaveProperty('status')
     expect(user).not.toHaveProperty('authorizations')
@@ -206,7 +213,7 @@ describe('演示登录（M0 工单 03）', () => {
     const first = (await (await postJson('/api/auth/login', { account: 'guohua' })).json()) as SessionUser
     expect(session).toBe('guohua')
     expect(first).toMatchObject({ account: 'guohua', displayName: '郭华', jobTitle: '内审员' })
-    expect(first.disciplines).toEqual([{ code: 'SEC', name: '安保' }])
+    expect(first.disciplines).toEqual([{ code: 'SEC', name: '安保', validUntil: '2027-12-31' }])
     // 之后的请求不再提供账号，只带会话标识——查到的仍是同一个人、内容不变
     expect(await me()).toEqual(first)
     expect(await me()).toEqual(first)
@@ -316,8 +323,8 @@ describe('审计员名册（M0 工单 03）', () => {
   })
 
   it('名册：22 名审计员逐人核对姓名、岗位与授权专业；演示管理员不在册；等级全部未登记（不编造）', async () => {
-    const { total, items } = await auditorsOf()
-    expect(total).toBe(ROSTER.length)
+    const items = await auditorsOf()
+    expect(items).toHaveLength(ROSTER.length)
     expect(namesOf(items)).toEqual(ROSTER.map((r) => r.name)) // 顺序与样例一致
     expect(items.some((r) => r.account === 'admin')).toBe(false)
     for (const [i, row] of items.entries()) {
@@ -341,59 +348,88 @@ describe('审计员名册（M0 工单 03）', () => {
 
   it('按专业筛选：八个专业各自的结果与样例名册折算的整专业一致（客舱没有人）', async () => {
     for (const code of Object.keys(DISCIPLINE_NAMES)) {
-      const { total, items } = await auditorsOf(`discipline=${code}`)
       const expected = ROSTER.filter((r) => r.disciplines.includes(code)).map((r) => r.name)
-      expect([total, namesOf(items)], code).toEqual([expected.length, expected])
+      expect(namesOf(await auditorsOf(`discipline=${code}`)), code).toEqual(expected)
     }
     // 抽查两个人数：飞行 9 人（于晓晨、何佳、何羿、周昊阳、张远逸、曹俊颖、李晓春、王鸿威、郭磊），维修 6 人
-    expect(namesOf((await auditorsOf('discipline=FLT')).items)).toEqual([
+    expect(namesOf(await auditorsOf('discipline=FLT'))).toEqual([
       '于晓晨', '何佳', '何羿', '周昊阳', '张远逸', '曹俊颖', '李晓春', '王鸿威', '郭磊',
     ])
-    expect((await auditorsOf('discipline=MNT')).total).toBe(6)
-    expect(await auditorsOf('discipline=CAB')).toEqual({ total: 0, items: [] })
+    expect(await auditorsOf('discipline=MNT')).toHaveLength(6)
+    expect(await auditorsOf('discipline=CAB')).toEqual([])
   })
 
   it('按单位筛选：公司（含全部下级）名下 22 人；部门名下暂时没有人；可以与专业筛选叠加', async () => {
     const [company] = await tree()
     if (!company) throw new Error('组织树没有根节点')
     const companyQuery = `organizationId=${company.id}`
-    expect(namesOf((await auditorsOf(companyQuery)).items)).toEqual(ROSTER.map((r) => r.name))
+    expect(namesOf(await auditorsOf(companyQuery))).toEqual(ROSTER.map((r) => r.name))
 
     // 种子数据里 22 人统一挂公司根节点（样例没有部门一栏），所以按部门筛不到人——如实为空，不是接口出错
     for (const unit of company.children) {
-      expect(await auditorsOf(`organizationId=${unit.id}`), unit.name).toEqual({ total: 0, items: [] })
+      expect(await auditorsOf(`organizationId=${unit.id}`), unit.name).toEqual([])
     }
 
     // 叠加：公司名下 + 维修专业 = 名册里有维修授权的 6 个人
     const maintenance = ROSTER.filter((r) => r.disciplines.includes('MNT')).map((r) => r.name)
-    const both = await auditorsOf(`${companyQuery}&discipline=MNT`)
-    expect([both.total, namesOf(both.items)]).toEqual([6, maintenance])
+    expect(namesOf(await auditorsOf(`${companyQuery}&discipline=MNT`))).toEqual(maintenance)
   })
 
-  it('授权记录的状态如实返回：按专业筛选只算「有效」记录；有暂停或撤销记录的人仍然在册', async () => {
+  it('授权记录的状态如实返回：按专业筛选只算「有效」记录；暂停或撤销不改变名册人数', async () => {
     const setAuthorizationStatus = (account: string, disciplineCode: string, status: string) =>
       testDb.run(sql`update auditor_authorization set status = ${status}
         where user_id = (select id from app_user where account = ${account}) and discipline_code = ${disciplineCode}`)
     try {
       setAuthorizationStatus('chenwenxuan', 'DSP', 'revoked') // 他另有地面保障、组织两个专业
       setAuthorizationStatus('guohua', 'SEC', 'suspended') // 他只有安保一个专业
-      const { total, items } = await auditorsOf()
-      expect(total).toBe(ROSTER.length) // 两人都仍在册
+      const items = await auditorsOf()
+      expect(items).toHaveLength(ROSTER.length) // 两人都仍在册
       const chen = items.find((r) => r.account === 'chenwenxuan')
       const guo = items.find((r) => r.account === 'guohua')
       expect(chen?.authorizations.find((a) => a.disciplineCode === 'DSP')).toMatchObject({ status: 'revoked', disciplineName: '签派' })
       expect(guo?.authorizations.map((a) => [a.disciplineCode, a.status])).toEqual([['SEC', 'suspended']])
 
       // 筛选只认「有效」记录：签派、安保现在都没有人；地面保障不受影响
-      expect(await auditorsOf('discipline=DSP')).toEqual({ total: 0, items: [] })
-      expect(await auditorsOf('discipline=SEC')).toEqual({ total: 0, items: [] })
-      expect(namesOf((await auditorsOf('discipline=GRH')).items)).toEqual(['张志明', '张远逸', '李国珍', '陈文轩'])
+      expect(await auditorsOf('discipline=DSP')).toEqual([])
+      expect(await auditorsOf('discipline=SEC')).toEqual([])
+      expect(namesOf(await auditorsOf('discipline=GRH'))).toEqual(['张志明', '张远逸', '李国珍', '陈文轩'])
     } finally {
       setAuthorizationStatus('chenwenxuan', 'DSP', 'active')
       setAuthorizationStatus('guohua', 'SEC', 'active')
     }
-    expect(namesOf((await auditorsOf('discipline=DSP')).items)).toEqual(['陈文轩'])
-    expect(namesOf((await auditorsOf('discipline=SEC')).items)).toEqual(['郭华'])
+    expect(namesOf(await auditorsOf('discipline=DSP'))).toEqual(['陈文轩'])
+    expect(namesOf(await auditorsOf('discipline=SEC'))).toEqual(['郭华'])
+  })
+
+  it('名册口径（演示期）：入册看种子的「审计员」标记，不看授权——删光某人的授权他仍在册；给演示管理员一条授权他也不入册', async () => {
+    const userIdOf = (account: string) => sql`(select id from app_user where account = ${account})`
+    const grantsOf = (account: string) =>
+      testDb.select().from(auditorAuthorization).where(eq(auditorAuthorization.userId, userIdOf(account))).all()
+    const [admin] = testDb.select({ id: appUser.id }).from(appUser).where(eq(appUser.account, 'admin')).all()
+    if (!admin) throw new Error('种子库里没有演示管理员')
+    // 郭华只有安保一个专业：把他的授权行全部删掉；再给演示管理员临时补一条组织专业的授权
+    const backup = grantsOf('guohua')
+    expect(backup).toHaveLength(1)
+    testDb.run(sql`delete from auditor_authorization where user_id = ${userIdOf('guohua')}`)
+    testDb.insert(auditorAuthorization).values({
+      userId: admin.id, disciplineCode: 'ORG', validFrom: '2026-01-01', validUntil: '2027-12-31',
+      status: 'active', basis: '测试临时插入', grantedBy: admin.id, grantedAt: SEEDED_AT,
+    }).run()
+    try {
+      const items = await auditorsOf()
+      expect(items).toHaveLength(ROSTER.length)
+      const guo = items.find((r) => r.account === 'guohua')
+      expect(guo).toMatchObject({ displayName: '郭华' })
+      expect(guo?.authorizations).toEqual([]) // 没有任何授权记录也在册：授权专业一栏显示「无」
+      expect(items.some((r) => r.account === 'admin')).toBe(false)
+      // 按专业筛选筛的仍是授权：安保现在没有人；组织专业多出的那条属于演示管理员，不进名册
+      expect(await auditorsOf('discipline=SEC')).toEqual([])
+      expect(namesOf(await auditorsOf('discipline=ORG'))).toEqual(['史国向', '张志明', '王晶晶', '王珊华', '陈文轩'])
+    } finally {
+      testDb.run(sql`delete from auditor_authorization where user_id in (${userIdOf('guohua')}, ${userIdOf('admin')})`)
+      testDb.insert(auditorAuthorization).values(backup).run()
+    }
+    expect((await auditorsOf()).reduce((n, r) => n + r.authorizations.length, 0)).toBe(27)
   })
 
   it('筛选值不合法：未知的专业码、不存在的单位、不是正整数的单位标识都返回 400 并说明原因；空串视为不限', async () => {
@@ -403,7 +439,7 @@ describe('审计员名册（M0 工单 03）', () => {
     for (const bad of ['abc', '-1', '1.5', '0']) {
       expect(await rosterRejection(`organizationId=${bad}`), bad).toEqual([400, '组织标识必须是正整数'])
     }
-    expect((await auditorsOf('discipline=&organizationId=')).total).toBe(ROSTER.length)
+    expect(await auditorsOf('discipline=&organizationId=')).toHaveLength(ROSTER.length)
   })
 
   it('本切片不做权限拦截：名册、组织树、专业字典与配置版本不要求登录就能查看（权限校验随 M1 落实）', async () => {
@@ -475,20 +511,22 @@ describe('配置版本（M0 工单 03）', () => {
 describe('库还没有迁移时（M0 工单 03）', () => {
   const MISSING = (table: string) => `数据库里没有数据表「${table}」：这个库可能还没有执行迁移，或者连接的不是预期的库`
 
-  it('出错翻译：只把「库里没有这张表」译成可读原因，别的错误原样抛出', () => {
+  it('报错的统一出口：400 带上原因；只把「库里没有这张表」译成可读原因，别的错误原样抛出', () => {
+    // 请求被拒绝：状态码 400，原因放响应体
+    expect(badRequest('组织标识必须是正整数')).toMatchObject({ statusCode: 400, statusMessage: 'Bad Request', message: '组织标识必须是正整数' })
     expect(missingTableReason(new Error('no such table: app_user'))).toBe(MISSING('app_user'))
     for (const other of [new Error('no such column: "importer_user_id"'), new Error('database is locked'), 'no such table: x', null, undefined]) {
       expect(missingTableReason(other)).toBeNull()
     }
     // 正常返回值原样透传；别的错误是同一个对象原样再抛出，不改写
-    expect(readableDbError(() => 42)).toBe(42)
+    expect(withMissingTableReason(() => 42)).toBe(42)
     const original = new Error('磁盘已满')
     let thrown: unknown
-    try { readableDbError(() => { throw original }) } catch (e) { thrown = e }
+    try { withMissingTableReason(() => { throw original }) } catch (e) { thrown = e }
     expect(thrown).toBe(original)
     // 没有表：仍按服务端故障 500 返回，原因放响应体
     let missing: unknown
-    try { readableDbError(() => { throw new Error('no such table: app_setting') }) } catch (e) { missing = e }
+    try { withMissingTableReason(() => { throw new Error('no such table: app_setting') }) } catch (e) { missing = e }
     expect(missing).toMatchObject({ statusCode: 500, message: MISSING('app_setting') })
   })
 

@@ -1,15 +1,20 @@
 // 用户档案的只读查询（M0 工单 03）：登录页的账号清单、组织树、专业字典、审计员名册。
 // 等级与授权只作档案展示（用户确认记录第 2 节第 23、30 项）：等级没有登记就是空值，不推算；
 // 授权按整专业的授权记录取数——「有效」指记录状态，是否仍在有效期内由页面按日期如实标出。
-// 名册口径：名下有专业授权记录的用户即审计员；演示管理员没有授权记录，不在名册里。
-// 角色绑定随 M1 权限模块落实，届时名册可改为按「审计员」角色取人。
-import { and, asc, eq, exists, inArray, type SQL } from 'drizzle-orm'
+// 名册口径（演示期）：种子在用户档案（profile_json）里标记为「审计员」的用户入册——授权是名册的属性，不是入册条件，
+// 所以没有任何授权记录的审计员也在册（授权专业显示「无」）；演示管理员没有这个标记，不在名册里。
+// M1 落实角色绑定后，改为按「审计员」角色取人。
+import { and, asc, eq, exists, inArray, sql, type SQL } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import { useDb } from '../db'
 import { appUser, auditorAuthorization, organization, standardDiscipline } from '../db/schema'
 import { DISCIPLINE_CODES } from './disciplines'
 
 type Db = BetterSQLite3Database<typeof import('../db/schema')>
+
+/** 种子写进用户档案（profile_json）的类别标记里，表示「审计员」的那个值（见 server/db/seed.ts 的 seedKind）。
+ *  两处各写一次，靠名册测试守着不走样：种子改了标记而这里没跟上，名册测试会立刻失败 */
+const SEED_AUDITOR_KIND = 'auditor'
 
 /** 一条专业授权记录（整专业）。日期是档案信息，照实返回 */
 export interface AuthorizationRow {
@@ -195,12 +200,12 @@ export class RosterRejected extends Error {
   }
 }
 
-/** 审计员名册：名下有专业授权记录的用户，可按专业与组织收窄，按标识（录入先后）排序 */
+/** 审计员名册（演示期口径）：用户档案里带种子「审计员」标记的用户，可按专业与组织收窄，按标识（录入先后）排序。
+ *  授权是名册的属性：没有授权记录的审计员照样在册；只有「按专业筛选」才看授权 */
 export function listAuditors(filter: AuditorFilter, db: Db = useDb()): UserProfile[] {
   const conditions: SQL[] = [
-    // 名册口径：名下有专业授权记录（不论状态）的用户才是审计员
-    exists(db.select({ id: auditorAuthorization.id }).from(auditorAuthorization)
-      .where(eq(auditorAuthorization.userId, appUser.id))),
+    // 入册条件：种子在档案里标记为「审计员」
+    sql`json_extract(${appUser.profileJson}, '$.seedKind') = ${SEED_AUDITOR_KIND}`,
   ]
   if (filter.disciplineCode !== undefined) {
     const known = db.select({ code: standardDiscipline.code }).from(standardDiscipline)

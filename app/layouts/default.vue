@@ -3,12 +3,15 @@
 // 登录页不套这个壳。顶栏右侧：已登录显示当前用户（姓名与岗位）与退出入口，未登录显示「登录」入口。
 // 这里没有登录门：没登录照样立刻渲染页面，不等「当前是谁」的确认结果。侧栏按真实功能组织，只列已经有的页面。
 import { storeToRefs } from 'pinia'
+import { authorizedDisciplineText, todayInChina } from '~/utils/china-time'
 import { errorReason } from '~/utils/error-reason'
 import { useAuthStore } from '~/stores/auth'
 
 const route = useRoute()
 const auth = useAuthStore()
 const { user } = storeToRefs(auth) // 模板里的当前用户：从 store 里取出来，仍是响应式的
+/** 用户卡里「授权专业」的文本：与名册页、首页档案卡同一套显示（过了有效期的标「已过期」） */
+const disciplineText = computed(() => authorizedDisciplineText(user.value?.disciplines ?? [], todayInChina()))
 
 const menus: { label: string; children: { label: string; to: string }[] }[] = [
   {
@@ -42,11 +45,7 @@ async function onCommand(command: string | number | object) {
   <el-container class="shell">
     <el-header class="topbar" height="44px">
       <NuxtLink to="/" class="brand">
-        <svg class="brandmark" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor"
-          stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M10 2 3 5v5c0 4 3 7 7 8 4-1 7-4 7-8V5z" />
-          <path d="M6.5 10.2 9 12.7 13.6 8" />
-        </svg>
+        <BrandMark />
         <span class="appname">运行质量审计管理系统</span>
       </NuxtLink>
       <span class="demo-badge">演示</span>
@@ -62,7 +61,7 @@ async function onCommand(command: string | number | object) {
                 <p><b>{{ user.displayName }}</b><span class="user-card-muted">（账号 {{ user.account }}）</span></p>
                 <p>岗位：{{ user.jobTitle ?? '未登记' }}</p>
                 <p>资质等级：{{ user.grade ?? '未登记' }}</p>
-                <p>授权专业：{{ user.disciplines.map((d) => d.name).join('、') || '无' }}</p>
+                <p>授权专业：{{ disciplineText }}</p>
                 <p class="user-card-muted">资质等级与专业授权仅作档案展示，不绑定操作权限。</p>
               </li>
               <el-dropdown-item command="logout" divided>退出登录</el-dropdown-item>

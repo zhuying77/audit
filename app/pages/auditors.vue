@@ -1,31 +1,26 @@
 <script setup lang="ts">
 // 审计员名册（M0 工单 03）：左侧组织树、右侧名册（姓名、岗位、等级、授权专业），可按专业与单位筛选。只读。
 // 等级与授权只作档案展示：等级没登记就显示「未登记」，不推算；授权按整专业的记录显示，不做任何操作拦截。
+// 入册不看授权：没有授权记录的审计员也在册，「授权专业」一栏显示「无」。
 import type { DisciplineOption, OrgNode, UserProfile } from '~~/server/utils/user-service'
+import { isExpiredOn, todayInChina } from '~/utils/china-time'
 import { errorReason } from '~/utils/error-reason'
 
 useHead({ title: '审计员档案' })
 
-/** 树顶的「全部单位」不是库里的组织，只是「不限单位」的入口；用 0 作标识（真实组织的标识从 1 起） */
-const ALL_ORGS = 0
 /** 组织分类的中文名；库里有而这里没列的分类只显示名称 */
 const KIND_LABELS: Record<string, string> = { company: '公司', department: '部门', branch: '分公司', site: '站点' }
 
 const organizations = ref<OrgNode[]>([])
 const disciplines = ref<DisciplineOption[]>([])
 const auditors = ref<UserProfile[]>([])
-const total = ref(0)
 const disciplineFilter = ref('')
+/** 单位筛选：空值表示不限单位（看全部），选中组织树里的节点后是它的标识。组织树的高亮也跟着它走 */
 const organizationFilter = ref<number | null>(null)
-/** 树里高亮的节点；与组织筛选联动（「重置」时由页面改回「全部单位」） */
-const currentKey = ref<number>(ALL_ORGS)
 const loading = ref(true)
 const loadError = ref<string | null>(null)
-
-const treeData = computed<OrgNode[]>(() => [{
-  id: ALL_ORGS, parentId: null, code: '', name: '全部单位', kind: 'all', status: 'active',
-  children: organizations.value,
-}])
+/** 人数：名册不分页、一次取全，就是当前名单的长度 */
+const total = computed(() => auditors.value.length)
 
 function findOrg(nodes: OrgNode[], id: number | null): OrgNode | null {
   if (id === null) return null
@@ -39,12 +34,8 @@ function findOrg(nodes: OrgNode[], id: number | null): OrgNode | null {
 
 const selectedOrgName = computed(() => findOrg(organizations.value, organizationFilter.value)?.name ?? '全部单位')
 
-/** 今天（浏览器本机日期）：只用来如实标出有效期已过的授权 */
-const today = (() => {
-  const d = new Date()
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
-})()
+/** 今天，按中国时区算（设计文档第 5 节：界面按中国时区展示），不用浏览器本地时区；只用来如实标出有效期已过的授权 */
+const today = todayInChina()
 
 /** 「授权专业」一格要显示的内容 */
 interface GrantCell {
@@ -60,7 +51,7 @@ const grantCell = (row: UserProfile): GrantCell => {
     active: active.map((a) => ({
       code: a.disciplineCode,
       name: a.disciplineName,
-      expired: a.validUntil < today,
+      expired: isExpiredOn(a.validUntil, today),
       title: `${a.disciplineCode}（${a.disciplineName}）· 有效期 ${a.validFrom} 至 ${a.validUntil}`,
     })),
     inactiveCount: row.authorizations.length - active.length,
@@ -98,10 +89,9 @@ async function loadAuditors() {
   const seq = ++loadSeq
   loading.value = true
   try {
-    const res = await $fetch<{ total: number; items: UserProfile[] }>(url)
+    const res = await $fetch<{ items: UserProfile[] }>(url)
     if (seq !== loadSeq) return
     auditors.value = res.items
-    total.value = res.total
     if (res.items.length) lastNonEmpty.value = res.items
     loadError.value = null
   } catch (err) {
@@ -125,16 +115,22 @@ async function loadTreeAndDisciplines() {
   }
 }
 
+/** 点组织树里的节点：按这个单位（含下级）筛选；树的高亮由 organizationFilter 带动 */
 function onOrgChange(data: { id: number }) {
-  currentKey.value = data.id
-  organizationFilter.value = data.id === ALL_ORGS ? null : data.id
+  organizationFilter.value = data.id
+  loadAuditors()
+}
+
+/** 点「全部单位」：清掉单位筛选，树里谁都不再高亮 */
+function selectAllOrgs() {
+  if (organizationFilter.value === null) return
+  organizationFilter.value = null
   loadAuditors()
 }
 
 function resetFilters() {
   const disciplineChanged = disciplineFilter.value !== ''
   disciplineFilter.value = ''
-  currentKey.value = ALL_ORGS
   organizationFilter.value = null
   // 专业筛选有变化时，上面的监听会自己触发加载；没变化时（当作刷新）在这里加载
   if (!disciplineChanged) loadAuditors()
@@ -173,8 +169,12 @@ onMounted(() => {
         <aside class="tree-pane">
           <div class="pane-title">组织（选一个单位筛选名册）</div>
           <div class="tree-scroll">
-            <el-tree :data="treeData" node-key="id" default-expand-all highlight-current
-              :expand-on-click-node="false" :current-node-key="currentKey" @current-change="onOrgChange">
+            <!-- 「全部单位」不是库里的组织，只是「不限单位」的入口：单独一行，不混进组织树 -->
+            <button type="button" class="org-all" :class="{ active: organizationFilter === null }" @click="selectAllOrgs">
+              全部单位
+            </button>
+            <el-tree :data="organizations" node-key="id" default-expand-all highlight-current
+              :expand-on-click-node="false" :current-node-key="organizationFilter ?? undefined" @current-change="onOrgChange">
               <template #default="{ data }">
                 <!-- 名称过长时省略并在悬停时给全称；分类标签不换行、不被挤掉 -->
                 <span class="tree-node" :title="data.name">
@@ -206,15 +206,16 @@ onMounted(() => {
             </el-table-column>
             <el-table-column label="授权专业" min-width="250">
               <template #default="{ row }">
+                <!-- 入册不看授权：没有「有效」授权记录的审计员，这一格就是「无」 -->
                 <template v-if="row.grants.active.length">
                   <!-- 关掉标签自带的入场缩放动画：整表载入时几十个标签一起缩放，看着发花 -->
                   <el-tag v-for="g in row.grants.active" :key="g.code" size="small" effect="plain" class="discipline"
                     :type="g.expired ? 'info' : 'primary'" :title="g.title" disable-transitions>
                     {{ g.name }}{{ g.expired ? '（已过期）' : '' }}
                   </el-tag>
-                  <span v-if="row.grants.inactiveCount" class="muted">另有 {{ row.grants.inactiveCount }} 条已暂停或已撤销</span>
                 </template>
-                <span v-else class="muted">未授权</span>
+                <span v-else class="muted">无</span>
+                <span v-if="row.grants.inactiveCount" class="muted">另有 {{ row.grants.inactiveCount }} 条已暂停或已撤销</span>
               </template>
             </el-table-column>
             <el-table-column label="所属单位" min-width="170">
@@ -247,6 +248,13 @@ onMounted(() => {
   .tree-pane { width: 210px; }
 }
 .tree-scroll { flex: 1; min-height: 0; overflow: auto; padding: 6px 7px 10px; }
+/* 「全部单位」一行：外观对齐组织树的节点行（悬停、当前项的底色与树一致） */
+.org-all {
+  display: flex; align-items: center; width: 100%; height: 26px; margin-bottom: 2px; padding: 0 8px;
+  border: 0; border-radius: 2px; background: transparent; color: #606266; font-size: 13px; text-align: left; cursor: pointer;
+}
+.org-all:hover { background: #f5f7fa; }
+.org-all.active { background: var(--el-color-primary-light-9); color: var(--el-color-primary); }
 .tree-node { display: flex; align-items: center; min-width: 0; flex: 1; }
 .tree-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .tree-kind { flex: none; margin-left: 6px; font-size: 11px; color: #99a9b4; }

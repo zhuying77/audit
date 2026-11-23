@@ -2,6 +2,7 @@
 // 参数配置·配置版本（M0 工单 03）：各类配置的全部版本只读列表，标明各编码当前生效的版本。
 // 只读：没有新增、修改、启停入口（规格「Out of Scope（不在本切片范围）」）。取值照库里的内容原样展示，不解释、不换算。
 import type { SettingVersion } from '~~/server/utils/setting-service'
+import { formatChinaTime } from '~/utils/china-time'
 import { errorReason } from '~/utils/error-reason'
 
 useHead({ title: '参数配置' })
@@ -32,18 +33,12 @@ const STATUS: Record<SettingVersion['status'], { type: 'success' | 'info'; effec
   draft: { type: 'info', effect: 'plain', label: '草稿' },
   historical: { type: 'info', effect: 'plain', label: '历史版本' },
 }
-/** 零时区时间串按中国时区（东八区）展示——设计文档第 5 节：界面按中国时区展示。没有时区标记的串照原样显示 */
-const fmtTime = (t: string) => {
-  const ms = t.endsWith('Z') ? Date.parse(t) : Number.NaN
-  if (Number.isNaN(ms)) return t.slice(0, 19).replace('T', ' ')
-  return new Date(ms + 8 * 60 * 60 * 1000).toISOString().slice(0, 19).replace('T', ' ')
-}
-/** 表格用的行：配置版本加上算好的状态标签、取值文本与录入时间（每行只算一次） */
+/** 表格用的行：配置版本加上算好的状态标签、取值文本与录入时间（每行只算一次；时间按中国时区显示） */
 const rows = computed(() => items.value.map((s) => ({
   ...s,
   statusTag: STATUS[s.status],
   valueText: JSON.stringify(s.value, null, 2),
-  createdAtText: fmtTime(s.createdAt),
+  createdAtText: formatChinaTime(s.createdAt),
 })))
 const rowClass = ({ row }: { row: { status: string } }) => (row.status === 'active' ? 'row-active' : '')
 
