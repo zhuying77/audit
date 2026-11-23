@@ -26,30 +26,32 @@ const SECOND_RUN_AT = '2026-11-24T12:00:00.000Z'
 
 type Row = Record<string, unknown>
 
+type RosterRow = { name: string; jobTitle: string; disciplines: string[] }
+
 /** 样例名册的独立抄录（姓名、职务、折算后的整专业），不引用种子常量，用来核对种子数据 */
-const ROSTER: [string, string, string[]][] = [
-  ['于晓晨', '内审员', ['FLT']],
-  ['何佳', '内审员', ['FLT']],
-  ['何羿', '内审员', ['FLT']],
-  ['史国向', '内审员', ['ORG']],
-  ['周昊阳', '内审员', ['FLT']],
-  ['张志明', '内审员', ['GRH', 'ORG']],
-  ['张远逸', '飞行员', ['FLT', 'GRH']],
-  ['曹俊颖', '职员', ['FLT']],
-  ['李国珍', '内审员', ['CGO', 'GRH']],
-  ['李文彬', '职员', ['MNT']],
-  ['李晓春', '副经理', ['FLT']],
-  ['王晶晶', '职员', ['ORG']],
-  ['王珊华', '内审员', ['ORG']],
-  ['王璐', '内审员', ['MNT']],
-  ['王鑫', '内审员', ['MNT']],
-  ['王鸿威', '机长/内审员', ['FLT']],
-  ['茹金', '内审员', ['MNT']],
-  ['薛晓青', '内审员', ['MNT']],
-  ['郭华', '内审员', ['SEC']],
-  ['郭磊', '飞行员/内审员', ['FLT']],
-  ['陈文轩', '内审员', ['DSP', 'GRH', 'ORG']],
-  ['黄皝', '内审员', ['MNT']],
+const ROSTER: RosterRow[] = [
+  { name: '于晓晨', jobTitle: '内审员', disciplines: ['FLT'] },
+  { name: '何佳', jobTitle: '内审员', disciplines: ['FLT'] },
+  { name: '何羿', jobTitle: '内审员', disciplines: ['FLT'] },
+  { name: '史国向', jobTitle: '内审员', disciplines: ['ORG'] },
+  { name: '周昊阳', jobTitle: '内审员', disciplines: ['FLT'] },
+  { name: '张志明', jobTitle: '内审员', disciplines: ['GRH', 'ORG'] },
+  { name: '张远逸', jobTitle: '飞行员', disciplines: ['FLT', 'GRH'] },
+  { name: '曹俊颖', jobTitle: '职员', disciplines: ['FLT'] },
+  { name: '李国珍', jobTitle: '内审员', disciplines: ['CGO', 'GRH'] },
+  { name: '李文彬', jobTitle: '职员', disciplines: ['MNT'] },
+  { name: '李晓春', jobTitle: '副经理', disciplines: ['FLT'] },
+  { name: '王晶晶', jobTitle: '职员', disciplines: ['ORG'] },
+  { name: '王珊华', jobTitle: '内审员', disciplines: ['ORG'] },
+  { name: '王璐', jobTitle: '内审员', disciplines: ['MNT'] },
+  { name: '王鑫', jobTitle: '内审员', disciplines: ['MNT'] },
+  { name: '王鸿威', jobTitle: '机长/内审员', disciplines: ['FLT'] },
+  { name: '茹金', jobTitle: '内审员', disciplines: ['MNT'] },
+  { name: '薛晓青', jobTitle: '内审员', disciplines: ['MNT'] },
+  { name: '郭华', jobTitle: '内审员', disciplines: ['SEC'] },
+  { name: '郭磊', jobTitle: '飞行员/内审员', disciplines: ['FLT'] },
+  { name: '陈文轩', jobTitle: '内审员', disciplines: ['DSP', 'GRH', 'ORG'] },
+  { name: '黄皝', jobTitle: '内审员', disciplines: ['MNT'] },
 ]
 
 /** 全新内存库：跑完整条迁移链（含建约束的 0007）并开启外键，再写入第一遍种子 */
@@ -85,14 +87,16 @@ describe('种子数据（M0 工单 02）', () => {
     expect(second).toEqual(summary)
   })
 
-  it('重跑不复活已停用的账号与组织，也不重建已撤销的授权', () => {
+  it('重跑不复活已停用的账号、组织与角色，也不重建已撤销的授权', () => {
     const { sqlite, db } = buildSeededDb()
     sqlite.prepare("update app_user set status = 'inactive' where account = 'admin'").run()
     sqlite.prepare("update organization set status = 'inactive' where code = 'NJFGS'").run()
+    sqlite.prepare("update role set status = 'inactive' where code = 'viewer'").run()
     sqlite.prepare("update auditor_authorization set status = 'revoked' where id = (select min(id) from auditor_authorization)").run()
     seed(db, SECOND_RUN_AT)
     expect(one(sqlite, "select status from app_user where account = 'admin'")?.status).toBe('inactive')
     expect(one(sqlite, "select status from organization where code = 'NJFGS'")?.status).toBe('inactive')
+    expect(one(sqlite, "select status from role where code = 'viewer'")?.status).toBe('inactive')
     expect(one(sqlite, 'select count(*) as n from auditor_authorization')?.n).toBe(27)
     expect(one(sqlite, "select count(*) as n from auditor_authorization where status = 'active'")?.n).toBe(26)
   })
@@ -119,7 +123,7 @@ describe('种子数据（M0 工单 02）', () => {
     expect(ROSTER).toHaveLength(22)
     expect(users).toHaveLength(23)
     expect(new Set(users.map((u) => u.account)).size).toBe(23)
-    expect(auditors.map((u) => [u.display_name, u.job_title])).toEqual(ROSTER.map(([name, title]) => [name, title]))
+    expect(auditors.map((u) => [u.display_name, u.job_title])).toEqual(ROSTER.map((r) => [r.name, r.jobTitle]))
     for (const u of auditors) {
       expect(u.auditor_grade, String(u.display_name)).toBeNull()
       expect(u.organization_id, String(u.display_name)).toBe(company?.id)
@@ -138,7 +142,7 @@ describe('种子数据（M0 工单 02）', () => {
     const nameById = new Map(users.map((u) => [u.id, u.display_name]))
     const auths = rows(sqlite, 'auditor_authorization')
     const actual = auths.map((r) => `${accountByName.get(nameById.get(r.user_id))}|${r.discipline_code}`).sort()
-    const expected = ROSTER.flatMap(([name, , disciplines]) => disciplines.map((d) => `${accountByName.get(name)}|${d}`)).sort()
+    const expected = ROSTER.flatMap(({ name, disciplines }) => disciplines.map((d) => `${accountByName.get(name)}|${d}`)).sort()
     expect(actual).toEqual(expected)
     expect(new Set(actual).size).toBe(actual.length)
     // 22 人合计 27 条：18 人单专业，张志明/张远逸/李国珍各 2 个专业，陈文轩 3 个专业
@@ -203,11 +207,13 @@ describe('种子数据（M0 工单 02）', () => {
     expect(deadline.startRule).toBe('next_workday_after_confirmation_effective')
     const frequency = valueOf('audit_frequency')
     expect(frequency.tiers.map((t: { intervalMonths: number }) => t.intervalMonths)).toEqual([12, 24, 36])
-    expect(frequency.dueWarnDays).toBe(60)
+    expect(frequency.dueWarnDays).toEqual([60])
+    expect(frequency.overdueEscalationDays).toEqual([3, 7])
     expect(valueOf('numbering').kinds).toEqual({ AR: '审计报告', FO: '问题编号（发现项与观察项）' })
     expect(valueOf('notification_thresholds')).toEqual({
       taskDueRemindDays: [3, 7],
       rectificationDueRemindDays: [2, 5],
+      rectificationOverdueEscalationDays: [3, 7],
       authorizationExpiryRemindDays: [30],
     })
     expect(valueOf('calendar').year).toBe(2026)
@@ -251,6 +257,7 @@ describe('种子数据（M0 工单 02）', () => {
     expect(() => requireTargetUrl('', undefined)).toThrow(/DATABASE_URL/)
     expect(() => requireTargetUrl('./data/audit.db', undefined)).toThrow(/SEED_ALLOW_REAL_DATA/)
     expect(() => requireTargetUrl('D:\\x\\data\\audit.db', undefined)).toThrow(/SEED_ALLOW_REAL_DATA/)
+    expect(() => requireTargetUrl('./Data/Audit.DB', undefined)).toThrow(/SEED_ALLOW_REAL_DATA/)
     expect(requireTargetUrl(':memory:', undefined)).toBe(':memory:')
     expect(requireTargetUrl('./data/test-seed.db', undefined)).toBe('./data/test-seed.db')
     expect(requireTargetUrl('./data/audit.db', '1')).toBe('./data/audit.db')

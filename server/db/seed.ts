@@ -117,7 +117,8 @@ const SEED_SETTINGS = [
   {
     code: 'audit_frequency', name: '审计频次',
     // 三档间隔：年度十二个月、注册期二十四个月、三年三十六个月；
-    // 临期与逾期提醒阈值随频次配置存放（设计文档 8.4 节），提前天数为演示值
+    // 审计的临期、逾期提醒阈值随频次配置存放（设计文档 8.4 节）：临期提醒的提前天数（由近及远）、
+    // 逾期后第几天升级提醒；天数为演示值
     value: {
       tiers: [
         { code: 'annual', name: '年度', intervalMonths: 12 },
@@ -130,7 +131,7 @@ const SEED_SETTINGS = [
         { target: 'office', tier: 'triennial', minTimes: 1 },
         { target: 'contractor', tier: 'triennial', minTimes: 1 },
       ],
-      dueWarnDays: 60,
+      dueWarnDays: [60],
       overdueEscalationDays: [3, 7],
     },
   },
@@ -148,10 +149,11 @@ const SEED_SETTINGS = [
   },
   {
     code: 'notification_thresholds', name: '通知阈值',
-    // 分级提醒的提前天数（由近及远）；需求说明书 1.5 节：默认提醒天数不作为正式制度
+    // 分级提醒的提前天数（由近及远）与整改逾期后的升级提醒天数；需求说明书 1.5 节：默认提醒天数不作为正式制度
     value: {
       taskDueRemindDays: [3, 7],
       rectificationDueRemindDays: [2, 5],
+      rectificationOverdueEscalationDays: [3, 7],
       authorizationExpiryRemindDays: [30],
     },
   },
@@ -412,15 +414,15 @@ export function seed(db: Db, now: string = new Date().toISOString()): SeedSummar
   })
 }
 
-/** 真实开发库的路径（不论盘符与斜杠方向） */
-const REAL_DATA_DB = /(^|[\\/])data[\\/]audit\.db$/
+/** 真实开发库的路径（不论盘符、斜杠方向与大小写——Windows 下文件名不区分大小写） */
+const REAL_DATA_DB = /(^|[\\/])data[\\/]audit\.db$/i
 
 /** 目标库地址只认显式给出的 DATABASE_URL：不给出就不动任何库；目标正是开发库 data/audit.db 时，
- *  还要求显式给出 SEED_ALLOW_REAL_DATA=1（确属有意给开发库装演示数据时才设），否则同样不动任何库 */
+ *  还要求显式给出 SEED_ALLOW_REAL_DATA=1（须经用户确认确属有意给开发库装演示数据时才设），否则同样不动任何库 */
 export function requireTargetUrl(databaseUrl: string | undefined, allowRealData: string | undefined): string {
   if (!databaseUrl) throw new Error('未设置 DATABASE_URL：种子脚本要求显式指定目标库，不默认指向开发库 data/audit.db')
   if (REAL_DATA_DB.test(databaseUrl) && allowRealData !== '1') {
-    throw new Error('目标是开发库 data/audit.db：按硬约束脚本不得触碰它；确属有意给开发库装演示数据时，另设 SEED_ALLOW_REAL_DATA=1')
+    throw new Error('目标是开发库 data/audit.db：按硬约束脚本不得触碰它；经用户确认确属有意给开发库装演示数据时，另设 SEED_ALLOW_REAL_DATA=1')
   }
   return databaseUrl
 }
