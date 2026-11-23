@@ -19,12 +19,12 @@
   - 全量定义落 `server/db/schema.ts`；迁移 `0006_pink_sir_ram.sql`（40 新建+audit_item/import_item_result/maturity_criteria/standard_subsection 四表重建保数据+import_batch 两列直加）。
   - 生成物两处手工修正（均有依据）：①重建语句 SELECT 里的新增列（source_result_id/reviewer_user_id）改为 NULL 透传——drizzle 生成物缺陷，旧表无该列且存量本就不回填（设计文档 §11）；②standard_subsection 重建块移至 audit_item 之前——复合外键要求父表唯一键先就位；③末条语句保持 0000–0005 惯例不带断点标记（drizzle-orm 库版 migrator 会把空尾块当语句执行，实测报错后恢复惯例形态）。
   - 对拍测试 `test/schema-parity.test.ts` 57 项全过：表清单 1 + 逐表 48（列/唯一索引含部分索引条件/外键）+ 行为抽查 8（审计类型枚举、结论分域、风险调整三件套、已填写不得调减、同任务同检查单唯一、单据一对一、注册期报告唯一 final、配置唯一 active）。语义等价归一化三条：主键隐式非空、类型大小写、排除 `__drizzle_migrations` 账本表。
-  - 开发库副本演练（临时目录）：migrate 退出码 0；迁移后 48 业务表；存量 1 批次 + 77 条解析结果行数与抽样字段一致；`pragma foreign_key_check` 通过；原库 `data/audit.db` 只读复制、未写入。
+  - 开发库副本演练（临时目录）：migrate 退出码 0；迁移后 48 业务表；存量 1 批次 + 77 条解析结果行数与抽样字段一致；`pragma foreign_key_check` 通过；原库 `data/audit.db` 只读复制、未写入。（勘误，R03 轮补充：该次成功副本处于账本齐备状态；后续对无账本副本复跑时 CLI 失败，详见下方「已知限制」段与 04 号票。）
   - 全量验证：`npm run test` 113 项通过（56 既有 + 57 新增）；`npm run typecheck` 退出码 0。
   - 建表参考脚本与字典同步：`import_batch` 的 `published_at` 改为 `publish_time` 并补 `publish_residual_ack`（以 T4 已落地列为准，设计文档 §11 已注记）；字典经 `--write-dictionary` 再生成，隔离校验 33 项通过。
 
 - 2026-11-23（R01 返工，处置记录）：
-  - Standards 轴①：补齐全部状态/枚举域约束（115 处 check 与参考脚本计数一致，逐表核对）；生成迁移 0007（38 张表重建加约束，数据保全）。命名冲突修正一处（ck_assessment_conclusion_values 与分域 check 区分）。
+  - Standards 轴①：补齐全部状态/枚举域约束（115 处 check 与参考脚本计数一致，逐表核对）；生成迁移 0007（39 段表重建加约束，数据保全——R03 勘误：原记 38 张系 `__new_*` 段计数笔误）。命名冲突修正一处（ck_assessment_conclusion_values 与分域 check 区分）。
   - Spec 轴②：补 `ix_import_result_batch` 索引；对拍测试**新增三维度**——非唯一索引列集合、每表 check 计数（文本不同形但数量分叉即拦截）、状态域非法值拒绝抽查。对拍 58 项全过、全量 114 项通过、typecheck 退出码 0。
   - 缩写补注：schema 头注释 ISO（国际标准组织）8601、ADR（架构决策记录）第 1 号、测试名五类审计类型编码。
   - 演练比对范围定义（Spec 轴存疑①闭环）：表清单+行数（import_batch/import_item_result/audit_item/standard_version/standard_subsection）+抽样字段（import_item_result 的 code/subsection_code/confidence/review_status 首三行）+外键检查+完整性检查；原库只读复制。
