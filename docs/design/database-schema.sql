@@ -145,7 +145,8 @@ create table import_batch (
   stats_json text not null default '{}',
   importer_user_id integer references app_user(id), -- 身份体系接入后补充
   cross_check_json text, -- 条款号交叉校验的文件引用、结果及版本差异
-  published_at text
+  publish_time text, -- 发布时间（T4 已落地命名；原设计名 published_at 弃用）
+  publish_residual_ack integer -- 发布时「已知悉未识别残余」勾选留痕（T4 已落地，D4）
 );
 
 -- table: import_item_result | 逐条解析及人工校核
