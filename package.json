@@ -9,6 +9,8 @@
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
+    "db:baseline": "tsx server/db/baseline.ts",
+    "db:upgrade": "tsx server/db/upgrade.ts",
     "db:seed": "tsx server/db/seed.ts",
     "typecheck": "nuxt typecheck"
   },

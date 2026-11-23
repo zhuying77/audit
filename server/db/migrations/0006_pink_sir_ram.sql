@@ -1,3 +1,6 @@
+-- 重建表期间把外键检查推迟到提交：外键开关在事务内改不了，而删旧表时子表的行还引用着它
+PRAGMA defer_foreign_keys = ON;
+--> statement-breakpoint
 CREATE TABLE `app_setting` (
 	`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
 	`code` text NOT NULL,
@@ -921,3 +924,6 @@ INSERT INTO `__new_maturity_criteria`("id", "item_code", "version_code", "tier_l
 DROP TABLE `maturity_criteria`;--> statement-breakpoint
 ALTER TABLE `__new_maturity_criteria` RENAME TO `maturity_criteria`;--> statement-breakpoint
 CREATE UNIQUE INDEX `uq_maturity_criteria` ON `maturity_criteria` (`item_code`,`version_code`,`tier_level`,`seq`);
+--> statement-breakpoint
+-- 关掉的同时清掉重建表攒下的未决计数：行已原样复制回去，否则提交时会被误拦
+PRAGMA defer_foreign_keys = OFF;

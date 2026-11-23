@@ -1,3 +1,5 @@
+-- 重建表期间把外键检查推迟到提交：外键开关在事务内改不了，而删旧表时子表的行还引用着它
+PRAGMA defer_foreign_keys = ON;--> statement-breakpoint
 PRAGMA foreign_keys=OFF;--> statement-breakpoint
 CREATE TABLE `__new_audit_report` (
 	`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
@@ -1000,3 +1002,6 @@ DROP TABLE `verification_record`;--> statement-breakpoint
 ALTER TABLE `__new_verification_record` RENAME TO `verification_record`;--> statement-breakpoint
 CREATE UNIQUE INDEX `uq_verification_attempt` ON `verification_record` (`verification_id`,`attempt_no`);--> statement-breakpoint
 CREATE UNIQUE INDEX `uq_verification_pending` ON `verification_record` (`verification_id`) WHERE conclusion is null;
+--> statement-breakpoint
+-- 关掉的同时清掉重建表攒下的未决计数：行已原样复制回去，否则提交时会被误拦
+PRAGMA defer_foreign_keys = OFF;

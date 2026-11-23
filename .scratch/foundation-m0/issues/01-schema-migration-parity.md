@@ -34,3 +34,10 @@
   - 关票依据：R02、R03 连续两轮「通过」（`reviews/R02-review.md`、`reviews/R03-review.md`，提交 75c00dd、5468a30）。**归因说明：R01 返工（9444ac4）与 R02、R03 两轮评审均由在飞旧会话 `sess_0611b90f` 完成；窗口 #1 未并行改动代码，只做了协调（请其停手留痕）、独立复核与关票**（记账见 `.scratch/autopilot/deferred.md`）。
   - 窗口 #1 独立复核（当前提交 5468a30，23:11—23:14）：`npm run typecheck` 退出码 0；`npm run test` 7 个文件 114 项全过、退出码 0；`data/audit.db`、`data/audit.db-wal`、`data/uploads` 修改时间与复核前一致（未被触碰）。
   - 遗留移交：①分支未合并——按 autopilot（自主接力）运行手册，M0（里程碑 0）全部工单关票后置 PAUSED-FOR-USER（暂停待用户），等用户验收合并；②开发库迁移账本基线化由 04 号票承接（needs-triage，待分诊；动真实开发库前须经用户确认）；③缩写补注一处：本票「已知限制」段的 CLI（命令行界面）补括注。
+
+- 2026-11-24（更正，autopilot（自主接力）执行窗口 #1 的实施子代理；依据工单 04、05。只追加，上文原样保留）：
+  - **上面「已知限制」一段的判断不对，作废**。开发库 `data/audit.db` **有**账本表 `__drizzle_migrations`：六行，散列与时间戳和迁移器自己生成的逐行相同，它本来就是经迁移链建立的。`drizzle-kit migrate` 在它的副本上**不会**从 0000 重放，也就不存在与既有表冲突。
+  - **真实原因是外键**：better-sqlite3 驱动默认开启外键约束；迁移 0007 重建父表 `import_batch` 时先删旧表，子表 `import_item_result` 的行还引用着它，`DROP TABLE import_batch` 报 `FOREIGN KEY constraint failed`，迁移整体回滚。迁移文件里原有的 `PRAGMA foreign_keys=OFF` 与 `PRAGMA foreign_keys=ON` 不起作用——迁移器在一个事务里执行迁移，这个开关在事务内是空操作。「静默退出 1」另有原因：drizzle-kit 的进度渲染器吞掉错误后直接退出。
+  - **当时演练为什么没发现**：空库没有行，所以隔离库迁移与结构对拍都过。首次副本演练成功时迁移链到 0006 为止——0006 不删 `import_batch`（实测外键开启时应用到 0006 成功，再加 0007 才失败）；R01 返工加入 0007 之后，迁移器没有再在带数据的副本上跑过，0007 是逐句执行的，不经过迁移器的事务。「迁移器没有再跑过」与「逐句执行不经过迁移器的事务」是依据实验和时间线的推断，没有当时的记录可查。随后把失败归因成了「无账本」。
+  - **证据**（2026-11-24，全部在 `data/audit.db` 的文件副本上实测，原库未被触碰；窗口 #1 独立复现属实）：`DATABASE_URL=<副本> npm run db:migrate` 退出码 1、不打印原因；迁移器本体报错在 `DROP TABLE import_batch`，底层错误码 `SQLITE_CONSTRAINT_FOREIGNKEY`；账本六行，结构等于迁移链上 0000—0005 应用完的那一步；事务内执行 `PRAGMA foreign_keys=OFF` 之后取值仍为 1。
+  - **处置**：修迁移文件见工单 05；开发库迁移的执行载体与真实开发库的操作步骤见工单 04。
