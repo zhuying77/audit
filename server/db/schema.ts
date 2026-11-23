@@ -1,6 +1,6 @@
 // Drizzle schema：全量 48 表（M0 工单 01，一次建全——用户裁定 domain-004）
 // 权威结构：docs/design/database-schema.sql（隔离校验 tools/verify_database_design.py 33 项通过）
-// 约定：内部关联用整型稳定标识；时间零时区 ISO 串；状态小写编码；布尔 0/1；空值不冒充事实（设计文档 §5）
+// 约定：内部关联用整型稳定标识；时间零时区 ISO（国际标准组织）8601 串；状态小写编码；布尔 0/1；空值不冒充事实（设计文档 §5）
 import { sql } from 'drizzle-orm'
 import {
   sqliteTable,
@@ -27,6 +27,7 @@ export const organization = sqliteTable('organization', {
   updatedAt: text('updated_at').notNull(),
 }, (t) => [
   check('ck_organization_parent', sql`parent_id is null or parent_id <> id`),
+  check('ck_organization_status', sql`status in ('active','inactive')`),
 ])
 
 /** 用户与审计员档案（演示账号；等级仅档案，不自动绑定权限——用户确认记录第 2 节第 30 项） */
@@ -37,13 +38,15 @@ export const appUser = sqliteTable('app_user', {
   displayName: text('display_name').notNull(),
   jobTitle: text('job_title'),
   phone: text('phone'),
-  email: text('email'), // 仅档案；邮件渠道演示不做（ADR-0001 裁剪）
+  email: text('email'), // 仅档案；邮件渠道演示不做（ADR（架构决策记录）第 1 号裁剪）
   auditorGrade: text('auditor_grade'),
   profileJson: text('profile_json').notNull().default('{}'),
   status: text('status').notNull().default('active'), // active/inactive
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
-})
+}, (t) => [
+  check('ck_app_user_status', sql`status in ('active','inactive')`),
+])
 
 /** 业务角色与操作权限集合 */
 export const role = sqliteTable('role', {
@@ -54,7 +57,9 @@ export const role = sqliteTable('role', {
   status: text('status').notNull().default('active'), // active/inactive
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
-})
+}, (t) => [
+  check('ck_role_status', sql`status in ('active','inactive')`),
+])
 
 /** 用户角色及数据范围授权（范围模式：全部/组织/本人/任务） */
 export const userRole = sqliteTable('user_role', {
@@ -69,6 +74,8 @@ export const userRole = sqliteTable('user_role', {
   grantedBy: integer('granted_by').notNull().references(() => appUser.id),
   grantedAt: text('granted_at').notNull(),
 }, (t) => [
+  check('ck_user_role_scope_mode', sql`scope_mode in ('all','organization','self','task')`),
+  check('ck_user_role_status', sql`status in ('active','revoked')`),
   check('ck_user_role_scope_org', sql`(scope_mode = 'organization' and organization_id is not null) or (scope_mode <> 'organization' and organization_id is null)`),
   check('ck_user_role_validity', sql`valid_until is null or valid_until > valid_from`),
   index('ix_user_role_lookup').on(t.userId, t.status, t.validUntil),
@@ -88,6 +95,7 @@ export const appSetting = sqliteTable('app_setting', {
 }, (t) => [
   uniqueIndex('uq_setting_code_revision').on(t.code, t.revisionNo),
   check('ck_setting_revision_positive', sql`revision_no > 0`),
+  check('ck_setting_status', sql`status in ('draft','active','historical')`),
   uniqueIndex('uq_setting_active').on(t.code).where(sql`status = 'active'`),
 ])
 
@@ -98,7 +106,10 @@ export const calendarDay = sqliteTable('calendar_day', {
   calendarDate: text('calendar_date').notNull(),
   isWorkday: integer('is_workday', { mode: 'boolean' }).notNull(),
   reason: text('reason'),
-}, (t) => [uniqueIndex('uq_calendar_day').on(t.settingId, t.calendarDate)])
+}, (t) => [
+  uniqueIndex('uq_calendar_day').on(t.settingId, t.calendarDate),
+  check('ck_calendar_day_workday', sql`is_workday in (0,1)`),
+])
 
 /** 文件存档元数据（哈希不作全局唯一键——同一材料可被多对象引用；保留期限到期不自动删除） */
 export const storedFile = sqliteTable('stored_file', {
@@ -114,6 +125,7 @@ export const storedFile = sqliteTable('stored_file', {
   status: text('status').notNull().default('available'), // available/missing/retired
 }, (t) => [
   check('ck_stored_file_size', sql`byte_size >= 0`),
+  check('ck_stored_file_status', sql`status in ('available','missing','retired')`),
   index('ix_file_hash').on(t.fileHash),
 ])
 
@@ -131,7 +143,9 @@ export const standardVersion = sqliteTable('standard_version', {
   code: text('code').notNull().unique(), // 显示编号，如 Ed18R1
   name: text('name').notNull(),
   status: text('status').notNull().default('draft'), // draft/published/historical
-})
+}, (t) => [
+  check('ck_standard_version_status', sql`status in ('draft','published','historical')`),
+])
 
 /** 专业（ORG（组织）/FLT（飞行）/…；CAB（客舱）带不适用标记，货运航司不适用） */
 export const standardDiscipline = sqliteTable('standard_discipline', {
@@ -139,7 +153,9 @@ export const standardDiscipline = sqliteTable('standard_discipline', {
   code: text('code').notNull().unique(),
   name: text('name').notNull(),
   notApplicable: integer('not_applicable', { mode: 'boolean' }).notNull().default(false),
-})
+}, (t) => [
+  check('ck_discipline_not_applicable', sql`not_applicable in (0,1)`),
+])
 
 /** 子部分（版本内按专业+编码唯一；补强：外键与唯一键） */
 export const standardSubsection = sqliteTable('standard_subsection', {
@@ -169,7 +185,9 @@ export const importBatch = sqliteTable('import_batch', {
   // M0 补强（设计文档 §11）：身份体系接入后补充；发布时间以 T4 落地的 publish_time 为准（原设计名 published_at 弃用）
   importerUserId: integer('importer_user_id').references(() => appUser.id),
   crossCheckJson: text('cross_check_json'), // PDF（便携文档格式）条款号交叉校验的文件引用、结果及版本差异
-})
+}, (t) => [
+  check('ck_import_batch_status', sql`status in ('parsed','published')`),
+])
 
 /** 逐条解析结果（T2 建、T3/T4 消费；M0 补强：批次外键与校核人身份列，存量不回填） */
 export const importItemResult = sqliteTable('import_item_result', {
@@ -187,7 +205,11 @@ export const importItemResult = sqliteTable('import_item_result', {
   reviewer: text('reviewer'),
   reviewedAt: text('reviewed_at'),
   reviewerUserId: integer('reviewer_user_id').references(() => appUser.id), // M0 补强
-})
+}, (t) => [
+  check('ck_import_result_review_status', sql`review_status in ('pending','confirmed','corrected')`),
+  check('ck_import_result_has_annex', sql`has_annex in (0,1)`),
+  index('ix_import_result_batch').on(t.batchId, t.reviewStatus),
+])
 
 /** 条款（audit_item）：(显示编号, 版本) 唯一——重复导入比对依据；M0 补强外键与追溯列 */
 export const auditItem = sqliteTable('audit_item', {
@@ -240,6 +262,8 @@ export const standardItemMapping = sqliteTable('standard_item_mapping', {
   confirmedAt: text('confirmed_at').notNull(),
 }, (t) => [
   uniqueIndex('uq_item_mapping_pair').on(t.sourceItemId, t.targetItemId),
+  check('ck_item_mapping_change_kind', sql`change_kind in ('unchanged','substantive')`),
+  check('ck_item_mapping_allow_reuse', sql`allow_reuse in (0,1)`),
   check('ck_item_mapping_pair', sql`source_item_id <> target_item_id`),
   check('ck_item_mapping_reuse', sql`allow_reuse = 0 or change_kind = 'unchanged'`),
 ])
@@ -258,6 +282,7 @@ export const auditorAuthorization = sqliteTable('auditor_authorization', {
   grantedAt: text('granted_at').notNull(),
 }, (t) => [
   check('ck_authorization_validity', sql`valid_until >= valid_from`),
+  check('ck_authorization_status', sql`status in ('active','suspended','revoked')`),
   index('ix_authorization_user').on(t.userId, t.disciplineCode, t.status, t.validUntil),
 ])
 
@@ -295,6 +320,8 @@ export const checklistTemplate = sqliteTable('checklist_template', {
 }, (t) => [
   uniqueIndex('uq_checklist_template_revision').on(t.code, t.revisionNo),
   check('ck_checklist_template_revision', sql`revision_no > 0`),
+  check('ck_checklist_template_kind', sql`kind in ('standard','custom_standard','internal')`),
+  check('ck_checklist_template_status', sql`status in ('draft','published','historical','inactive')`),
   uniqueIndex('uq_checklist_template_published').on(t.code).where(sql`status = 'published'`),
 ])
 
@@ -310,7 +337,10 @@ export const checklist = sqliteTable('checklist', {
   createdBy: integer('created_by').references(() => appUser.id),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
-})
+}, (t) => [
+  check('ck_checklist_kind', sql`kind in ('standard','custom_standard','internal')`),
+  check('ck_checklist_status', sql`status in ('active','inactive','archived')`),
+])
 
 /** 受控检查单版本（同检查单仅一个 effective 版本；快照供执行实例复合外键） */
 export const checklistVersion = sqliteTable('checklist_version', {
@@ -329,6 +359,7 @@ export const checklistVersion = sqliteTable('checklist_version', {
   uniqueIndex('uq_checklist_version_revision').on(t.checklistId, t.revisionNo),
   uniqueIndex('uq_checklist_version_id_pair').on(t.id, t.checklistId),
   check('ck_checklist_version_revision', sql`revision_no > 0`),
+  check('ck_checklist_version_status', sql`status in ('draft','under_review','returned','effective','historical','inactive')`),
   uniqueIndex('uq_checklist_effective').on(t.checklistId).where(sql`status = 'effective'`),
 ])
 
@@ -345,6 +376,7 @@ export const checklistItem = sqliteTable('checklist_item', {
   checkInstruction: text('check_instruction'),
 }, (t) => [
   uniqueIndex('uq_checklist_item_key').on(t.checklistVersionId, t.itemKey),
+  check('ck_checklist_item_source_type', sql`source_type in ('standard','internal')`),
   check('ck_checklist_item_source', sql`(source_type = 'standard' and standard_item_id is not null) or (source_type = 'internal' and standard_item_id is null and requirement_text is not null)`),
 ])
 
@@ -365,6 +397,7 @@ export const auditPlanBatch = sqliteTable('audit_plan_batch', {
   publishedAt: text('published_at'),
 }, (t) => [
   check('ck_plan_batch_revision', sql`revision_no > 0`),
+  check('ck_plan_batch_status', sql`status in ('draft','under_review','returned','published')`),
 ])
 
 /** 计划条目（年度条目随整批发布；专项独立批准——source_type 互斥） */
@@ -388,6 +421,8 @@ export const auditPlanEntry = sqliteTable('audit_plan_entry', {
   createdAt: text('created_at').notNull(),
   approvedAt: text('approved_at'),
 }, (t) => [
+  check('ck_plan_entry_source_type', sql`source_type in ('annual','special')`),
+  check('ck_plan_entry_status', sql`status in ('draft','under_review','returned','active','reduced')`),
   check('ck_plan_entry_source', sql`(source_type = 'annual' and batch_id is not null) or (source_type = 'special' and batch_id is null)`),
   check('ck_plan_entry_months', sql`planned_month_until >= planned_month_from`),
   check('ck_plan_entry_audit_type', sql`audit_type in ('FA','SA','SP','AO','AI')`),
@@ -406,6 +441,7 @@ export const planChecklist = sqliteTable('plan_checklist', {
   createdAt: text('created_at').notNull(),
 }, (t) => [
   foreignKey({ columns: [t.checklistVersionId, t.checklistId], foreignColumns: [checklistVersion.id, checklistVersion.checklistId] }),
+  check('ck_plan_checklist_status', sql`status in ('active','reduced')`),
   check('ck_plan_checklist_ref', sql`(checklist_id is null and checklist_version_id is null and template_id is not null) or (checklist_id is not null and checklist_version_id is not null)`),
   uniqueIndex('uq_plan_checklist').on(t.planEntryId, t.checklistId).where(sql`checklist_id is not null`),
   uniqueIndex('uq_plan_template').on(t.planEntryId, t.templateId).where(sql`checklist_id is null`),
@@ -426,7 +462,10 @@ export const planChange = sqliteTable('plan_change', {
   approvedBy: integer('approved_by').references(() => appUser.id),
   approvedAt: text('approved_at'),
   appliedAt: text('applied_at'),
-})
+}, (t) => [
+  check('ck_plan_change_type', sql`change_type in ('adjust','reduce','other')`),
+  check('ck_plan_change_status', sql`status in ('draft','under_review','returned','approved','rejected')`),
+])
 
 /** 审计任务（一条计划安排一个任务——2026-11-23 用户确认；再次审计新建计划安排） */
 export const auditTask = sqliteTable('audit_task', {
@@ -443,6 +482,7 @@ export const auditTask = sqliteTable('audit_task', {
   dispatchedAt: text('dispatched_at'),
 }, (t) => [
   check('ck_task_dates', sql`end_date is null or start_date is null or end_date >= start_date`),
+  check('ck_task_status', sql`status in ('preparing','dispatched','in_progress','completed','withdrawn')`),
 ])
 
 /** 任务成员及业绩（实际工作量从执行记录计算） */
@@ -478,6 +518,8 @@ export const checklistExecution = sqliteTable('checklist_execution', {
   uniqueIndex('uq_execution_task_checklist').on(t.taskId, t.checklistId),
   foreignKey({ columns: [t.checklistVersionId, t.checklistId], foreignColumns: [checklistVersion.id, checklistVersion.checklistId] }),
   check('ck_execution_revision', sql`updated_revision > 0`),
+  check('ck_execution_status', sql`status in ('not_started','filling','submitted','returned','approved','withdrawn')`),
+  check('ck_execution_scope_status', sql`scope_status in ('active','reduced')`),
   check('ck_execution_reduce_guard', sql`scope_status <> 'reduced' or first_filled_at is null`), // 已填写实例不得调减
   index('ix_execution_queue').on(t.ownerId, t.status, t.scheduledDate),
 ])
@@ -510,6 +552,9 @@ export const assessment = sqliteTable('assessment', {
   updatedRevision: integer('updated_revision').notNull().default(1),
 }, (t) => [
   uniqueIndex('uq_assessment_position').on(t.executionId, t.itemKey),
+  check('ck_assessment_source_type', sql`source_type in ('standard','internal','temporary')`),
+  check('ck_assessment_is_active', sql`is_active in (0,1)`),
+  check('ck_assessment_conclusion_values', sql`conclusion is null or conclusion in ('documented_implemented','documented_only','implemented_only','neither','conforming','nonconforming','not_applicable')`),
   check('ck_assessment_standard_ref', sql`source_type <> 'standard' or standard_item_id is not null`),
   check('ck_assessment_internal_ref', sql`source_type <> 'internal' or standard_item_id is null`),
   check('ck_assessment_conclusion_domain', sql`conclusion is null or (source_type = 'standard' and conclusion in ('documented_implemented','documented_only','implemented_only','neither','not_applicable')) or (source_type in ('internal','temporary') and conclusion in ('conforming','nonconforming','not_applicable'))`),
@@ -534,6 +579,7 @@ export const executionSubmission = sqliteTable('execution_submission', {
 }, (t) => [
   uniqueIndex('uq_submission_no').on(t.executionId, t.submissionNo),
   check('ck_submission_no', sql`submission_no > 0`),
+  check('ck_submission_review_status', sql`review_status in ('pending','returned','approved')`),
   uniqueIndex('uq_submission_pending').on(t.executionId).where(sql`review_status = 'pending'`),
   uniqueIndex('uq_submission_approved').on(t.executionId).where(sql`review_status = 'approved'`),
 ])
@@ -555,6 +601,7 @@ export const offlineTransfer = sqliteTable('offline_transfer', {
   status: text('status').notNull().default('exported'), // exported/previewed/imported/conflict/rejected
   resultJson: text('result_json').notNull().default('{}'),
 }, (t) => [
+  check('ck_offline_status', sql`status in ('exported','previewed','imported','conflict','rejected')`),
   uniqueIndex('uq_offline_return').on(t.executionId, t.returnedHash).where(sql`returned_hash is not null and status = 'imported'`),
 ])
 
@@ -608,6 +655,12 @@ export const issue = sqliteTable('issue', {
   updatedRevision: integer('updated_revision').notNull().default(1),
 }, (t) => [
   check('ck_issue_risk_product', sql`risk_value = severity * likelihood`),
+  check('ck_issue_ledger_status', sql`ledger_status in ('draft','registered','withdrawn')`),
+  check('ck_issue_category', sql`category is null or category in ('finding','observation')`),
+  check('ck_issue_original_category', sql`original_category is null or original_category in ('finding','observation')`),
+  check('ck_issue_root_approval_status', sql`root_approval_status in ('draft','submitted','returned','approved')`),
+  check('ck_issue_observation_disposition', sql`observation_disposition is null or observation_disposition in ('no_action','voluntary_action','upgrade')`),
+  check('ck_issue_status', sql`status in ('awaiting_confirmation','root_analysis','action_planning','rectifying','awaiting_verification','closed','withdrawn')`),
   check('ck_issue_risk_adjust_triple', sql`adjusted_risk_level is null or (risk_adjustment_reason is not null and length(trim(risk_adjustment_reason)) > 0 and risk_adjusted_by is not null and risk_adjusted_at is not null)`),
   check('ck_issue_severity_range', sql`severity is null or severity between 1 and 5`),
   check('ck_issue_likelihood_range', sql`likelihood is null or likelihood between 1 and 5`),
@@ -640,6 +693,8 @@ export const problemConfirmation = sqliteTable('problem_confirmation', {
   effectiveAt: text('effective_at'), // 生效后计算期限
 }, (t) => [
   uniqueIndex('uq_confirmation_id_pair').on(t.id, t.issueId),
+  check('ck_confirmation_revision', sql`content_revision > 0`),
+  check('ck_confirmation_status', sql`status in ('draft','checking','signing','returned','effective')`),
   check('ck_confirmation_effective_complete', sql`status <> 'effective' or (checked_by is not null and checked_at is not null and signed_by is not null and signed_at is not null and effective_at is not null and signer_snapshot_json is not null)`),
 ])
 
@@ -666,7 +721,11 @@ export const correctiveAction = sqliteTable('corrective_action', {
   completedAt: text('completed_at'), // 实际完成时间，不是独立计划期限
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
-}, (t) => [index('ix_action_root').on(t.rootCauseId, t.sortOrder)])
+}, (t) => [
+  check('ck_action_type', sql`action_type in ('corrective','preventive')`),
+  check('ck_action_execution_status', sql`execution_status in ('planned','in_progress','completed')`),
+  index('ix_action_root').on(t.rootCauseId, t.sortOrder),
+])
 
 /** 整改验证单（一问题一单；复合外键保证其确认单也属同一问题） */
 export const problemVerification = sqliteTable('problem_verification', {
@@ -678,6 +737,7 @@ export const problemVerification = sqliteTable('problem_verification', {
   createdBy: integer('created_by').notNull().references(() => appUser.id),
   createdAt: text('created_at').notNull(),
 }, (t) => [
+  check('ck_verification_status', sql`status in ('draft','awaiting_verification','returned','passed')`),
   foreignKey({ columns: [t.confirmationId, t.issueId], foreignColumns: [problemConfirmation.id, problemConfirmation.issueId] }),
 ])
 
@@ -698,6 +758,9 @@ export const verificationRecord = sqliteTable('verification_record', {
 }, (t) => [
   uniqueIndex('uq_verification_attempt').on(t.verificationId, t.attemptNo),
   check('ck_verification_attempt', sql`attempt_no > 0`),
+  check('ck_verification_method', sql`method is null or method in ('onsite','document')`),
+  check('ck_verification_conclusion', sql`conclusion is null or conclusion in ('pass','fail')`),
+  check('ck_verification_processing', sql`processing_result is null or processing_result in ('close','return')`),
   check('ck_verification_complete', sql`conclusion is null or (verified_by is not null and verified_at is not null and method is not null and processing_result is not null)`),
   check('ck_verification_fail_comment', sql`conclusion <> 'fail' or (comment is not null and length(trim(comment)) > 0)`),
   check('ck_verification_result_pair', sql`conclusion is null or (conclusion = 'pass' and processing_result = 'close') or (conclusion = 'fail' and processing_result = 'return')`),
@@ -719,6 +782,7 @@ export const extensionRequest = sqliteTable('extension_request', {
   approvalComment: text('approval_comment'),
 }, (t) => [
   check('ck_extension_forward', sql`requested_due_on > old_due_on`),
+  check('ck_extension_status', sql`status in ('submitted','approved','rejected')`),
   check('ck_extension_decision', sql`status = 'submitted' or (approved_by is not null and approved_at is not null)`),
   uniqueIndex('uq_extension_pending').on(t.issueId).where(sql`status = 'submitted'`),
 ])
@@ -738,7 +802,10 @@ export const registrationPeriod = sqliteTable('registration_period', {
   status: text('status').notNull().default('active'), // active/historical
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
-}, (t) => [check('ck_period_range', sql`ends_on > starts_on`)])
+}, (t) => [
+  check('ck_period_range', sql`ends_on > starts_on`),
+  check('ck_period_status', sql`status in ('active','historical')`),
+])
 
 /** 报告模板版本（注册期 CR（符合性报告）与任务审计报告两类） */
 export const reportTemplate = sqliteTable('report_template', {
@@ -759,6 +826,8 @@ export const reportTemplate = sqliteTable('report_template', {
   uniqueIndex('uq_report_template_revision').on(t.code, t.revisionNo),
   uniqueIndex('uq_report_template_id_pair').on(t.id, t.reportType),
   check('ck_report_template_revision', sql`revision_no > 0`),
+  check('ck_report_template_type', sql`report_type in ('conformance','task')`),
+  check('ck_report_template_status', sql`status in ('draft','published','historical','inactive')`),
   uniqueIndex('uq_report_template_published').on(t.code).where(sql`status = 'published'`),
 ])
 
@@ -793,10 +862,14 @@ export const auditReport = sqliteTable('audit_report', {
 }, (t) => [
   uniqueIndex('uq_audit_report_id_pair').on(t.id, t.reportType),
   foreignKey({ columns: [t.templateId, t.reportType], foreignColumns: [reportTemplate.id, reportTemplate.reportType] }),
+  check('ck_audit_report_type', sql`report_type in ('conformance','task')`),
+  check('ck_audit_report_language', sql`language in ('zh','en')`),
+  check('ck_audit_report_status', sql`status in ('draft','under_review','returned','final','historical')`),
   check('ck_report_type_anchor', sql`(report_type = 'conformance' and registration_period_id is not null and task_id is null) or (report_type = 'task' and task_id is not null and registration_period_id is null)`),
   check('ck_report_conformance_no_review', sql`report_type <> 'conformance' or status not in ('under_review','returned')`),
   check('ck_report_final_complete', sql`status not in ('final','historical') or (finalized_by is not null and finalized_at is not null)`),
-  check('ck_report_revision', sql`revision_no > 0 and updated_revision > 0`),
+  check('ck_audit_report_revision_no', sql`revision_no > 0`),
+  check('ck_audit_report_updated_revision', sql`updated_revision > 0`),
   uniqueIndex('uq_report_period_revision').on(t.registrationPeriodId, t.revisionNo).where(sql`report_type = 'conformance'`),
   uniqueIndex('uq_report_task_revision').on(t.taskId, t.revisionNo).where(sql`report_type = 'task'`),
   uniqueIndex('uq_report_period_final').on(t.registrationPeriodId).where(sql`report_type = 'conformance' and status = 'final'`),
@@ -819,6 +892,7 @@ export const reportAssessment = sqliteTable('report_assessment', {
 }, (t) => [
   uniqueIndex('uq_report_assessment_entry').on(t.reportId, t.entryKey),
   foreignKey({ columns: [t.reportId, t.reportType], foreignColumns: [auditReport.id, auditReport.reportType] }),
+  check('ck_report_assessment_type', sql`report_type in ('conformance','task')`),
   check('ck_report_assessment_conformance_target', sql`report_type <> 'conformance' or target_item_id is not null`),
   check('ck_report_assessment_pair', sql`(assessment_id is null and submission_id is null and mapping_id is null) or (assessment_id is not null and submission_id is not null)`),
   uniqueIndex('uq_report_target_item').on(t.reportId, t.targetItemId).where(sql`report_type = 'conformance'`),
@@ -839,6 +913,7 @@ export const fileLink = sqliteTable('file_link', {
   createdAt: text('created_at').notNull(),
 }, (t) => [
   uniqueIndex('uq_file_link').on(t.fileId, t.objectType, t.objectId, t.contentRevision, t.usage),
+  check('ck_file_link_revision', sql`content_revision > 0`),
   index('ix_file_link_object').on(t.objectType, t.objectId, t.contentRevision),
 ])
 
@@ -860,6 +935,7 @@ export const businessEvent = sqliteTable('business_event', {
   contentSnapshotJson: text('content_snapshot_json'),
   dedupKey: text('dedup_key').unique(), // 动作去重键（空=不去重）
 }, (t) => [
+  check('ck_business_event_state', sql`state in ('pending','completed','cancelled')`),
   index('ix_business_event_object').on(t.objectType, t.objectId, t.id),
   index('ix_business_event_todo').on(t.assignedTo, t.state),
 ])
@@ -915,5 +991,7 @@ export const integrationRecord = sqliteTable('integration_record', {
   retryCount: integer('retry_count').notNull().default(0),
 }, (t) => [
   uniqueIndex('uq_integration_object').on(t.systemCode, t.objectType, t.objectId),
+  check('ck_integration_mode', sql`mode in ('simulated','live')`),
+  check('ck_integration_status', sql`status in ('pending','success','failure')`),
   check('ck_integration_retry', sql`retry_count >= 0`),
 ])

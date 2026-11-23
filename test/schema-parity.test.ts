@@ -44,6 +44,8 @@ type TableShape = {
   columns: Set<string>
   columnShapes: Record<string, string> // name -> type|notnull|pk|default
   uniqueIndexes: Set<string> // "col1,col2|where" 的集合
+  plainIndexes: Set<string> // 非唯一索引的列集合（R01 返工补：曾漏 ix_import_result_batch）
+  checkCount: number // CHECK 约束个数（文本不同形不逐字比，数量分叉即拦截）
   foreignKeys: Set<string> // "table(from->to)" 的集合
 }
 
@@ -58,22 +60,28 @@ function shapeOf(db: Database.Database, table: string): TableShape {
     columnShapes[c.name] = `${c.type.toLowerCase()}|notnull=${notnull}|pk=${c.pk}|default=${normalizeDefault(c.dflt_value)}`
   }
   const uniqueIndexes = new Set<string>()
+  const plainIndexes = new Set<string>()
   for (const idx of db.prepare(`pragma index_list('${table}')`).all() as Array<{
     name: string; unique: number; partial: number
   }>) {
-    if (!idx.unique) continue
     const cols = (db.prepare(`pragma index_info('${idx.name}')`).all() as Array<{ name: string }>)
       .map((r) => r.name).sort().join(',')
-    const sql = (db.prepare("select sql from sqlite_master where name = ?").get(idx.name) as { sql: string | null }).sql
-    uniqueIndexes.add(`${cols}|${idx.partial ? normalizeWhere(sql) : ''}`)
+    if (idx.unique) {
+      const sql = (db.prepare("select sql from sqlite_master where name = ?").get(idx.name) as { sql: string | null }).sql
+      uniqueIndexes.add(`${cols}|${idx.partial ? normalizeWhere(sql) : ''}`)
+    } else {
+      plainIndexes.add(cols)
+    }
   }
+  const ddl = (db.prepare("select sql from sqlite_master where type = 'table' and name = ?").get(table) as { sql: string | null }).sql ?? ''
+  const checkCount = (ddl.match(/check\s*\(/gi) ?? []).length
   const foreignKeys = new Set<string>()
   for (const fk of db.prepare(`pragma foreign_key_list('${table}')`).all() as Array<{
     table: string; from: string; to: string
   }>) {
     foreignKeys.add(`${fk.table}(${fk.from}->${fk.to})`)
   }
-  return { columns: new Set(Object.keys(columnShapes)), columnShapes, uniqueIndexes, foreignKeys }
+  return { columns: new Set(Object.keys(columnShapes)), columnShapes, uniqueIndexes, plainIndexes, checkCount, foreignKeys }
 }
 
 function tableNames(db: Database.Database): string[] {
@@ -108,6 +116,8 @@ describe('结构对拍：迁移链产物 = 建表参考脚本（48 表一次落�
         expect(b.columnShapes[col], `${table}.${col} 列形状不一致（参考=${a.columnShapes[col]}）`).toBe(a.columnShapes[col])
       }
       expectSame('唯一索引', b.uniqueIndexes, a.uniqueIndexes)
+      expectSame('非唯一索引', b.plainIndexes, a.plainIndexes)
+      expect(b.checkCount, `${table} CHECK 约束个数不一致（参考=${a.checkCount}）`).toBe(a.checkCount)
       expectSame('外键', b.foreignKeys, a.foreignKeys)
     })
   }
@@ -156,7 +166,14 @@ describe('迁移库关键 check 行为抽查（与 verify_database_design.py 的
     discovered_by: user, created_at: now, updated_at: now,
   }).lastInsertRowid
 
-  it('审计类型枚举：非 FA/SA/SP/AO/AI 拒绝', () => {
+  it('状态域约束：非法状态值被迁移库拒绝（R01 返工补）', () => {
+    expectRejects('organization.status 非法', () =>
+      db.prepare("update organization set status = 'bogus_state'").run())
+    expectRejects('checklist_version.status 非法', () =>
+      db.prepare("update checklist_version set status = 'bogus'").run())
+  })
+
+  it('审计类型枚举：非五类合法编码拒绝（FA（全面审计）/SA（系统审计）/SP（专项审计）/AO（航站外委审计）/AI（驻站机构审计））', () => {
     expectRejects('audit_type=XX', () => insert('audit_plan_entry', {
       source_type: 'special', code: 'SP-2', name: 'x', audited_unit_id: org, audit_type: 'XX',
       planned_month_from: '2026-01', planned_month_until: '2026-01', created_by: user, created_at: now,

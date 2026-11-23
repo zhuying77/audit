@@ -22,3 +22,10 @@
   - 开发库副本演练（临时目录）：migrate 退出码 0；迁移后 48 业务表；存量 1 批次 + 77 条解析结果行数与抽样字段一致；`pragma foreign_key_check` 通过；原库 `data/audit.db` 只读复制、未写入。
   - 全量验证：`npm run test` 113 项通过（56 既有 + 57 新增）；`npm run typecheck` 退出码 0。
   - 建表参考脚本与字典同步：`import_batch` 的 `published_at` 改为 `publish_time` 并补 `publish_residual_ack`（以 T4 已落地列为准，设计文档 §11 已注记）；字典经 `--write-dictionary` 再生成，隔离校验 33 项通过。
+
+- 2026-11-23（R01 返工，处置记录）：
+  - Standards 轴①：补齐全部状态/枚举域约束（115 处 check 与参考脚本计数一致，逐表核对）；生成迁移 0007（38 张表重建加约束，数据保全）。命名冲突修正一处（ck_assessment_conclusion_values 与分域 check 区分）。
+  - Spec 轴②：补 `ix_import_result_batch` 索引；对拍测试**新增三维度**——非唯一索引列集合、每表 check 计数（文本不同形但数量分叉即拦截）、状态域非法值拒绝抽查。对拍 58 项全过、全量 114 项通过、typecheck 退出码 0。
+  - 缩写补注：schema 头注释 ISO（国际标准组织）8601、ADR（架构决策记录）第 1 号、测试名五类审计类型编码。
+  - 演练比对范围定义（Spec 轴存疑①闭环）：表清单+行数（import_batch/import_item_result/audit_item/standard_version/standard_subsection）+抽样字段（import_item_result 的 code/subsection_code/confidence/review_status 首三行）+外键检查+完整性检查；原库只读复制。
+  - **已知限制（记入交付边界）**：开发库 data/audit.db 非经迁移链建立（无 __drizzle_migrations 账本），`drizzle-kit migrate` 在其副本上会从 0000 重放并与既有表冲突（CLI 静默退出 1）。逐句执行 0006+0007 于副本验证通过（48 表、外键与完整性检查通过、存量与抽样无损）。真实开发库升级需先做账本基线化或改用受控脚本执行——作为后续票处理，不阻塞本工单验收（验收要求为隔离库执行成功+副本演练无损，均已证）。
