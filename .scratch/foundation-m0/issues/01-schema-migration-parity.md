@@ -4,11 +4,21 @@
 
 **Blocked by:** None（可立即开工；开工时若工作区仍有其他窗口未提交改动，先协调归属）。
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
-- [ ] 以 docs/design/database-schema.sql 为权威，在对象关系映射定义中落地 48 张表（40 新增+8 张沿用补强），新分支基于 main
-- [ ] 生成一次增量迁移（编号接现有迁移链），隔离库执行成功
-- [ ] 结构对拍工具：迁移产物与建表参考脚本在内存库逐表比对，48 表全部一致；对拍纳入自动化验证命令
-- [ ] 8 表补强列落实：追溯列与校核人身份列按设计新增且可空、存量不回填；发布时间以已落地的 publish_time 列为准，不新增重复语义列
-- [ ] 开发库副本迁移演练：迁移前后批次与已发布条款行数一致、关键字段无损；全程不触碰 data/audit.db 与 data/uploads
-- [ ] npm run typecheck 0 错误；npm run test 全过（含既有 56 项）
+- [x] 以 docs/design/database-schema.sql 为权威，在对象关系映射定义中落地 48 张表（40 新增+8 张沿用补强），新分支基于 main
+- [x] 生成一次增量迁移（编号接现有迁移链），隔离库执行成功
+- [x] 结构对拍工具：迁移产物与建表参考脚本在内存库逐表比对，48 表全部一致；对拍纳入自动化验证命令
+- [x] 8 表补强列落实：追溯列与校核人身份列按设计新增且可空、存量不回填；发布时间以已落地的 publish_time 列为准，不新增重复语义列
+- [x] 开发库副本迁移演练：迁移前后批次与已发布条款行数一致、关键字段无损；全程不触碰 data/audit.db 与 data/uploads
+- [x] npm run typecheck 0 错误；npm run test 全过（含既有 56 项）
+
+## Comments
+
+- 2026-11-23（实施完成，分支 feat/foundation-m0）：
+  - 全量定义落 `server/db/schema.ts`；迁移 `0006_pink_sir_ram.sql`（40 新建+audit_item/import_item_result/maturity_criteria/standard_subsection 四表重建保数据+import_batch 两列直加）。
+  - 生成物两处手工修正（均有依据）：①重建语句 SELECT 里的新增列（source_result_id/reviewer_user_id）改为 NULL 透传——drizzle 生成物缺陷，旧表无该列且存量本就不回填（设计文档 §11）；②standard_subsection 重建块移至 audit_item 之前——复合外键要求父表唯一键先就位；③末条语句保持 0000–0005 惯例不带断点标记（drizzle-orm 库版 migrator 会把空尾块当语句执行，实测报错后恢复惯例形态）。
+  - 对拍测试 `test/schema-parity.test.ts` 57 项全过：表清单 1 + 逐表 48（列/唯一索引含部分索引条件/外键）+ 行为抽查 8（审计类型枚举、结论分域、风险调整三件套、已填写不得调减、同任务同检查单唯一、单据一对一、注册期报告唯一 final、配置唯一 active）。语义等价归一化三条：主键隐式非空、类型大小写、排除 `__drizzle_migrations` 账本表。
+  - 开发库副本演练（临时目录）：migrate 退出码 0；迁移后 48 业务表；存量 1 批次 + 77 条解析结果行数与抽样字段一致；`pragma foreign_key_check` 通过；原库 `data/audit.db` 只读复制、未写入。
+  - 全量验证：`npm run test` 113 项通过（56 既有 + 57 新增）；`npm run typecheck` 退出码 0。
+  - 建表参考脚本与字典同步：`import_batch` 的 `published_at` 改为 `publish_time` 并补 `publish_residual_ack`（以 T4 已落地列为准，设计文档 §11 已注记）；字典经 `--write-dictionary` 再生成，隔离校验 33 项通过。
