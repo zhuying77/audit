@@ -86,11 +86,13 @@ export async function importDocx(
   if (!provisions.length)
     throw new ImportRejected('未在该文件中识别到条款结构（主表），请确认上传的是 ISM（IOSA 标准手册）专业分册')
 
-  // 正式存档以内容哈希命名：同一文件只保留一份，路径在入库前即确定。
-  // 但每个请求先写「自己的」临时文件，入库成功后才改名为正式存档。
+  // 正式存档按「对象 + 日期」建目录（ADR-0002（架构决策记录第 2 号）的附件存储口径，2026-11-23 用户裁定 q002 选项 C），
+  // 文件名用内容哈希：同一文件只保留一份，且整个路径在入库前即可确定——日期取本次导入时间的那一天，与库里的 import_time 同源。
+  // 每个请求先写「自己的」临时文件，入库成功后才改名为正式存档。
   // 不能在失败时直接删正式路径：同一文件并发上传时两个请求写的是同一个路径，
   // 删掉的会是另一个请求已经入库成功的批次的原件。
-  const dir = uploadDir()
+  const importTime = new Date().toISOString()
+  const dir = `${uploadDir()}/standard-import/${importTime.slice(0, 10)}`
   mkdirSync(dir, { recursive: true })
   const uploadPath = `${dir}/${fileHash}.docx`
   const tempPath = `${dir}/${fileHash}.${randomUUID()}.part`
@@ -102,7 +104,7 @@ export async function importDocx(
     batchId = db.transaction((tx) => {
       const ins = tx.insert(importBatch).values({
         fileName, fileHash, versionCode, importer,
-        importTime: new Date().toISOString(),
+        importTime,
         uploadPath, statsJson: JSON.stringify(stats),
       }).run()
       const id = Number(ins.lastInsertRowid)

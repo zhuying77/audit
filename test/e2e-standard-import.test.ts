@@ -37,14 +37,27 @@ function removeTestPath(p: string) {
   rmSync(p, { recursive: true, force: true })
 }
 
+/** 目录下的全部文件（正式存档按「对象+日期」分目录，所以要递归取） */
+function listFiles(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    const p = `${dir}/${e.name}`
+    return e.isDirectory() ? listFiles(p) : [p]
+  })
+}
+
 /** 目录内各文件的散列快照；目录不存在返回 null */
 function snapshot(dir: string): Record<string, string> | null {
   if (!existsSync(dir)) return null
   const out: Record<string, string> = {}
-  for (const f of readdirSync(dir).sort()) {
-    const full = `${dir}/${f}`
-    if (statSync(full).isFile()) out[f] = createHash('sha256').update(readFileSync(full)).digest('hex')
+  // 递归取文件（正式存档按「对象+日期」分目录）；跳过目录会让快照漏掉全部存档，等于没在保护真实数据
+  const walk = (d: string) => {
+    for (const e of readdirSync(d, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const full = `${d}/${e.name}`
+      if (e.isDirectory()) walk(full)
+      else out[full.slice(dir.length + 1)] = createHash('sha256').update(readFileSync(full)).digest('hex')
+    }
   }
+  walk(dir)
   return out
 }
 
@@ -176,10 +189,10 @@ describe('T2 受控导入 API（应用程序接口）端到端', () => {
     expect(detail.archiveExists).toBe(true)
     expect(readFileSync(detail.batch.uploadPath).equals(Buffer.from(data))).toBe(true)
     // 存档目录是整个测试文件共用的（前面的用例也往里存过档），这里只检查：本批次的存档在，且没有残留的临时文件
-    const names = readdirSync(TEST_UPLOADS).sort()
+    const names = listFiles(TEST_UPLOADS)
     const finalName = `${createHash('sha256').update(Buffer.from(data)).digest('hex')}.docx`
-    expect(names).toContain(finalName)
-    expect(names.filter((f) => f.endsWith('.part'))).toEqual([])
+    expect(names.some((p) => p.endsWith(`/${finalName}`))).toBe(true)
+    expect(names.filter((p) => p.endsWith('.part'))).toEqual([])
   })
 
   it('批次原件的受控下载：按批次号取、内容等于原件；批次不存在、存档缺失、路径越出存档目录都拒绝', async () => {
@@ -208,9 +221,11 @@ describe('T2 受控导入 API（应用程序接口）端到端', () => {
     const data = await buildDocx(
       subsectionHeading('1.1', 'Fixture rename failure') + main(headRows('ORG 9.9.1', 'The Operator shall survive a failed archive rename.')))
     // 让「临时存档改名为正式存档」这一步真实失败：预先在正式存档的位置放一个同名目录（文件不能改名成目录）。
-    // 正式存档按内容散列命名，位置可以事先算出；上传接口本身没有任何可注入的测试入口。
+    // 正式存档按「对象 + 日期 + 内容散列」命名（q002 选项 C），位置可以事先算出——日期与服务端同一条规则（导入时间的那天）；
+    // 上传接口本身没有任何可注入的测试入口。若用例恰在跨日零点前后执行，这个算出的日期可能与服务端差一天，属已知局限。
+    const day = new Date().toISOString().slice(0, 10)
     const finalName = `${createHash('sha256').update(Buffer.from(data)).digest('hex')}.docx`
-    const finalPath = `${TEST_UPLOADS}/${finalName}`
+    const finalPath = `${TEST_UPLOADS}/standard-import/${day}/${finalName}`
     const count = () => useDb(TEST_DB).all(sql`select count(*) as n from import_batch`) as { n: number }[]
     const before = count()
     mkdirSync(finalPath, { recursive: true })

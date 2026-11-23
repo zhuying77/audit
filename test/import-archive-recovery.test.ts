@@ -24,13 +24,18 @@ function removeTestPath(p: string) {
   rmSync(p, { recursive: true, force: true })
 }
 
-/** 目录内各文件的内容散列；目录不存在返回 null */
+/** 目录内各文件（含子目录——正式存档按「对象+日期」分目录）的内容散列；目录不存在返回 null */
 function snapshot(dir: string): Record<string, string> | null {
   if (!existsSync(dir)) return null
   const out: Record<string, string> = {}
-  for (const f of readdirSync(dir).sort()) {
-    out[f] = createHash('sha256').update(readFileSync(`${dir}/${f}`)).digest('hex')
+  const walk = (d: string) => {
+    for (const e of readdirSync(d, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const full = `${d}/${e.name}`
+      if (e.isDirectory()) walk(full)
+      else out[full.slice(dir.length + 1)] = createHash('sha256').update(readFileSync(full)).digest('hex')
+    }
   }
+  walk(dir)
   return out
 }
 
@@ -48,7 +53,14 @@ const sample = (name: string) => buildDocx(
   subsectionHeading('1.1', `Fixture ${name}`) + main(headRows('ORG 9.6.1', `The Operator shall survive a failed rename (${name}).`)))
 const failRename = () => ({ finalizeArchive: () => { throw new Error('模拟改名失败') } })
 const batches = () => useDb().select().from(importBatch).all()
-const files = () => (existsSync(UPLOADS) ? readdirSync(UPLOADS).sort() : [])
+/** 存档目录下的全部文件（正式存档按「对象+日期」分目录，所以要递归取），返回相对路径 */
+const files = () => {
+  const walk = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    const p = `${dir}/${e.name}`
+    return e.isDirectory() ? walk(p) : [p]
+  }) : [])
+  return walk(UPLOADS).map((p) => p.slice(UPLOADS.length + 1)).sort()
+}
 
 beforeAll(() => {
   for (const f of [DB, `${DB}-wal`, `${DB}-shm`]) removeTestPath(f)
@@ -71,7 +83,7 @@ describe('导入服务：原件存档归位失败后的恢复', () => {
 
     expect(batches()).toHaveLength(0)
     expect(useDb().select().from(importItemResult).all()).toHaveLength(0)
-    expect(files()).toEqual([])
+    expect(files()).toEqual([]) // 目录可以留下空的日期目录，但不能有文件
   })
 
   it('改名失败后重传同一文件 → 正常入库（不被残留记录判成重复），存档与上传内容逐字节相同，没有临时文件', async () => {
