@@ -108,7 +108,7 @@ const criterionCount = (m: BatchItemRow['provision']['maturity']) =>
       <div class="upload-zone" :class="{ busy: uploading }" @click="fileInput?.click()">
         <p><strong>{{ uploading ? '正在解析…' : '点击选择标准分册文件' }}</strong></p>
         <p class="muted">
-          仅支持 .docx（Office 开放 XML 格式）。.doc（Word 97-2003 二进制）格式请先在 Word 中另存为 .docx 再上传；
+          仅支持 .docx（Office 开放 XML 格式）。.doc（Word 97-2003 二进制）格式请先在 Word（微软文字格式）中另存为 .docx 再上传；
           PDF（便携文档格式）用于发布阶段的交叉校验，不在此时导入。
         </p>
         <input ref="fileInput" type="file" accept=".docx" hidden @change="onFile" />
@@ -137,7 +137,10 @@ const criterionCount = (m: BatchItemRow['provision']['maturity']) =>
       </div>
       <el-alert v-if="!detail.archiveExists" type="error" :closable="false" class="archive-alert"
         title="该批次的原件存档缺失：记录中没有存档路径，或存档文件已不在。引用原件前请重新导入。" />
-      <p v-else class="muted archive-ok">原件存档在位。</p>
+      <p v-else class="muted archive-ok">
+        原件存档在位。
+        <a :href="`/api/import/batches/${detail.batch.id}/archive`" download>下载批次原件</a>
+      </p>
 
       <div class="toolbar">
         <el-select v-model="subsectionFilter" placeholder="全部子部分" clearable style="width: 360px" @change="page = 1">

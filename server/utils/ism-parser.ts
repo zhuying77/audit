@@ -56,8 +56,11 @@ const RE_CODE = /^([A-Z]{3}) (\d+\.\d+\.\d+[A-Z]?)$/
 const RE_SUBSECTION = /^(\d+\.\d+)\s+(\S.*)$/
 const RE_SEQ = /^C\d+/
 
-/** 条款标记代码（出现在正文尾部）；校核服务用它过滤提交上来的标记 */
-export const MARKER_CODES = ['[MA]', '(GM)', '►', '[SMS]', '<AC>', '[PCO]'] as const
+/**
+ * 条款标记代码（出现在正文尾部）；校核服务用它过滤提交上来的标记。
+ * 不含 <AC>：它只在 Ed17 的组织分册里出现过，Ed18 Rev1 的 11 个分册里一次都没有出现，也找不到定义（2026-11-23 核实）。
+ */
+export const MARKER_CODES = ['[MA]', '(GM)', '►', '[SMS]', '[PCO]'] as const
 const CHECKBOX = '\u2610'
 const PUA = /^[\ue000-\uf8ff]+\s*/
 

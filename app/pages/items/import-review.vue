@@ -16,13 +16,25 @@ const route = useRoute()
 useHead({ title: '标准导入 · 人工校核' })
 const batchId = computed(() => Number(route.query.batch))
 const reviewUrl = computed(() => `/api/import/batches/${batchId.value}/review`)
+/** 批次原件存档的下载地址：只带批次号，存档路径由服务端从库里取 */
+const archiveUrl = computed(() => `/api/import/batches/${batchId.value}/archive`)
 
 const overview = ref<ReviewOverview | null>(null)
 const batchInfo = ref<BatchDetail | null>(null)
 const detail = ref<ReviewItemDetail | null>(null)
 const form = ref<ProvisionForm | null>(null)
 const loading = ref(false)
-const saving = ref(false)
+/** 正在提交的请求数。提交期间锁定编辑：响应回来后会刷新表单，等待期间的修改会被覆盖掉 */
+const acting = ref(0)
+const busy = computed(() => acting.value > 0)
+async function submit(run: () => Promise<void>) {
+  acting.value += 1
+  try {
+    await run()
+  } finally {
+    acting.value -= 1
+  }
+}
 const loadError = ref<string | null>(null)
 const statusFilter = ref<'all' | ReviewStatus>('all')
 const onlyAttention = ref(false)
@@ -85,7 +97,7 @@ function guardUnsaved(action: string): boolean {
 }
 
 async function selectItem(id: number) {
-  if (detail.value?.id === id) return
+  if (busy.value || detail.value?.id === id) return // 提交进行中不切换：提交完成后会刷新当前条款
   if (dirty.value) {
     try {
       await ElMessageBox.confirm('当前条款有未保存的修正，切换后将丢失。', '有未保存的修正', {
@@ -102,18 +114,17 @@ async function selectItem(id: number) {
 
 async function save(andNext = false) {
   if (!detail.value || !form.value) return
-  saving.value = true
-  try {
-    const url: string = `${reviewUrl.value}/${detail.value.id}`
-    await $fetch<ReviewItemView>(url, { method: 'PATCH', body: { provision: toProvision(form.value) } })
-    ElMessage.success('修正已保存，解析原值保留不动')
-    await refresh()
-    if (andNext) await gotoNextPending()
-  } catch (err) {
-    ElMessage.error(reason(err))
-  } finally {
-    saving.value = false
-  }
+  await submit(async () => {
+    try {
+      const url: string = `${reviewUrl.value}/${detail.value?.id}`
+      await $fetch<ReviewItemView>(url, { method: 'PATCH', body: { provision: toProvision(form.value!) } })
+      ElMessage.success('修正已保存，解析原值保留不动')
+      await refresh()
+      if (andNext) await gotoNextPending()
+    } catch (err) {
+      ElMessage.error(reason(err))
+    }
+  })
 }
 
 async function confirmCurrent() {
@@ -126,14 +137,17 @@ async function confirmCurrent() {
     ElMessage.warning(detail.value.confirmBlocker)
     return
   }
-  try {
-    const url: string = `${reviewUrl.value}/${detail.value.id}/confirm`
-    const r = await $fetch<ReviewItemView>(url, { method: 'POST', body: {} })
-    ElMessage.success(`${r.code} 已确认`)
-    await refresh()
-  } catch (err) {
-    ElMessage.error(reason(err))
-  }
+  const itemId = detail.value.id
+  await submit(async () => {
+    try {
+      const url: string = `${reviewUrl.value}/${itemId}/confirm`
+      const r = await $fetch<ReviewItemView>(url, { method: 'POST', body: {} })
+      ElMessage.success(`${r.code} 已确认`)
+      await refresh()
+    } catch (err) {
+      ElMessage.error(reason(err))
+    }
+  })
 }
 
 async function absorbResidual(index: number) {
@@ -143,14 +157,16 @@ async function absorbResidual(index: number) {
     ElMessage.warning('请先选择补录到哪个字段')
     return
   }
-  try {
-    const url: string = `${reviewUrl.value}/${detail.value?.id}/residuals`
-    await $fetch<ReviewItemView>(url, { method: 'POST', body: { index, action: 'absorbed', target } })
-    ElMessage.success('已补录')
-    await refresh()
-  } catch (err) {
-    ElMessage.error(reason(err))
-  }
+  await submit(async () => {
+    try {
+      const url: string = `${reviewUrl.value}/${detail.value?.id}/residuals`
+      await $fetch<ReviewItemView>(url, { method: 'POST', body: { index, action: 'absorbed', target } })
+      ElMessage.success('已补录')
+      await refresh()
+    } catch (err) {
+      ElMessage.error(reason(err))
+    }
+  })
 }
 async function ignoreResidual(index: number) {
   if (guardUnsaved('处置残余')) return
@@ -159,14 +175,16 @@ async function ignoreResidual(index: number) {
     ElMessage.warning('忽略残余必须填写原因')
     return
   }
-  try {
-    const url: string = `${reviewUrl.value}/${detail.value?.id}/residuals`
-    await $fetch<ReviewItemView>(url, { method: 'POST', body: { index, action: 'ignored', note } })
-    ElMessage.success('已记录忽略及原因')
-    await refresh()
-  } catch (err) {
-    ElMessage.error(reason(err))
-  }
+  await submit(async () => {
+    try {
+      const url: string = `${reviewUrl.value}/${detail.value?.id}/residuals`
+      await $fetch<ReviewItemView>(url, { method: 'POST', body: { index, action: 'ignored', note } })
+      ElMessage.success('已记录忽略及原因')
+      await refresh()
+    } catch (err) {
+      ElMessage.error(reason(err))
+    }
+  })
 }
 
 async function confirmMany() {
@@ -178,28 +196,30 @@ async function confirmMany() {
       (blocked ? `另有 ${blocked} 条待校核但现在不能确认（有未处置残余或必填内容缺失），不会被确认。` : ''),
       '批量确认', { confirmButtonText: '确认', cancelButtonText: '取消' })
   } catch { return }
-  try {
-    const url: string = `${reviewUrl.value}/confirm-batch`
-    const r = await $fetch<ConfirmManyResult>(url, { method: 'POST' })
-    await loadOverview()
-    const real = r.skipped.filter((s) => s.reason !== '不是待校核状态')
-    const done = r.skipped.length - real.length
-    if (real.length) {
-      // 用结构化节点渲染结果，不拼接 HTML（超文本标记语言）字符串
-      await ElMessageBox.alert(h('div', null, [
-        h('p', null, ['已确认 ', h('b', null, String(r.confirmed)), ' 条；未确认 ', h('b', null, String(real.length)), ' 条，需逐条处理：']),
-        h('ul', { style: 'max-height:260px;overflow:auto;margin:6px 0;padding-left:20px' },
-          real.slice(0, 12).map((s) => h('li', null, [h('b', null, `${s.code}：`), s.reason]))
-            .concat(real.length > 12 ? [h('li', { style: 'color:#909399' }, `……其余 ${real.length - 12} 条，可在左侧把状态筛选为「待校核」查看`)] : [])),
-        done ? h('p', { style: 'color:#909399;font-size:12px' }, `另有 ${done} 条此前已是「已确认 / 已修正」，未重复处理。`) : null,
-      ]), '批量确认结果', { confirmButtonText: '知道了' })
-    } else {
-      ElMessage.success(`已确认 ${r.confirmed} 条` + (done ? `；${done} 条此前已校核，未重复处理` : ''))
+  await submit(async () => {
+    try {
+      const url: string = `${reviewUrl.value}/confirm-batch`
+      const r = await $fetch<ConfirmManyResult>(url, { method: 'POST' })
+      await loadOverview()
+      const real = r.skipped.filter((s) => s.reason !== '不是待校核状态')
+      const done = r.skipped.length - real.length
+      if (real.length) {
+        // 用结构化节点渲染结果，不拼接 HTML（超文本标记语言）字符串
+        await ElMessageBox.alert(h('div', null, [
+          h('p', null, ['已确认 ', h('b', null, String(r.confirmed)), ' 条；未确认 ', h('b', null, String(real.length)), ' 条，需逐条处理：']),
+          h('ul', { style: 'max-height:260px;overflow:auto;margin:6px 0;padding-left:20px' },
+            real.slice(0, 12).map((s) => h('li', null, [h('b', null, `${s.code}：`), s.reason]))
+              .concat(real.length > 12 ? [h('li', { style: 'color:#909399' }, `……其余 ${real.length - 12} 条，可在左侧把状态筛选为「待校核」查看`)] : [])),
+          done ? h('p', { style: 'color:#909399;font-size:12px' }, `另有 ${done} 条此前已是「已确认 / 已修正」，未重复处理。`) : null,
+        ]), '批量确认结果', { confirmButtonText: '知道了' })
+      } else {
+        ElMessage.success(`已确认 ${r.confirmed} 条` + (done ? `；${done} 条此前已校核，未重复处理` : ''))
+      }
+      await refresh()
+    } catch (err) {
+      ElMessage.error(reason(err))
     }
-    await refresh()
-  } catch (err) {
-    ElMessage.error(reason(err))
-  }
+  })
 }
 
 function stepBy(delta: number) {
@@ -283,9 +303,10 @@ onMounted(async () => {
           <div>
             <b>批次 {{ batchInfo.batch.id }}</b> · {{ batchInfo.batch.fileName }} · 导入人 {{ batchInfo.batch.importer }} · {{ fmtTime(batchInfo.batch.importTime) }}
             <el-tag v-if="!batchInfo.archiveExists" type="danger" size="small">原件存档缺失</el-tag>
+            <a v-else-if="batchId" class="archive-link" :href="archiveUrl" download>下载批次原件</a>
           </div>
           <div class="overview-actions">
-            <el-button @click="navigateTo({ path: '/items/import', query: { batch: batchId } })">查看解析预览</el-button>
+            <el-button :disabled="busy" @click="navigateTo({ path: '/items/import', query: { batch: batchId } })">查看解析预览</el-button>
             <el-button type="primary" plain :disabled="!batchConfirmable" @click="confirmMany">
               批量确认可确认的条款（{{ batchConfirmable }}）
             </el-button>
@@ -348,15 +369,15 @@ onMounted(async () => {
               <b class="code">{{ detail.code }}</b>
               <el-tag size="small" :type="reviewStatusTag(detail.reviewStatus).type" class="gap">{{ reviewStatusTag(detail.reviewStatus).label }}</el-tag>
               <el-tag size="small" :type="confidenceTag(detail.confidence).type" class="gap">{{ confidenceTag(detail.confidence).label }}</el-tag>
-              <el-tooltip v-if="detail.hasAnnex" content="条款主表里有图片或嵌入对象，未提取内容；请对照批次原件存档核对" placement="bottom">
-                <el-tag size="small" type="info" effect="plain" class="gap">有附件，见原件</el-tag>
+              <el-tooltip v-if="detail.hasAnnex" content="条款主表里有图片或嵌入对象，未提取内容；点此打开批次原件核对" placement="bottom">
+                <a class="archive-link gap" :href="archiveUrl" download>有附件，见批次原件</a>
               </el-tooltip>
               <span v-if="detail.reviewer" class="muted gap">校核人 {{ detail.reviewer }} · {{ fmtTime(detail.reviewedAt) }}</span>
             </div>
             <div>
-              <el-button size="small" :disabled="!canStepBack" @click="stepBy(-1)">上一条</el-button>
-              <el-button size="small" :disabled="!canStepForward" @click="stepBy(1)">下一条</el-button>
-              <el-button size="small" link type="primary" @click="gotoNextPending">下一条待校核</el-button>
+              <el-button size="small" :disabled="busy || !canStepBack" @click="stepBy(-1)">上一条</el-button>
+              <el-button size="small" :disabled="busy || !canStepForward" @click="stepBy(1)">下一条</el-button>
+              <el-button size="small" link type="primary" :disabled="busy" @click="gotoNextPending">下一条待校核</el-button>
             </div>
           </div>
           <el-alert v-if="detail.confirmBlocker" type="warning" :closable="false" class="blocker" :title="`暂时不能确认：${detail.confirmBlocker}`" />
@@ -378,6 +399,10 @@ onMounted(async () => {
             <div class="form-pane">
               <div class="pane-title">解析值（可修正；解析原值保留不动）</div>
               <!-- 表单、残余处置、解析原值放在同一个内部滚动区，操作按钮固定在本栏底部，三栏同高 -->
+              <div class="form-stage">
+              <div v-if="busy" class="busy-mask">正在提交，请稍候…</div>
+              <!-- 提交进行中禁用表单：响应回来后会刷新，等待期间的键盘输入也会被覆盖掉。遮罩拦鼠标，禁用拦键盘 -->
+              <fieldset class="form-fields" :disabled="busy">
               <div class="form-scroll">
               <div class="form-body">
                 <div class="field">
@@ -457,11 +482,13 @@ onMounted(async () => {
                 </el-collapse-item>
               </el-collapse>
               </div>
+              </fieldset>
+              </div>
 
               <div class="actions">
-                <el-button :disabled="!dirty" :loading="saving" @click="save(false)">保存修正</el-button>
-                <el-button :disabled="!dirty" :loading="saving" @click="save(true)">保存并下一条待校核</el-button>
-                <el-button type="primary" :disabled="dirty || !!detail.confirmBlocker" @click="confirmCurrent">确认本条</el-button>
+                <el-button :disabled="!dirty || busy" :loading="busy" @click="save(false)">保存修正</el-button>
+                <el-button :disabled="!dirty || busy" :loading="busy" @click="save(true)">保存并下一条待校核</el-button>
+                <el-button type="primary" :disabled="busy || dirty || !!detail.confirmBlocker" @click="confirmCurrent">确认本条</el-button>
               </div>
             </div>
           </div>
@@ -476,6 +503,7 @@ onMounted(async () => {
 <style scoped>
 .review { height: 100%; display: flex; flex-direction: column; min-height: 0; }
 .gap { margin-left: 8px; }
+.archive-link { font-size: 12px; }
 .muted { color: #909399; font-size: 12px; }
 .en { font-size: 13px; line-height: 1.6; }
 .pre { white-space: pre-line; }
@@ -510,6 +538,12 @@ onMounted(async () => {
 .source-lines { flex: 1; min-height: 0; overflow-y: auto; }
 .source-line { display: flex; gap: 8px; padding: 4px 12px; border-bottom: 1px dashed var(--el-border-color-lighter); }
 .line-no { flex: none; width: 24px; text-align: right; color: #c0c4cc; font-size: 11px; font-family: Consolas, monospace; }
+.form-stage { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.busy-mask {
+  position: absolute; inset: 0; z-index: 5; display: flex; align-items: center; justify-content: center;
+  background: rgba(255, 255, 255, 0.6); color: var(--el-color-primary); font-size: 13px;
+}
+.form-fields { flex: 1; min-height: 0; display: flex; flex-direction: column; margin: 0; padding: 0; border: 0; min-width: 0; }
 .form-scroll { flex: 1; min-height: 0; overflow-y: auto; }
 .form-body { padding: 12px; }
 .field { margin-bottom: 14px; }

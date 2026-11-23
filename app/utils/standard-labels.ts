@@ -6,18 +6,21 @@ import type { Confidence } from '~~/server/utils/import-service'
 import type { ReviewStatus } from '~~/server/utils/review-service'
 
 /**
- * 条款标记代码的中文括注。出处：GM（指导材料）、MA（成熟度评估）、SMS（安全管理体系）取自需求说明书术语表；
- * ► 取自分册原文（「在 ISM（IOSA 标准手册）其他专业重复出现的条款」）。
- * <AC>、[PCO] 在需求说明书里没有定义，界面原样显示，不作解释。
+ * 条款标记代码的中文括注。出处是 ISM（IOSA 标准手册）说明分册的「Notes and Symbols」一节（2026-11-23 核实）：
+ * [MA]（成熟度评估）、(GM)（指导材料）、[SMS]（安全管理体系）、[PCO]（并行符合性选项）；
+ * ► 取自分册原文（「在其他专业重复出现的条款」）。
+ * 另有一个 <AC> 标记：只在 Ed17 的组织分册里出现过，Ed18 Rev1 的 11 个分册里一次都没有出现，也找不到定义，
+ * 所以不在界面展示，解析器也不再识别。
  */
 export const MARKER_ZH: Record<string, string> = {
   '[MA]': '成熟度评估',
   '(GM)': '指导材料',
   '[SMS]': '安全管理体系',
   '►': '跨专业重复',
+  '[PCO]': '并行符合性选项',
 }
 /** 可勾选的标记（与解析器识别的标记代码一致） */
-export const MARKER_OPTIONS = ['[MA]', '(GM)', '►', '[SMS]', '<AC>', '[PCO]']
+export const MARKER_OPTIONS = ['[MA]', '(GM)', '►', '[SMS]', '[PCO]']
 
 export const markerLabel = (m: string) => (MARKER_ZH[m] ? `${m}（${MARKER_ZH[m]}）` : m)
 

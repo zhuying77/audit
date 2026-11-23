@@ -8,8 +8,9 @@
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { afterAll, describe, expect, it } from 'vitest'
-import { setup, $fetch } from '@nuxt/test-utils/e2e'
+import { setup, $fetch, fetch } from '@nuxt/test-utils/e2e'
 import { FetchError } from 'ofetch'
+import { sql } from 'drizzle-orm'
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator'
 import { useDb } from '../server/db'
 import type { ConfirmManyResult } from '../server/utils/review-service'
@@ -159,6 +160,48 @@ describe('T2 受控导入 API（应用程序接口）端到端', () => {
       status: 'duplicate',
       existing: { id, fileName: 'ism-org-en.docx', importTime: expect.any(String), importer: DEMO_ACTOR },
     })
+  })
+
+  it('同一文件并发上传两次 → 只入库一个批次、另一个按重复处理；成功批次的原件完好，不留临时文件', async () => {
+    const data = await buildDocx(
+      subsectionHeading('1.1', 'Fixture concurrent') + main(headRows('ORG 9.7.1', 'The Operator shall be uploaded twice at once.')))
+    const both = await Promise.all([uploadFile('concurrent.docx', data), uploadFile('concurrent-again.docx', data)])
+    expect(both.map((r) => r.status).sort()).toEqual(['created', 'duplicate'])
+
+    const created = both.find((r) => r.status === 'created')!
+    const duplicate = both.find((r) => r.status === 'duplicate')!
+    expect(duplicate.existing.id).toBe(created.batchId)
+    // 关键：按重复处理的那个请求，不能删掉成功批次的原件存档
+    const detail = await $fetch<any>(`/api/import/batches/${created.batchId}`)
+    expect(detail.archiveExists).toBe(true)
+    expect(readFileSync(detail.batch.uploadPath).equals(Buffer.from(data))).toBe(true)
+    // 存档目录是整个测试文件共用的（前面的用例也往里存过档），这里只检查：本批次的存档在，且没有残留的临时文件
+    const names = readdirSync(TEST_UPLOADS).sort()
+    const finalName = `${createHash('sha256').update(Buffer.from(data)).digest('hex')}.docx`
+    expect(names).toContain(finalName)
+    expect(names.filter((f) => f.endsWith('.part'))).toEqual([])
+  })
+
+  it('批次原件的受控下载：按批次号取、内容等于原件；批次不存在、存档缺失、路径越出存档目录都拒绝', async () => {
+    const data = await buildDocx(
+      subsectionHeading('1.1', 'Fixture archive') + main(headRows('ORG 9.8.1', 'The Operator shall be downloadable.')))
+    const id = (await uploadFile('archive.docx', data)).batchId
+    const archiveUrl = `/api/import/batches/${id}/archive`
+
+    const res = await fetch(archiveUrl)
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-type')).toBe('application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+    expect(res.headers.get('content-disposition')).toContain('attachment')
+    expect(Buffer.from(await res.arrayBuffer()).equals(Buffer.from(data))).toBe(true)
+
+    // 批次不存在
+    await expect($fetch('/api/import/batches/999999/archive')).rejects.toMatchObject({ statusCode: 404 })
+    // 直接改测试库里这条批次的存档路径：先指向不存在的文件，再指向存档目录之外的文件——都必须拒绝
+    const db = useDb(TEST_DB)
+    db.run(sql`update import_batch set upload_path = ${`${TEST_UPLOADS}/not-there.docx`} where id = ${id}`)
+    await expect($fetch(archiveUrl)).rejects.toMatchObject({ statusCode: 404 })
+    db.run(sql`update import_batch set upload_path = ${'package.json'} where id = ${id}`)
+    await expect($fetch(archiveUrl)).rejects.toMatchObject({ statusCode: 404 })
   })
 
   it('分页参数被夹取到 1–100 条、页码不小于 1；不存在的批次返回 404', async () => {

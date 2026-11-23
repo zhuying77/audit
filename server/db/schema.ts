@@ -19,7 +19,7 @@ export const standardVersion = sqliteTable('standard_version', {
 /** 专业（ORG（组织）/FLT（飞行）/…；CAB（客舱）带不适用标记，ITEM-05 适用范围另管） */
 export const standardDiscipline = sqliteTable('standard_discipline', {
   id: integer('id').primaryKey({ autoIncrement: true }),
-  code: text('code').notNull().unique(), // ORG
+  code: text('code').notNull().unique(), // 如 ORG（组织）
   name: text('name').notNull(),
   notApplicable: integer('not_applicable', { mode: 'boolean' }).notNull().default(false),
 })
@@ -36,14 +36,14 @@ export const standardSubsection = sqliteTable('standard_subsection', {
 /** 条款（audit_item）：(显示编号, 版本) 唯一——重复导入比对依据（ITEM-07） */
 export const auditItem = sqliteTable('audit_item', {
   id: integer('id').primaryKey({ autoIncrement: true }),
-  code: text('code').notNull(), // ORG 1.1.1
+  code: text('code').notNull(), // 如 ORG（组织）1.1.1
   versionCode: text('version_code').notNull(),
   disciplineCode: text('discipline_code').notNull(),
   subsectionCode: text('subsection_code').notNull(), // 1.1
   textEn: text('text_en').notNull(),
   textZh: text('text_zh'),
   translationStatus: text('translation_status').notNull().default('pending'), // D3：演示版只入库英文原文
-  nature: text('nature').notNull(), // S 强制 / RP 建议
+  nature: text('nature').notNull(), // S（强制标准）/ RP（建议措施）
   markersJson: text('markers_json').notNull().default('[]'),
   actionsJson: text('actions_json').notNull().default('[]'),
   guidance: text('guidance'),

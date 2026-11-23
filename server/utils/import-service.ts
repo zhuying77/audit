@@ -1,14 +1,14 @@
 // 受控导入服务（T2）：存档 + SHA-256（安全散列算法 256 位）查重 + 批次留痕 + 逐条解析结果
 // 解析调用 ism-parser（T1），入库走 Drizzle 事务——批次与逐条结果原子写入
-import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { and, asc, eq } from 'drizzle-orm'
 import { useDb } from '../db'
 import { importBatch, importItemResult } from '../db/schema'
 import { parseIsmDocx, type ParseStats, type Provision } from './ism-parser'
 
-/** 存档目录：可由环境变量覆盖，供测试指向专属目录——测试不得触碰真实存档 */
-const uploadDir = () => process.env.UPLOAD_DIR ?? 'data/uploads'
+/** 存档根目录：可由环境变量覆盖，供测试指向专属目录——测试不得触碰真实存档。下载接口也用它来限定可访问的文件范围 */
+export const uploadDir = () => process.env.UPLOAD_DIR ?? 'data/uploads'
 
 /** 置信标记：正常 / 有残余 / 结构异常 / 必填缺失（工单列举前三种；必填缺失对应「字段完整率」所量化的异常） */
 export type Confidence = 'ok' | 'residual' | 'structural' | 'incomplete'
@@ -64,21 +64,21 @@ export async function importDocx(
   const fileHash = sha256Hex(data)
   const db = useDb()
   const [existing] = db.select().from(importBatch).where(eq(importBatch.fileHash, fileHash)).limit(1).all()
-  if (existing)
-    return {
-      status: 'duplicate',
-      existing: { id: existing.id, fileName: existing.fileName, importTime: existing.importTime, importer: existing.importer },
-    }
+  if (existing) return duplicateOf(existing)
 
   const { provisions, sources, annexes, stats } = await parseIsmDocx(data)
   if (!provisions.length)
     throw new ImportRejected('未在该文件中识别到条款结构（主表），请确认上传的是 ISM（IOSA 标准手册）专业分册')
 
-  // 存档以内容哈希命名：同一文件只会产生一个批次，路径在入库前即确定，无需二次回填
+  // 正式存档以内容哈希命名：同一文件只保留一份，路径在入库前即确定。
+  // 但每个请求先写「自己的」临时文件，入库成功后才改名为正式存档。
+  // 不能在失败时直接删正式路径：同一文件并发上传时两个请求写的是同一个路径，
+  // 删掉的会是另一个请求已经入库成功的批次的原件。
   const dir = uploadDir()
   mkdirSync(dir, { recursive: true })
   const uploadPath = `${dir}/${fileHash}.docx`
-  writeFileSync(uploadPath, data)
+  const tempPath = `${dir}/${fileHash}.${randomUUID()}.part`
+  writeFileSync(tempPath, data)
 
   const annexSet = new Set(annexes)
   let batchId: number
@@ -105,11 +105,23 @@ export async function importDocx(
       return id
     })
   } catch (e) {
-    // 库记录已回滚：清掉刚写入的存档，避免留下无记录的孤儿文件
-    rmSync(uploadPath, { force: true })
+    // 库记录已回滚：只清掉本请求写的那份临时文件
+    rmSync(tempPath, { force: true })
+    // 另一个请求可能抢在前面把同一文件入库了（查重与入库之间不是原子的）：按重复处理，而不是报错
+    const [winner] = db.select().from(importBatch).where(eq(importBatch.fileHash, fileHash)).limit(1).all()
+    if (winner) return duplicateOf(winner)
     throw e
   }
+  // 库记录已提交：把本请求的临时文件放到正式位置（同一目录内改名；目标已存在时覆盖，内容相同）
+  renameSync(tempPath, uploadPath)
   return { status: 'created', batchId, stats }
+}
+
+function duplicateOf(batch: typeof importBatch.$inferSelect): UploadOutcome {
+  return {
+    status: 'duplicate',
+    existing: { id: batch.id, fileName: batch.fileName, importTime: batch.importTime, importer: batch.importer },
+  }
 }
 
 export interface BatchDetail {

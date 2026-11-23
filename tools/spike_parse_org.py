@@ -18,7 +18,7 @@ import sys, re, zipfile, json, html
 
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 
-MARKERS = ['[MA]', '(GM)', '►', '[SMS]', '<AC>', '[PCO]']
+MARKERS = ['[MA]', '(GM)', '►', '[SMS]', '[PCO]']  # 不含 <AC>：Ed18 的 11 个分册均未出现且无定义（2026-11-23 核实）
 CHECKBOX = '\u2610'  # ☐
 PUA = re.compile(r'^[\ue000-\uf8ff]+\s*')  # 行首私有区字体符号（如 0xE003），判定前剥离
 
