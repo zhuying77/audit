@@ -9,7 +9,7 @@ import type { ReviewStatus } from '~~/server/utils/review-service'
  * 条款标记代码的中文括注。出处是 ISM（IOSA 标准手册）说明分册的「Notes and Symbols」一节（2026-11-23 核实）：
  * [MA]（成熟度评估）、(GM)（指导材料）、[SMS]（安全管理体系）、[PCO]（并行符合性选项）；
  * ► 取自分册原文（「在其他专业重复出现的条款」）。
- * 另有一个 <AC> 标记：只在 Ed17 的组织分册里出现过，Ed18 Rev1 的 11 个分册里一次都没有出现，也找不到定义，
+ * 另有一个 <AC>（含义未查明的标记代码）：只在 Ed17 的组织分册里出现过，Ed18 Rev1 的 11 个分册里一次都没有出现，也找不到定义，
  * 所以不在界面展示，解析器也不再识别。
  */
 export const MARKER_ZH: Record<string, string> = {

@@ -6,7 +6,7 @@
 // 并在结束时比对真实存档目录 data/uploads 与开发库 data/audit.db 的快照，证明测试没有触碰它们。
 // @nuxt/test-utils 的 setup 必须在文件顶层调用（内部挂 vitest 钩子），不能放进 beforeAll。
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { afterAll, describe, expect, it } from 'vitest'
 import { setup, $fetch, fetch } from '@nuxt/test-utils/e2e'
 import { FetchError } from 'ofetch'
@@ -202,6 +202,34 @@ describe('T2 受控导入 API（应用程序接口）端到端', () => {
     await expect($fetch(archiveUrl)).rejects.toMatchObject({ statusCode: 404 })
     db.run(sql`update import_batch set upload_path = ${'package.json'} where id = ${id}`)
     await expect($fetch(archiveUrl)).rejects.toMatchObject({ statusCode: 404 })
+  })
+
+  it('原件存档归位失败 → 返回可读的原因、库里不留批次；排除故障后重传同一文件正常入库，不留临时文件', async () => {
+    const data = await buildDocx(
+      subsectionHeading('1.1', 'Fixture rename failure') + main(headRows('ORG 9.9.1', 'The Operator shall survive a failed archive rename.')))
+    // 让「临时存档改名为正式存档」这一步真实失败：预先在正式存档的位置放一个同名目录（文件不能改名成目录）。
+    // 正式存档按内容散列命名，位置可以事先算出；上传接口本身没有任何可注入的测试入口。
+    const finalName = `${createHash('sha256').update(Buffer.from(data)).digest('hex')}.docx`
+    const finalPath = `${TEST_UPLOADS}/${finalName}`
+    const count = () => useDb(TEST_DB).all(sql`select count(*) as n from import_batch`) as { n: number }[]
+    const before = count()
+    mkdirSync(finalPath, { recursive: true })
+    try {
+      const err = await uploadFile('rename-failure.docx', data).catch((e: unknown) => e) as FetchError<any>
+      // 是服务端故障（500），但原因与下一步必须让用户看见，不能被框架替换成「Server Error」
+      expect(err.statusCode).toBe(500)
+      expect(err.data.message).toContain('本次导入已撤销')
+      expect(count()).toEqual(before) // 库里没有留下批次
+      expect(readdirSync(TEST_UPLOADS).filter((f) => f.endsWith('.part'))).toEqual([])
+    } finally {
+      removeTestPath(finalPath)
+    }
+
+    const res = await uploadFile('rename-failure.docx', data)
+    expect(res.status).toBe('created') // 没有被残留记录判成重复
+    expect(count()).toEqual([{ n: before[0]!.n + 1 }])
+    expect(readFileSync(finalPath).equals(Buffer.from(data))).toBe(true)
+    expect(readdirSync(TEST_UPLOADS).filter((f) => f.endsWith('.part'))).toEqual([])
   })
 
   it('分页参数被夹取到 1–100 条、页码不小于 1；不存在的批次返回 404', async () => {

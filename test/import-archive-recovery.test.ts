@@ -1,0 +1,110 @@
+// 导入服务层测试：原件存档归位失败后的恢复（Codex 评审 R02「高·存档失败后无法恢复」）。
+// 直接调用导入服务（上传接口调用的也是它），用可替换的「改名」模拟失败——这个入口只供测试，接口层不从客户端接收。
+// 隔离约定同端到端测试：只用 data/test-unit 前缀的专属库与存档目录；结束时比对真实存档与开发库没有被触碰。
+// 专属文件在每次运行的开头清理，不在结尾删：服务里的数据库连接要到进程退出才释放，Windows 下进程内删不掉。
+import { createHash } from 'node:crypto'
+import { existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
+import Database from 'better-sqlite3'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { eq } from 'drizzle-orm'
+import { migrate } from 'drizzle-orm/better-sqlite3/migrator'
+import { useDb } from '../server/db'
+import { importBatch, importItemResult } from '../server/db/schema'
+import { ArchiveFailed, importDocx } from '../server/utils/import-service'
+import { buildDocx, headRows, main, subsectionHeading } from './helpers/docx-fixture'
+
+const DB = 'data/test-unit-import.db'
+const UPLOADS = 'data/test-unit-import-uploads'
+const REAL_UPLOADS = 'data/uploads'
+const REAL_DB = 'data/audit.db'
+
+/** 只清理测试专属路径；路径白名单，防止误删真实存档或数据库 */
+function removeTestPath(p: string) {
+  if (!p.startsWith('data/test-unit')) throw new Error(`拒绝清理非测试专属路径：${p}`)
+  rmSync(p, { recursive: true, force: true })
+}
+
+/** 目录内各文件的内容散列；目录不存在返回 null */
+function snapshot(dir: string): Record<string, string> | null {
+  if (!existsSync(dir)) return null
+  const out: Record<string, string> = {}
+  for (const f of readdirSync(dir).sort()) {
+    out[f] = createHash('sha256').update(readFileSync(`${dir}/${f}`)).digest('hex')
+  }
+  return out
+}
+
+/** 文件的大小与修改时间；不存在返回 null */
+function fileStamp(p: string): string | null {
+  if (!existsSync(p)) return null
+  const s = statSync(p)
+  return `${s.size}:${s.mtimeMs}`
+}
+
+const realUploadsBefore = snapshot(REAL_UPLOADS)
+const realDbBefore = fileStamp(REAL_DB)
+
+const sample = (name: string) => buildDocx(
+  subsectionHeading('1.1', `Fixture ${name}`) + main(headRows('ORG 9.6.1', `The Operator shall survive a failed rename (${name}).`)))
+const failRename = () => ({ finalizeArchive: () => { throw new Error('模拟改名失败') } })
+const batches = () => useDb().select().from(importBatch).all()
+const files = () => (existsSync(UPLOADS) ? readdirSync(UPLOADS).sort() : [])
+
+beforeAll(() => {
+  for (const f of [DB, `${DB}-wal`, `${DB}-shm`]) removeTestPath(f)
+  removeTestPath(UPLOADS)
+  process.env.DATABASE_URL = DB
+  process.env.UPLOAD_DIR = UPLOADS
+  migrate(useDb(DB), { migrationsFolder: 'server/db/migrations' })
+})
+afterAll(() => {
+  // 测试期间真实存档目录与开发库不应被创建、删除或改写
+  expect(snapshot(REAL_UPLOADS)).toEqual(realUploadsBefore)
+  expect(fileStamp(REAL_DB)).toBe(realDbBefore)
+})
+
+describe('导入服务：原件存档归位失败后的恢复', () => {
+  it('改名失败 → 报「本次导入已撤销」；库里没有批次与逐条结果；存档目录里没有残留文件', async () => {
+    const err = await importDocx('recovery.docx', await sample('recovery'), failRename()).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(ArchiveFailed)
+    expect((err as Error).message).toContain('本次导入已撤销')
+
+    expect(batches()).toHaveLength(0)
+    expect(useDb().select().from(importItemResult).all()).toHaveLength(0)
+    expect(files()).toEqual([])
+  })
+
+  it('改名失败后重传同一文件 → 正常入库（不被残留记录判成重复），存档与上传内容逐字节相同，没有临时文件', async () => {
+    const data = await sample('recovery')
+    await importDocx('recovery.docx', data, failRename()).catch(() => {})
+
+    const res = await importDocx('recovery.docx', data)
+    expect(res.status).toBe('created')
+    const [batch] = useDb().select().from(importBatch).where(eq(importBatch.id, res.batchId!)).all()
+    expect(batch.uploadPath.startsWith(`${UPLOADS}/`)).toBe(true)
+    expect(readFileSync(batch.uploadPath).equals(Buffer.from(data))).toBe(true)
+    expect(files()).toEqual([batch.uploadPath.slice(UPLOADS.length + 1)])
+  })
+
+  it('改名失败且撤销也失败（双重故障）→ 如实报出批次仍在、不说「已撤销」；临时文件照样清掉', async () => {
+    // 在改名这一步把库锁住（另一条连接持有排他事务）：撤销批次的写入等不到锁，就会失败
+    const blocker = new Database(DB)
+    const data = await sample('double')
+    const err = await importDocx('recovery-double.docx', data, {
+      finalizeArchive: () => {
+        blocker.exec('BEGIN EXCLUSIVE')
+        throw new Error('模拟改名失败')
+      },
+    }).catch((e: unknown) => e)
+    blocker.exec('ROLLBACK')
+    blocker.close()
+
+    expect(err).toBeInstanceOf(ArchiveFailed)
+    const left = batches().find((b) => b.fileName === 'recovery-double.docx')
+    expect(left).toBeDefined()
+    expect((err as Error).message).toContain(`批次 ${left!.id} 仍在导入记录里`)
+    expect((err as Error).message).not.toContain('已撤销')
+    // 这次失败的批次留在库里是如实的现状；它没有原件，对应文件只有上一步成功入库的那一份
+    expect(files()).toHaveLength(1)
+  })
+})

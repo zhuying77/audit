@@ -96,8 +96,14 @@ function guardUnsaved(action: string): boolean {
   return true
 }
 
+/**
+ * 切换条款。提交进行中不切换：响应回来后会刷新当前条款。
+ * 唯一的例外是提交内部自己发起的切换（「保存并下一条待校核」保存成功后切到下一条），见 save。
+ */
+let switchingInSubmit = false
 async function selectItem(id: number) {
-  if (busy.value || detail.value?.id === id) return // 提交进行中不切换：提交完成后会刷新当前条款
+  if (detail.value?.id === id) return
+  if (busy.value && !switchingInSubmit) return
   if (dirty.value) {
     try {
       await ElMessageBox.confirm('当前条款有未保存的修正，切换后将丢失。', '有未保存的修正', {
@@ -120,7 +126,16 @@ async function save(andNext = false) {
       await $fetch<ReviewItemView>(url, { method: 'PATCH', body: { provision: toProvision(form.value!) } })
       ElMessage.success('修正已保存，解析原值保留不动')
       await refresh()
-      if (andNext) await gotoNextPending()
+      if (andNext) {
+        // 在锁内切换，直到下一条加载完才解锁。不能先解锁再切换：下一条加载完成之前表单是可编辑的，
+        // 这期间的输入会在加载完成时被覆盖掉
+        switchingInSubmit = true
+        try {
+          await gotoNextPending()
+        } finally {
+          switchingInSubmit = false
+        }
+      }
     } catch (err) {
       ElMessage.error(reason(err))
     }

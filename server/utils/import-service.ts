@@ -30,6 +30,16 @@ export class ImportRejected extends Error {
   }
 }
 
+/**
+ * 原件存档未能归位，这次上传没有完成。属于服务端故障，但原因与下一步（重新上传）要让用户看见：
+ * 原样抛出会被框架统一替换成「Server Error」，所以上传接口把它转成带消息的响应。
+ */
+export class ArchiveFailed extends Error {
+  constructor(message: string) {
+    super(message)
+  }
+}
+
 export interface UploadOutcome {
   status: 'created' | 'duplicate'
   batchId?: number
@@ -48,18 +58,24 @@ export const DEMO_ACTOR = '演示账号'
 export async function importDocx(
   fileName: string,
   data: Buffer,
-  options: { versionCode?: string; importer?: string } = {},
+  options: {
+    versionCode?: string
+    importer?: string
+    /** 把临时存档改名为正式存档；只供测试模拟失败，接口层不要从客户端传入 */
+    finalizeArchive?: (from: string, to: string) => void
+  } = {},
 ): Promise<UploadOutcome> {
   const versionCode = options.versionCode ?? 'Ed18R1'
   const importer = options.importer ?? DEMO_ACTOR
+  const finalizeArchive = options.finalizeArchive ?? ((from: string, to: string) => renameSync(from, to))
 
   const ext = fileName.toLowerCase().split('.').pop()
   if (ext === 'doc')
-    throw new ImportRejected('已拒绝 .doc（Word 97-2003 二进制格式）：请先用 Word 另存为 .docx（Office 开放 XML 格式）后重新上传')
+    throw new ImportRejected('已拒绝 .doc（Word 97-2003 二进制格式）：请先用 Word 另存为 .docx（Office 开放 XML（可扩展标记语言）格式）后重新上传')
   if (ext !== 'docx')
     throw new ImportRejected(ext === 'pdf'
       ? 'PDF（便携文档格式）文件用于发布阶段的交叉校验，标准入库请上传 Word（微软文字格式）.docx 分册'
-      : '仅支持 .docx（Office 开放 XML 格式）文件')
+      : '仅支持 .docx（Office 开放 XML（可扩展标记语言）格式）文件')
 
   const fileHash = sha256Hex(data)
   const db = useDb()
@@ -112,8 +128,28 @@ export async function importDocx(
     if (winner) return duplicateOf(winner)
     throw e
   }
-  // 库记录已提交：把本请求的临时文件放到正式位置（同一目录内改名；目标已存在时覆盖，内容相同）
-  renameSync(tempPath, uploadPath)
+  // 库记录已提交：把本请求的临时文件放到正式位置（同一目录内改名；目标已存在时覆盖，内容相同）。
+  // 只有这一步做完，这次上传才算成功。
+  try {
+    finalizeArchive(tempPath, uploadPath)
+  } catch (e) {
+    // 临时文件是本请求写的，先清掉；再把刚入库的批次连同逐条结果一并撤掉。
+    // 不撤的后果：库里留下一个「存档缺失」的批次，而重传同一文件又会被判重复，用户没有办法恢复。
+    // 底层原因（多为系统报错，带服务器路径）只记在服务端日志里，不进给用户的提示。
+    rmSync(tempPath, { force: true })
+    console.error(`[导入] 批次 ${batchId} 的原件存档未能归位：`, e)
+    try {
+      db.transaction((tx) => {
+        tx.delete(importItemResult).where(eq(importItemResult.batchId, batchId)).run()
+        tx.delete(importBatch).where(eq(importBatch.id, batchId)).run()
+      })
+    } catch (revokeErr) {
+      // 撤销本身也失败（如库被占用）是双重故障：批次还在，必须如实说，不能报成「已撤销」
+      console.error(`[导入] 批次 ${batchId} 撤销失败：`, revokeErr)
+      throw new ArchiveFailed(`原件存档未能保存，且撤销批次没有成功：批次 ${batchId} 仍在导入记录里、但没有原件。请联系管理员处理后再重新上传。`)
+    }
+    throw new ArchiveFailed('原件存档未能保存，本次导入已撤销（库里没有留下这个批次），请重新上传。')
+  }
   return { status: 'created', batchId, stats }
 }
 

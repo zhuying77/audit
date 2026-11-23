@@ -1,4 +1,4 @@
-// ISM（IOSA 标准手册）分册 docx（Word 文档格式）解析器：OOXML（Office 开放 XML）表格规则的确定性解析。
+// ISM（IOSA 标准手册）分册 docx（Word 文档格式）解析器：OOXML（Office 开放 XML（可扩展标记语言）格式）表格规则的确定性解析。
 // 按 XML（可扩展标记语言）树遍历：JSZip 解压 + fast-xml-parser 解析，正文 → 表 → 行 → 格 → 段落或嵌套表。
 // 结构事实与规则见设计文档第 2、8 节；金样本对拍见 test/golden-org.test.ts（基准：tools/spike_parse_org.py）。
 import JSZip from 'jszip'
@@ -58,7 +58,7 @@ const RE_SEQ = /^C\d+/
 
 /**
  * 条款标记代码（出现在正文尾部）；校核服务用它过滤提交上来的标记。
- * 不含 <AC>：它只在 Ed17 的组织分册里出现过，Ed18 Rev1 的 11 个分册里一次都没有出现，也找不到定义（2026-11-23 核实）。
+ * 不含 <AC>（含义未查明的标记代码）：它只在 Ed17 的组织分册里出现过，Ed18 Rev1 的 11 个分册里一次都没有出现，也找不到定义（2026-11-23 核实）。
  */
 export const MARKER_CODES = ['[MA]', '(GM)', '►', '[SMS]', '[PCO]'] as const
 const CHECKBOX = '\u2610'
