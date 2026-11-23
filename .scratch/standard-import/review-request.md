@@ -1,44 +1,30 @@
-# 评审请求 R04：standard-import（标准库导入：ISM（IOSA 标准手册）Word（微软文字格式）/PDF（便携文档格式）解析入库）
+# 评审请求 R05：standard-import（标准库导入：ISM（IOSA 标准手册）Word（微软文字格式）/PDF（便携文档格式）解析入库）
 
-- 评审范围：`git diff ab17fef...HEAD`（当前 HEAD：`739d7dd`）。基点不变。本范围 = **R03 返工 + T4 完整实现**（R04 首次按 Codex 机制触发在报告打印前被其用量限额中断、未产生报告；2026-11-23 用户裁定外部评审改由本地 code-review 技能执行——协议 v0.3、decision-log delegation-002，请求覆盖更新后把 T4 并入本轮，由新机制执行）。
-  - R03 返工：`git diff 5cb8d5a...1015a52`（提交 `fc63323` + 请求文档 `1015a52`）。
-  - T4：`git diff 1015a52...739d7dd`（提交 `739d7dd`）。
-  - 建议排除两个生成物：`git diff ab17fef...HEAD -- . ':(exclude)package-lock.json' ':(exclude)server/db/migrations/meta'`。
-  - 页面文件路径含方括号（`server/api/import/batches/[id]/…`），按需加引号。
-- 规格来源：`.scratch/standard-import/spec.md`；分票验收标准与实施者记录在 `issues/00`–`04`（工单 02、03 末尾 = R03 返工记录；工单 04 末尾 = T4 实施记录）。
-- 规范来源：`docs/adr/`（0001；0002 修订 3——下载入口标注「未完成」的要求出自它的「边界」段）、`GLOSSARY.md`、`AGENTS.md` 的硬性写作规范。
-- 设计口径：`docs/design/standard-import-parsing-solution.md` §4（PDF 辅路径）、§6（数据模型：组单派生、不建检查单表）、§7.1（D4 知悉发布、D5 下线补充当前版本）。
-- 决策信箱（协议 v0.2）：q001（延期）、q002（存档目录）均经用户裁定并落实，R03 已核过，本轮无新问题。
-- 上一轮报告：`.scratch/standard-import/reviews/R03-codex.md`（结论：需返工；规范轴 1 项、规格轴 2 项）。
-- 输出：按协议第 5 节格式落盘 `.scratch/standard-import/reviews/R04-review.md`，每轴 400 字以内（评审执行者 = code-review 技能，协议 v0.3 第 7 节）。
+- 评审范围：`git diff ab17fef...HEAD`（当前 HEAD：`22ad2c9`）。基点不变。**R04 以来的增量 = `git diff 3ff2049...22ad2c9` 两个提交**：R04 报告落盘（含双轴发现）+ 建议项处置（`22ad2c9`）。请重点核对 R04 的 9 条判断题处置是否落实、处置过程有没有引入新问题。
+- 规格来源：`.scratch/standard-import/spec.md`；分票验收标准与实施记录在 `issues/00`–`04`（工单 04 末尾 = T4 实施记录）。
+- 规范来源：`docs/adr/`（0001、0002 含修订 1–3）、`GLOSSARY.md`、`docs/design/standard-import-parsing-solution.md`（§4/§6/§7.1）、AGENTS.md 写作规范。
+- 上一轮报告：`.scratch/standard-import/reviews/R04-review.md`（结论=**通过**：规范轴 9 条判断题无硬违规、规格轴 1 条存疑待用户裁断；文末 Comments = ZCode 逐条处置表：#1/3/5/6/7/9 已修、#2/8 留档、#4 授权解释覆盖、Spec 存疑留档待用户复核）。
+- 输出：按协议第 5 节格式落盘 `.scratch/standard-import/reviews/R05-review.md`，每轴 400 字以内（评审执行者 = code-review 技能，协议 v0.3 第 7 节）。
 
-## R03 三项发现的处置（实施者自述，供核对）
+## 本轮增量的变更明细（实施者自述，供核对）
 
-| R03 发现 | 处置 | 证据 |
-|---|---|---|
-| 必改·下载入口未标注按人授权延期 | 三处下载入口（预览页 1、校核台概览 1、附件条款链接 1）各补「（按人授权未完成：延期至权限体系实施时补做）」；附件悬停气泡文案加「下载未做按人授权校验（延期，未完成）」。全库检索确认下载入口仅此 3 处 | 页面走查 4 项断言（预览页、概览、附件链接、气泡悬停文案）；气泡用真实构造的含附件条款触发 |
-| 中·切换竞态仍会丢失修正 | **删除共享布尔 `switchingInSubmit`**：下一条的查找抽出为 `nextPendingId()`，保存成功后在锁内直接调 `loadItem` 加载下一条；`selectItem` 守卫回到 `if (busy.value) return`——保存请求进行中与下一条加载中的整个窗口，外部点选一律忽略。手动「下一条待校核」仍走 `selectItem`，未保存确认框保留 | 页面走查 7 项：两个窗口阶段遮罩在、表单冻结、点第 5 条不切换、不弹确认框，**最终停在内部跳转目标 ORG 1.1.3 而不是被点击的 ORG 1.1.5**；手动按钮的确认框回归 4 项 |
-| 中·清理失败会跳过批次撤销 | **两处** `rmSync` 各自独立捕获（入库失败路径、归位失败路径）：清理失败只记服务端日志，撤销照常执行、带消息的 500 照常给出；清不掉的残留如实留在存档目录，不谎称已清干净 | 新增服务层测试：临时文件换成同名目录让 `rmSync` 必抛 ERR_FS_EISDIR（实测），断言仍报「本次导入已撤销」、批次与逐条结果不在库里、`.part` 目录残留如实存在 |
-
-## T4 实现摘要（工单 04 的 Comments 有完整记录，供核对）
-
-- 发布服务 + 预览/执行端点 + 差异报告端点 + PDF（便携文档格式）交叉校验端点；迁移 0005 加发布留痕两列（D4）。
-- 前置校验服务端强制：无待校核、无未处置残余、残余行 > 0 必须勾「已知悉」（N=已处置残余总行数，勾选留痕入库）。
-- 碰撞拦截（ITEM-07/08）：重叠 → 不写任何数据、返回差异报告（新增/现行独有/逐字段修订对照+判据变化标记）；界面「确认覆盖发布」（二次确认）或「取消」；覆盖不删除现行独有条款；事务内再防并发抢注（中止并回滚）。
-- 组单（D1）按设计文档 §6 派生（不建表）：发布摘要返回按子部分聚合的组单结果（22 组）。
-- PDF（便携文档格式）交叉校验：pdfjs-dist（运行时 require.resolve 指定 worker 文件——外置/内联均不带动态 worker，实测修复）文本提取 → 多文件并集 ↔ 库内条款双向比对，报告如实呈现（含交叉引用噪声说明）。
-- 已知实施中的坑（工单 04 有记录）：批内重复编号曾被事务内「存在即更新」静默覆盖（测试抓出后改为预检拒绝 + 更新分支收紧）。
+- `server/utils/ism-parser.ts`：导出 `KIND_STRUCTURAL` 与 `REQUIRED_FIELDS`（code+subsection+text+nature），fillRate 改用共享清单——对 ORG 金样本数值无影响（fillRate 仍 100%）。
+- `server/utils/import-service.ts`：删除本地 `KIND_STRUCTURAL` 副本改导入；`confidenceOf` 的必填判定改用 `REQUIRED_FIELDS`。
+- `server/utils/review-service.ts`：`REQUIRED` 改用 `REQUIRED_FIELDS`（FIELD_LABEL 增加 code 条目；code 实际不会缺，口径统一）。
+- `server/utils/disciplines.ts`（新增）：`DISCIPLINE_CODES` + `DISCIPLINE_NAMES` 单一出处；`publish-service.ts` 删本地副本改导入；`pdf-check-service.ts` 的条款号正则由 `DISCIPLINE_CODES` 拼接。
+- `app/utils/standard-labels.ts`：新增 `natureTag`（短文案+颜色）；`import.vue` 预览表格的「性质」列改用（原内联三元删除）。
+- `app/pages/items/import-review.vue`：删除 `nextPendingId` 上方的孤儿注释（R03 返工遗留）。
+- `test/helpers/test-isolation.ts`（新增）：`createTestIsolation(prefix)` 收拢 removeTestPath（白名单）/snapshot（递归含子目录）/fileStamp；`e2e-standard-import`、`import-archive-recovery`、`publish-diff-pdf` 三个测试文件改用（前缀各自传入）。
+- **未动的处置**：#2（残余统计两服务重复）、#8（import.vue 发散式变化）留 T5 重构窗口；#4（MARKER_OPTIONS 跨边界复制）按工单 03 已记录的边界决策不修；Spec 存疑（批次级错误明细形态）留档待用户复核。
 
 ## 请评审者特别留意（实施者自述，供核对，不要求认同）
 
-1. T4 新增端到端测试 11 项（`test/publish-diff-pdf.test.ts`，真实 Ed17 两本 PDF 做 fixtures，700 页主册提取约 11—20 秒，用例超时 180 秒）。
-2. 类型检查仍不覆盖 `test/` 目录（与此前各轮相同）；全量 6 文件 **56 项通过**。
-3. 页面走查 45 项（裸 CDP（Chrome 开发工具协议）+ 请求拦截；脚本一次性已删；输出逐项「期望｜实际」）：覆盖发布入口、第④步发布/摘要/组单、一致批次差异报告、PDF 校验、碰撞拦截与取消、知悉勾选拦截与留痕直读、库内条款数、控制台 0 报错。走查不是人眼，人工验收留给用户。
-4. 差异报告对判据只给变化标记，不做判据逐行对照；覆盖发布不删除现行独有条款（完整对照属 ITEM-08 正式版）——均为工单 04 记录的演示边界。
-5. 开发库现状：用户 2026-11-23 下午自行启动开发服务器做过一轮人工验收（批次 2 的 77 条已确认）；本轮全部测试/走查使用专属库与存档，未触碰开发库与真实存档（测试内快照断言 + 独立核对）。
-6. 提交仍在功能分支 `feat/standard-import`；本轮为第四轮，按协议需连续两轮「通过」且用户确认后才合并。
+1. 处置提交 `22ad2c9` 后验证：类型检查 0 错误；全量 6 文件 **56 项通过**。收拢过程曾两次误删（e2e 的 `listFiles`、单测桩里的 `rmSync`），均由测试运行抓出并修复——如你发现同类的收拢遗漏，请指出。
+2. 类型检查仍不覆盖 `test/` 目录（历轮相同）。
+3. `REQUIRED_FIELDS` 含 `code`：对真实数据无行为影响（条款主表无编号就不构成主表），只为三处口径一致；如你认为确认拦截不应包含 code，请作为判断题提出。
+4. 开发库与真实存档未触碰（测试内快照断言通过）。
+5. 提交仍在功能分支 `feat/standard-import`；本轮为第五轮（新机制第二轮），连续两轮「通过」且用户确认后合并。
 
 ## 验证（本轮最终状态，实施者自述）
 
-- 类型检查 0 错误；全量 6 文件 **56 项通过**；页面走查 45 项通过（控制台 0 报错）。
-- 开发库与真实存档在测试前后快照一致（测试内断言 + 走查后独立核对）。
+- 类型检查 0 错误；全量 6 文件 **56 项通过**；开发库与真实存档在测试前后快照一致。
