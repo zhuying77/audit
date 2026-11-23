@@ -1,6 +1,6 @@
 # 评审请求 R04：standard-import（标准库导入：ISM（IOSA 标准手册）Word（微软文字格式）/PDF（便携文档格式）解析入库）
 
-- 评审范围：`git diff ab17fef...HEAD`（当前 HEAD：`739d7dd`）。基点不变。本范围 = **R03 返工 + T4 完整实现**（R04 首次触发在报告打印前被 Codex 用量限额中断、未产生报告，请求按协议覆盖更新，把 T4 并入本轮）。
+- 评审范围：`git diff ab17fef...HEAD`（当前 HEAD：`739d7dd`）。基点不变。本范围 = **R03 返工 + T4 完整实现**（R04 首次按 Codex 机制触发在报告打印前被其用量限额中断、未产生报告；2026-11-23 用户裁定外部评审改由本地 code-review 技能执行——协议 v0.3、decision-log delegation-002，请求覆盖更新后把 T4 并入本轮，由新机制执行）。
   - R03 返工：`git diff 5cb8d5a...1015a52`（提交 `fc63323` + 请求文档 `1015a52`）。
   - T4：`git diff 1015a52...739d7dd`（提交 `739d7dd`）。
   - 建议排除两个生成物：`git diff ab17fef...HEAD -- . ':(exclude)package-lock.json' ':(exclude)server/db/migrations/meta'`。
@@ -10,7 +10,7 @@
 - 设计口径：`docs/design/standard-import-parsing-solution.md` §4（PDF 辅路径）、§6（数据模型：组单派生、不建检查单表）、§7.1（D4 知悉发布、D5 下线补充当前版本）。
 - 决策信箱（协议 v0.2）：q001（延期）、q002（存档目录）均经用户裁定并落实，R03 已核过，本轮无新问题。
 - 上一轮报告：`.scratch/standard-import/reviews/R03-codex.md`（结论：需返工；规范轴 1 项、规格轴 2 项）。
-- 输出：按协议第 5 节格式写 `.scratch/standard-import/reviews/R04-codex.md`，每轴 400 字以内。
+- 输出：按协议第 5 节格式落盘 `.scratch/standard-import/reviews/R04-review.md`，每轴 400 字以内（评审执行者 = code-review 技能，协议 v0.3 第 7 节）。
 
 ## R03 三项发现的处置（实施者自述，供核对）
 
