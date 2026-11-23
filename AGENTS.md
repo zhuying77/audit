@@ -16,7 +16,7 @@
 
 ### Triage labels
 
-使用默认五个状态角色（needs-triage / needs-info / ready-for-agent / ready-for-human / wontfix），本地文件模式以工单文件内 `Status:` 行记录。见 `docs/agents/triage-labels.md`。
+使用默认五个状态角色（needs-triage / needs-info / ready-for-agent / ready-for-human / wontfix）加关闭态 `done`（已关票，2026-11-23 起），本地文件模式以工单文件内 `Status:` 行记录。见 `docs/agents/triage-labels.md`。
 
 ### Domain docs
 
@@ -32,6 +32,7 @@
 
 ## 开发阶段入口（2026-11-23）
 
+- **自主接力执行中（2026-11-23 起）**：无人值守时项目的持续执行由 autopilot（自主接力）执行窗口承担，协议见 `docs/agents/autopilot.md`；进度、锁与断点以 `.scratch/autopilot/state.md` 为唯一真源，替用户先做的选择记在 `.scratch/autopilot/deferred.md`（待用户逐条裁定）。**其他会话开工前先看 `state.md` 的锁，不要与持锁窗口并行改同一批文件**
 - 当前功能：标准库导入（ISM（IOSA 标准手册）Word（微软文字格式）/PDF（便携文档格式）解析）——方案见 `docs/design/standard-import-parsing-solution.md`；解析器实测 ORG（组织）分册 77 条款 / 完整率 100% / 残余 0，对拍基准 `tools/spike_parse_org.py` 与 `.scratch/spike-org-result.json`
 - 开发路线已拍板（决策记录 domain-004）：里程碑 M0 地基（48 表一次迁移+演示登录+种子）→ M1 检查单 → M2 计划与执行 → M3 整改闭环 → M4 报告；M0 与标准导入收尾并行，M3 稳健串行。**下一切片 M0 规格：`.scratch/foundation-m0/spec.md`**（待切工单；开工分支 `feat/foundation-m0` 基于 main）
 - **任何一方开工前必读 `docs/agents/multi-agent.md` 与 `docs/adr/`。** T0–T3 是在未读这两者的情况下实施的，事后对照才发现实现有 5 处与已批准的决策不一致（逐条见各工单的 Comments）
