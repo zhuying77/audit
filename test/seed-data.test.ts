@@ -1,0 +1,207 @@
+// 种子数据测试（M0 工单 02）：内存库跑完整条迁移链后执行种子，验证幂等与内容。
+// 全程只用内存库，不触碰开发库 data/audit.db 与真实存档 data/uploads。
+import { join } from 'node:path'
+import Database from 'better-sqlite3'
+import { drizzle } from 'drizzle-orm/better-sqlite3'
+import { migrate } from 'drizzle-orm/better-sqlite3/migrator'
+import { describe, expect, it } from 'vitest'
+import * as schema from '../server/db/schema'
+import {
+  SEED_AUDITORS,
+  SEED_ROLES,
+  SEED_SETTING_CODES,
+  calendarExceptions2026,
+  requireTargetUrl,
+  seed,
+} from '../server/db/seed'
+import { DISCIPLINE_CODES } from '../server/utils/disciplines'
+
+const repoRoot = join(import.meta.dirname, '..')
+const SEEDED_TABLES = [
+  'organization', 'app_user', 'role', 'standard_discipline',
+  'app_setting', 'calendar_day', 'auditor_authorization',
+] as const
+const FIRST_RUN_AT = '2026-11-23T12:00:00.000Z'
+const SECOND_RUN_AT = '2026-11-24T12:00:00.000Z'
+
+type Row = Record<string, unknown>
+
+/** 全新内存库：跑完整条迁移链（含建约束的 0007）并开启外键，再写入第一遍种子 */
+function buildSeededDb() {
+  const sqlite = new Database(':memory:')
+  sqlite.pragma('foreign_keys = ON')
+  migrate(drizzle(sqlite), { migrationsFolder: join(repoRoot, 'server/db/migrations') })
+  const db = drizzle(sqlite, { schema })
+  const summary = seed(db, FIRST_RUN_AT)
+  return { sqlite, db, summary }
+}
+
+const rows = (sqlite: Database.Database, table: (typeof SEEDED_TABLES)[number]): Row[] =>
+  sqlite.prepare(`select * from ${table} order by id`).all() as Row[]
+
+const snapshot = (sqlite: Database.Database) =>
+  Object.fromEntries(SEEDED_TABLES.map((table) => [table, rows(sqlite, table)]))
+
+const isWeekend = (date: string) => {
+  const day = new Date(`${date}T00:00:00Z`).getUTCDay()
+  return day === 0 || day === 6
+}
+
+describe('种子数据（M0 工单 02）', () => {
+  it('连续执行两遍：不报错、无重复行、逐行一致（第二遍换了时间也不改写已有行）', () => {
+    const { sqlite, db, summary } = buildSeededDb()
+    const afterFirst = snapshot(sqlite)
+    const second = seed(db, SECOND_RUN_AT)
+    expect(snapshot(sqlite)).toEqual(afterFirst)
+    expect(second).toEqual(summary)
+  })
+
+  it('组织树：公司根节点加八个计划实证单位，编码唯一，单位全部挂在公司下', () => {
+    const { sqlite } = buildSeededDb()
+    const orgs = rows(sqlite, 'organization')
+    expect(orgs).toHaveLength(9)
+    expect(new Set(orgs.map((o) => o.code)).size).toBe(9)
+    const company = orgs.find((o) => o.kind === 'company')
+    expect(company?.parent_id).toBeNull()
+    const units = ['机务工程部', '飞机维修部', '飞行技术部', '飞行部', '运行控制中心', '网络保障部', '保卫部', '南京分公司']
+    expect(orgs.filter((o) => o.kind !== 'company')).toHaveLength(units.length)
+    for (const name of units) {
+      expect(orgs.find((o) => o.name === name)?.parent_id, name).toBe(company?.id)
+    }
+  })
+
+  it('审计员名册：22 人，姓名与岗位同符合性报告（CR）样例第 3 页；样例没有等级与部门，等级留空、统一挂公司', () => {
+    const { sqlite } = buildSeededDb()
+    const company = rows(sqlite, 'organization').find((o) => o.kind === 'company')
+    const users = rows(sqlite, 'app_user')
+    const auditors = users.filter((u) => u.account !== 'admin')
+    expect(users).toHaveLength(23)
+    expect(new Set(users.map((u) => u.account)).size).toBe(23)
+    expect(auditors.map((u) => u.display_name)).toEqual([
+      '于晓晨', '何佳', '何羿', '史国向', '周昊阳', '张志明', '张远逸', '曹俊颖',
+      '李国珍', '李文彬', '李晓春', '王晶晶', '王珊华', '王璐', '王鑫', '王鸿威',
+      '茹金', '薛晓青', '郭华', '郭磊', '陈文轩', '黄皝',
+    ])
+    for (const u of auditors) {
+      expect(u.job_title, String(u.display_name)).toBeTruthy()
+      expect(u.auditor_grade, String(u.display_name)).toBeNull()
+      expect(u.organization_id, String(u.display_name)).toBe(company?.id)
+    }
+    // 样例原文抽查（岗位与检查单范围），防止抄录走样
+    const byName = Object.fromEntries(SEED_AUDITORS.map((a) => [a.name, a]))
+    expect(byName['张志明']).toMatchObject({ jobTitle: '内审员', checklists: ['GRH2', 'GRH3', 'GRH4', 'ORG1', 'ORG2', 'ORG3', 'ORG4'] })
+    expect(byName['张远逸']).toMatchObject({ jobTitle: '飞行员', checklists: ['FLT3', 'GRH4'] })
+    expect(byName['李晓春']).toMatchObject({ jobTitle: '副经理', checklists: ['FLT2'] })
+    expect(byName['王鸿威']).toMatchObject({ jobTitle: '机长/内审员', checklists: ['FLT1', 'FLT4'] })
+    expect(byName['陈文轩']).toMatchObject({ jobTitle: '内审员', checklists: ['DSP1', 'DSP2', 'DSP3', 'DSP4', 'GRH4', 'ORG1'] })
+    expect(byName['黄皝']).toMatchObject({ jobTitle: '内审员', checklists: ['MNT1', 'MNT2', 'MNT3'] })
+  })
+
+  it('专业授权：按整专业折算，一人一专业一行，不重复，无客舱授权', () => {
+    const { sqlite, summary } = buildSeededDb()
+    const accountOf = new Map(rows(sqlite, 'app_user').map((u) => [u.id, u.account]))
+    const auths = rows(sqlite, 'auditor_authorization')
+    const actual = auths.map((r) => `${accountOf.get(r.user_id)}|${r.discipline_code}`).sort()
+    // 期望值按样例逐人折算：检查单范围去掉子部分号后去重
+    const expected = SEED_AUDITORS.flatMap((a) => a.checklists.map((c) => c.replace(/\d+$/, '')).filter((d, i, all) => all.indexOf(d) === i).map((d) => `${a.account}|${d}`)).sort()
+    expect(actual).toEqual(expected)
+    expect(new Set(actual).size).toBe(actual.length)
+    // 22 人合计 27 条：18 人单专业，张志明/张远逸/李国珍各 2 个专业，陈文轩 3 个专业
+    expect(auths).toHaveLength(27)
+    expect(summary.authorizations).toBe(27)
+    expect(actual).toContain('chenwenxuan|DSP')
+    expect(actual).toContain('chenwenxuan|GRH')
+    expect(actual).toContain('zhangzhiming|ORG')
+    expect(actual).not.toContain('zhangzhiming|GRH4') // 整专业口径：不落到子部分
+    expect(auths.some((r) => r.discipline_code === 'CAB')).toBe(false)
+    expect(auths.every((r) => r.status === 'active' && r.valid_until >= r.valid_from && r.basis && r.granted_by)).toBe(true)
+  })
+
+  it('专业字典：八码齐全，客舱标记不适用，其余适用', () => {
+    const { sqlite } = buildSeededDb()
+    const disciplines = rows(sqlite, 'standard_discipline')
+    expect(disciplines.map((d) => d.code).sort()).toEqual([...DISCIPLINE_CODES].sort())
+    expect(disciplines.map((d) => d.code).filter((c) => c === 'CAB')).toEqual(['CAB'])
+    expect(disciplines.find((d) => d.code === 'CAB')?.not_applicable).toBe(1)
+    expect(disciplines.filter((d) => d.code !== 'CAB').every((d) => d.not_applicable === 0)).toBe(true)
+  })
+
+  it('业务角色：需求说明书 4.1 节十类，编码唯一', () => {
+    const { sqlite } = buildSeededDb()
+    const roles = rows(sqlite, 'role')
+    expect(roles.map((r) => r.name)).toEqual([
+      '质量审计管理人员', '计划编制人员', '审批人员', '审计组长', '审计员',
+      '被审计单位授权签认人员', '整改责任人', '验证人员', '管理层 / 查询人员', '系统管理员',
+    ])
+    expect(new Set(roles.map((r) => r.code)).size).toBe(SEED_ROLES.length)
+    expect(roles.every((r) => r.status === 'active')).toBe(true)
+  })
+
+  it('七类配置：键名与规格登记一致，各只有一个当前生效版本（修订号 1）', () => {
+    const { sqlite } = buildSeededDb()
+    const settings = rows(sqlite, 'app_setting')
+    expect([...new Set(settings.map((s) => s.code))].sort()).toEqual([...SEED_SETTING_CODES].sort())
+    expect(SEED_SETTING_CODES).toHaveLength(7)
+    for (const code of SEED_SETTING_CODES) {
+      const active = settings.filter((s) => s.code === code && s.status === 'active')
+      expect(active, code).toHaveLength(1)
+      expect(active[0]?.revision_no, code).toBe(1)
+      expect(active[0]?.effective_at, code).toBe('2026-01-01')
+    }
+  })
+
+  it('配置演示默认值：风险矩阵四级区间、十个工作日、频次三档间隔', () => {
+    const { sqlite } = buildSeededDb()
+    const valueOf = (code: string) =>
+      JSON.parse(String(rows(sqlite, 'app_setting').find((s) => s.code === code && s.status === 'active')?.value_json))
+    const matrix = valueOf('risk_matrix')
+    expect(matrix.axes).toEqual({ severity: { min: 1, max: 5 }, likelihood: { min: 1, max: 5 } })
+    expect(matrix.levels.map((l: { level: number; min: number; max: number; color: string }) => [l.level, l.min, l.max, l.color])).toEqual([
+      [1, 1, 3, 'green'], [2, 4, 12, 'yellow'], [3, 15, 16, 'orange'], [4, 20, 25, 'red'],
+    ])
+    expect(valueOf('deadline_rule').defaultWorkdays).toBe(10)
+    expect(valueOf('audit_frequency').tiers.map((t: { intervalMonths: number }) => t.intervalMonths)).toEqual([12, 24, 36])
+    expect(Object.keys(valueOf('notification_thresholds')).length).toBeGreaterThan(0)
+    expect(valueOf('numbering').pattern).toContain('{TYPE}')
+    expect(valueOf('calendar').year).toBe(2026)
+    expect(valueOf('company_profile').nameZh).toBe('中国邮政航空有限责任公司')
+  })
+
+  it('2026 年日历：只记例外日——工作日放假记休息、周末补班记上班', () => {
+    const { sqlite } = buildSeededDb()
+    const calendarSetting = rows(sqlite, 'app_setting').find((s) => s.code === 'calendar' && s.status === 'active')
+    const days = rows(sqlite, 'calendar_day')
+    const byDate = Object.fromEntries(days.map((d) => [d.calendar_date, d.is_workday]))
+    // 期望值按国务院办公厅 2026 年节假日安排逐日列出（周末的放假日期不另记）
+    expect(Object.entries(byDate).sort()).toEqual([
+      ['2026-01-01', 0], ['2026-01-02', 0], ['2026-01-04', 1],
+      ['2026-02-14', 1], ['2026-02-16', 0], ['2026-02-17', 0], ['2026-02-18', 0], ['2026-02-19', 0], ['2026-02-20', 0],
+      ['2026-02-23', 0], ['2026-02-28', 1],
+      ['2026-04-06', 0],
+      ['2026-05-01', 0], ['2026-05-04', 0], ['2026-05-05', 0], ['2026-05-09', 1],
+      ['2026-06-19', 0],
+      ['2026-09-20', 1], ['2026-09-25', 0],
+      ['2026-10-01', 0], ['2026-10-02', 0], ['2026-10-05', 0], ['2026-10-06', 0], ['2026-10-07', 0], ['2026-10-10', 1],
+    ])
+    expect(days).toHaveLength(calendarExceptions2026().length)
+    for (const d of days) {
+      const date = String(d.calendar_date)
+      expect(date.startsWith('2026-'), date).toBe(true)
+      // 例外日必须真是例外：休息日落在周一至周五，补班日落在周六周日
+      expect(d.is_workday, date).toBe(isWeekend(date) ? 1 : 0)
+      expect(d.reason, date).toBeTruthy()
+      expect(d.setting_id, date).toBe(calendarSetting?.id)
+    }
+  })
+
+  it('外键完整，无悬空引用', () => {
+    const { sqlite } = buildSeededDb()
+    expect(sqlite.pragma('foreign_key_check')).toEqual([])
+  })
+
+  it('命令行入口的目标库只认显式给出的地址，不默认指向开发库', () => {
+    expect(() => requireTargetUrl(undefined)).toThrow(/DATABASE_URL/)
+    expect(() => requireTargetUrl('')).toThrow(/DATABASE_URL/)
+    expect(requireTargetUrl(':memory:')).toBe(':memory:')
+  })
+})
