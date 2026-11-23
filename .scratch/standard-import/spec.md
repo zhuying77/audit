@@ -12,7 +12,7 @@ Status: ready-for-agent
 
 ## Solution
 
-五阶段受控导入管线：受控导入 → 结构解析 → 解析预览 → 人工校核 → 发布入库。Word 主路径采用 OOXML（Office 开放 XML）表格规则的确定性代码解析（无 AI（人工智能）），PDF（便携文档格式）辅路径只做条款号交叉校验。演示闭环：上传 `ism-org-en.docx` → 解析（77 条款）→ 预览 → 校核 → 发布入库 → 条款库查询 + 按子部分自动组标准检查单 → 重复导入出差异报告。
+五阶段受控导入管线：受控导入 → 结构解析 → 解析预览 → 人工校核 → 发布入库。Word 主路径采用 OOXML（Office 开放 XML（可扩展标记语言））表格规则的确定性代码解析（无 AI（人工智能）），PDF（便携文档格式）辅路径只做条款号交叉校验。演示闭环：上传 `ism-org-en.docx` → 解析（77 条款）→ 预览 → 校核 → 发布入库 → 条款库查询 + 按子部分自动组标准检查单 → 重复导入出差异报告。
 
 ## User Stories
 
@@ -41,8 +41,8 @@ Status: ready-for-agent
 
 ## Implementation Decisions
 
-- 技术栈：Nuxt + Element Plus + SQLite（嵌入式单文件数据库）+ Drizzle（ADR-0001 与 ADR-0002，架构决策记录）；本功能为首个实施功能，含项目脚手架初始化（T0 单独工单）。
-- 解析器（Node 端）：JSZip 解压 + fast-xml-parser 按 XML（可扩展标记语言）树遍历 OOXML（Office 开放 XML）表格（与设计文档第 3 节选型一致；2026-11-23 纠正：T1 首版曾偏离该选型改用正则切表，会把主表内嵌的小表误切为顶层表并在主表末尾有内容时丢数据）。对拍基准 `tools/spike_parse_org.py` 与 `.scratch/spike-org-result.json`（Python 基准用正则切分，只作对拍用，不代表真实结构）。
+- 技术栈：Nuxt + Element Plus + SQLite（嵌入式单文件数据库）+ Drizzle（依据 ADR-0001（架构决策记录第 1 号）与 ADR-0002（架构决策记录第 2 号））；本功能为首个实施功能，含项目脚手架初始化（T0 单独工单）。
+- 解析器（Node 端）：JSZip 解压 + fast-xml-parser 按 XML（可扩展标记语言）树遍历 OOXML（Office 开放 XML（可扩展标记语言））表格（与设计文档第 3 节选型一致；2026-11-23 纠正：T1 首版曾偏离该选型改用正则切表，会把主表内嵌的小表误切为顶层表并在主表末尾有内容时丢数据）。对拍基准 `tools/spike_parse_org.py` 与 `.scratch/spike-org-result.json`（Python 基准用正则切分，只作对拍用，不代表真实结构）。
 - 解析目标 = 九字段审计项结构（spike 原型产出的 JSON（JavaScript 对象表示法）形状）：
   - 顶层：discipline（专业）、subsection（子部分）、code（条款号）、text（正文）、nature（S 强制/RP 建议）、markers（标记数组）、actions（审计行动数组）、guidance（指导材料整段文本）、maturity（可空）。
   - maturity：desired（期望结果）、suitability（适用性考虑）、tiers[]（档名 + items[]{seq: C 序号, text}）。
@@ -63,7 +63,7 @@ Status: ready-for-agent
 ## Testing Decisions
 
 - 唯一自动化测试接缝 = 导入服务边界（用户已确认，2026-11-22）：
-  1. 解析器纯函数层：金样本测试用真实 ORG（组织）分册，断言四个数字（条款 77、完整率 100%、残余 0、附件 0）与抽查条款字段值（ORG 1.1.1 全字段、1.1.2 无判据变体、2.1.1 十四条判据档位分布、3.3.1 私有区符号行）；并与 spike（原型验证）基准 JSON（JavaScript 对象表示法）全量对拍。
+  1. 解析器纯函数层：金样本测试用真实 ORG（组织）分册，断言四个数字（条款 77、完整率 100%、残余 0、附件 0）与抽查条款字段值（ORG（组织）1.1.1 全字段、1.1.2 无判据变体、2.1.1 十四条判据档位分布、3.3.1 私有区符号行）；并与 spike（原型验证）基准 JSON（JavaScript 对象表示法）全量对拍。
   2. 构造样本测试：小 docx 覆盖规则分支（五选一行数异常、无判据条款、判据表格数异常、多格异常行进残余）。
   3. API（应用程序接口）端到端层：上传→批次→预览→校核→发布→查询全链 HTTP（超文本传输协议）测试，验证事务写入与唯一键拦截。
 - 好测试只断言外部行为（输出结构与数字），不断言内部实现细节。
