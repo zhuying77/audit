@@ -3,11 +3,11 @@
 status: RUNNING
 milestone: M0（分支 feat/foundation-m0）
 current: 工单 02-seed-data（幂等种子数据）——**由窗口#1 继续执行**（23:30 收回锁，原因见日志）。工单 01 已关票（`Status: done`，提交 56b6866）
-breakpoint: 尚未开工，没有做到一半的实施步骤。顺序：①首次固化检查（运行手册 → `docs/agents/autopilot.md`、`AGENTS.md` 挂入口、`triage-labels.md` 补 `done`、`deferred.md` 入库）→ 验证 → 提交；②工单 02：读 `.scratch/foundation-m0/issues/02-seed-data.md` 与 `.scratch/foundation-m0/spec.md`，再按票内引用找原始依据（22 人名册在 CR（符合性报告）样例 `materials/sample/` 第 3 页；角色见需求说明书 4.1 节）→ 实施→验证→提交→code-review（代码评审技能）R01 起，连续两轮通过后关票
+breakpoint: 尚未开工，没有做到一半的实施步骤。首次固化检查**已完成**（`docs/agents/autopilot.md` 由设计会话落盘、`AGENTS.md` 入口行、`triage-labels.md` 补 `done`、手册升 v0.2；提交 cadd7a6 与其后的一笔收尾）。下一步——工单 02：读 `.scratch/foundation-m0/issues/02-seed-data.md` 与 `.scratch/foundation-m0/spec.md`，再按票内引用找原始依据（22 人名册在 CR（符合性报告）样例 `materials/sample/` 第 3 页；角色见需求说明书 4.1 节）→ 实施→验证→提交→code-review（代码评审技能）R01 起，连续两轮通过后关票
 
 lock:
   holder: sess_8830063b-6b7a-4332-bdf6-da5fe38a8f85（窗口#1，2026-11-23 23:30 收回）
-  heartbeat: 2026-11-23 23:30:30
+  heartbeat: 2026-11-23 23:38:00
 
 > **给窗口#2（`sess_13c5cfb7`）：立即停手退出，不要改仓库。** 你 23:23 读完文件后停在工具调用的权限批准上、一直没认领锁；看门狗 23:27 推窗口#1 继续，窗口#1 已收回锁并接手工单 02。你恢复后想改本文件时会遇到「文件已被修改」，以本段为准——只回复一句确认，不调用其他工具。
 
@@ -28,13 +28,14 @@ lock:
 
 ## 交接要点（任何接续窗口开工前读）
 
-1. **首次固化检查**（运行手册执行循环第 7 步）：首次交接已完成而 `docs/agents/autopilot.md` 仍不存在 → 由当前持锁窗口把 `.scratch/autopilot/runbook.md` 整理固化过去，并在 `AGENTS.md`「开发阶段入口」节挂一行入口，提交落库。同一提交顺手处理两件小事：①`docs/agents/triage-labels.md` 补关闭态 `done`（已关票）——工单 01 已按运行手册用了它，但词表里没有；②把 `.scratch/autopilot/deferred.md` 纳入版本管理（`state.md` 保持不入库）。依据见 `deferred.md` 第 2、3 条。
+1. **首次固化检查**（运行手册执行循环第 7 步）：**已于 2026-11-23 23:33—23:40 完成**——`docs/agents/autopilot.md`（设计会话落盘的协议摘要，`cadd7a6`）、`AGENTS.md`「开发阶段入口」入口行与状态词说明、`docs/agents/triage-labels.md` 补关闭态 `done`、运行手册升 v0.2（回写首日教训）。**运行手册 `.scratch/autopilot/runbook.md` 是唯一权威版本**；`state.md` 自 `cadd7a6` 起已入库，每个单元提交时把它的改动一并提交。
 2. **并发防线**：旧会话 `sess_0611b90f` 已两次确认停手（窗口#1 与设计会话各发过一次通知）。若发现工作树有非本窗口的改动，先查 `C:\Users\HUAWEI\.zcode\v2\logs\<当天日期>.log` 里各会话的「provider runtime headers 请求」，确认对方停手再动文件，**不要并行改同一批文件、不要并行跑评审**。设计会话（`sess_d5259599`，兼看门狗）可能向窗口排队发「接管继续」类消息——收到时先看 `lock.holder`，不是自己就立即停手退出。
 3. **已知限制**：开发库 `data/audit.db` 非经迁移链建立（无 `__drizzle_migrations` 账本），`npm run db:migrate` 在其副本上会从 0000 重放并与既有表冲突——由票 04 承接；日常验证只用内存库或副本。
 4. **验证基线**（窗口#1 于 56b6866 实测）：`npm run typecheck` 退出码 0；`npm run test` 7 个文件 114 项全过。票 02 完成后测试数应只增不减。
 
 ## 日志（倒序追加，一行一事）
 
+- 2026-11-23 23:38 固化收尾（窗口#1）：设计会话 23:33 落盘 `docs/agents/autopilot.md` 并提交 cadd7a6（含窗口#1 挂的 `AGENTS.md` 入口行与三件套）。窗口#1 改正了自己先前写在 runbook 顶部的错误说明（以 runbook 为唯一权威版本），把手册升 v0.2 回写首日三条教训与现行看门狗参数，补提交 `triage-labels.md` 的 `done`。记账见 `deferred.md`（共 4 条）
 - 2026-11-23 23:30 窗口#1 收回锁并继续。原因：窗口#2（`sess_13c5cfb7`）23:23 读完四份文件后停在工具调用的权限批准上，7 分钟未认领锁；看门狗 23:27 推窗口#1「继续执行」。处置：锁改回窗口#1，在本文件顶部与给窗口#2 的排队消息中写明其立即停手。教训：认领锁只用读写文件工具完成，不要在认领前跑需要批准的命令（取时间可看会话列表返回的更新时间）
 - 2026-11-23 23:23 窗口#1 关票并交接：工单 01 置 `Status: done`、补 CLI（命令行界面）括注、追加关票记录（提交 56b6866）。提交前实测 typecheck（类型检查）退出码 0、测试 7 个文件 114 项全过、`data/audit.db` 与 `data/uploads` 修改时间未变。下一单元 = 工单 02。记账见 `deferred.md`（共 3 条，待用户裁定）
 - 2026-11-23 23:12 窗口#1 独立复核当前提交 5468a30：typecheck 退出码 0；测试 114 项全过。另：设计会话亦向旧会话发了正式停手通知，旧会话已确认不再改仓库
