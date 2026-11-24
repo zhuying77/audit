@@ -419,7 +419,7 @@ export function seed(db: Db, now: string = new Date().toISOString()): SeedSummar
  *  还要求显式给出 SEED_ALLOW_REAL_DATA=1（须经用户确认确属有意给开发库装演示数据时才设），否则同样不动任何库。
  *  判定与另外三个入口（账本基线化、受控升级、标准迁移命令）共用一份，见 target-guard.ts */
 export function requireTargetUrl(databaseUrl: string | undefined, allowRealData: string | undefined): string {
-  return requireGuardedTarget(databaseUrl, allowRealData, {
+  return requireGuardedTarget(databaseUrl, allowRealData === '1', {
     name: '种子脚本',
     allowEnvName: 'SEED_ALLOW_REAL_DATA',
     purpose: '确属有意给开发库装演示数据',

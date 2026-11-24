@@ -1,11 +1,12 @@
 // 开发库受控升级（里程碑 0 工单 04）。
 // 用法：DATABASE_URL=<目标库> npm run db:upgrade；目标正是开发库 data/audit.db 时还须另设 UPGRADE_ALLOW_REAL_DATA=1
 //（与种子脚本的 SEED_ALLOW_REAL_DATA 同一口径；须经用户确认后才设置）。两者缺一就不动任何库。
-// 步骤：① 只读判定（结构证据与账本）→ ② 备份（主文件、预写日志、共享内存三个文件复制到带时间戳的目录，附清单）
-//       → ③ 一个事务内：基线化 → 应用尚未应用的迁移 → 提交前校验 → ④ 打印迁移前后的表数与各表行数。
+// 步骤：① 判定（结构证据与账本；在临时副本上做，目标库本身不被打开）→ ② 备份（主文件、预写日志、共享内存三个文件
+//       复制到带时间戳的目录，附清单）→ ③ 读写打开目标库，一个事务内：基线化 → 应用尚未应用的迁移 → 提交前校验
+//       → ④ 打印迁移前后的表数与各表行数。
 // 任何一步失败都整体回滚，目标库仍是升级前的内容；需要回到升级前时用备份目录。
-// 库已是最新时什么都不改，但照样做一遍检查（结构、外键、完整性、账本）并打印结果，有问题以退出码 1 结束——
-// 所以它可以当「复核」用：标准命令跑完之后再跑一次本载体。
+// 库已是最新时目标库全程不被打开——一族文件的大小与修改时间都不变——但照样做一遍检查（结构、外键、完整性、账本）
+// 并打印结果，有问题以退出码 1 结束——所以它可以当「复核」用：标准命令跑完之后再跑一次本载体。
 //
 // 与标准命令 npm run db:migrate 的分工：工单 05 修好迁移文件之后，标准命令对带数据的库也能走通（外键保持开启），
 // 日常迁移用它即可。本载体多出四样，给不能出错的库用：
@@ -25,6 +26,7 @@ import { basename, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import Database from 'better-sqlite3'
 import {
+  DB_FILE_SUFFIXES,
   LEDGER_TABLE,
   BaselineRefused,
   buildChainSteps,
@@ -34,6 +36,7 @@ import {
   readLedger,
   readMigrationChain,
   structureShape,
+  withJudgementCopy,
   writeLedger,
 } from './baseline'
 import type { BaselinePlan, ChainMigration, ChainStep, LedgerStatus } from './baseline'
@@ -100,13 +103,11 @@ export const defaultBackupRoot = (): string => join(import.meta.dirname, '..', '
 const pad = (n: number): string => String(n).padStart(2, '0')
 const sha256 = (data: Buffer): string => createHash('sha256').update(data).digest('hex')
 
-/** 数据库一族文件的后缀：主文件、预写日志、共享内存 */
-const DB_FILE_SUFFIXES = ['', '-wal', '-shm']
-
 /** 备份：把目标库一族文件复制到「备份根目录/库名-时间戳」。只复制目标库旁边当时存在的文件，不打开任何库。
  *  只复制主文件会漏掉还没写回主文件的内容，所以预写日志与共享内存文件一并复制。
  *  复制前后比对源文件的大小与修改时间、再比对源与副本的内容散列，任何一项对不上就报错（此时目标库尚未改动） */
-export function backupDatabaseFiles(target: string, root: string, now = new Date()): { dir: string; files: string[] } {
+export function backupDatabaseFiles(target: string, root: string): { dir: string; files: string[] } {
+  const now = new Date()
   const name = basename(target)
   const dir = join(resolve(root), `${name.replace(/\.[^.]+$/, '')}-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}-${String(now.getMilliseconds()).padStart(3, '0')}`)
   if (existsSync(dir)) throw new UpgradeError(`备份目录已存在：${dir}`, 'failed')
@@ -254,12 +255,36 @@ function verifyExistingData(sqlite: Database.Database, before: Map<string, Table
   return existing
 }
 
-/** 升级一个库：判定 → 备份 → 一个事务内基线化、应用未应用的迁移、提交前校验。
- *  结构判不出、目标库不存在、目标是开发库而未经确认时抛 UpgradeError（kind＝refused），此时没有改动任何东西。
- *  库已是最新时什么都不改，只做一遍检查；检查发现问题抛 UpgradeError（kind＝unhealthy），同样没有改动任何东西 */
+/** 判定阶段的结论：库已是最新（报告已备好，目标库不必再打开），或有事可做（带上方案、升级前的表清单与取样） */
+type Judgement =
+  | { kind: 'up-to-date'; report: Omit<UpgradeReport, 'target'> }
+  | { kind: 'pending'; plan: BaselinePlan; tablesBefore: string[]; before: Map<string, TableSnapshot> }
+
+/** 判定（在副本的连接上跑，全是读操作）：目标库停在哪一步、账本是什么状态。已是最新就把检查做完、报告备好。
+ *  结构判不出时抛 BaselineRefused，由 upgradeDatabase 换成 UpgradeError（kind＝refused） */
+function judge(sqlite: Database.Database, chain: ChainMigration[], steps: ChainStep[], migrationsFolder: string): Judgement {
+  const plan = planBaseline(sqlite, migrationsFolder)
+  const tablesBefore = businessTables(sqlite)
+  const base = { step: plan.step, ledgerStatus: plan.ledgerStatus, ledgerRowsBefore: plan.ledgerBefore.length, ledgerDrifted: plan.drifted }
+  if (plan.pending.length === 0 && plan.ledgerStatus === 'match') {
+    // 已是最新：不动库，但把检查做完——标准命令迁移过的库正是靠这一步补上提交时没做的外键把关
+    checkHealth(sqlite, chain, steps, 'unhealthy')
+    return {
+      kind: 'up-to-date',
+      report: { ...base, status: 'up-to-date', ledgerRewritten: false, applied: [], backup: null, tablesBefore, tablesAfter: tablesBefore, existing: [] },
+    }
+  }
+  return { kind: 'pending', plan, tablesBefore, before: snapshotTables(sqlite) }
+}
+
+/** 升级一个库：判定 → 备份 → 读写打开，一个事务内基线化、应用未应用的迁移、提交前校验。
+ *  判定阶段只在副本上打开目标库（见 baseline.ts 的 withJudgementCopy）：目标库不存在、目标是开发库而未经确认、
+ *  结构判不出、复制期间目标库文件在变，都抛 UpgradeError（kind＝refused）；库已是最新时返回 status＝up-to-date。
+ *  这两种情况目标库全程不被打开。
+ *  库已是最新时照样做一遍检查；检查发现问题抛 UpgradeError（kind＝unhealthy），同样没有改动任何东西 */
 export function upgradeDatabase(url: string, options: UpgradeOptions): UpgradeReport {
   try {
-    requireTargetUrl(url, options.allowRealData ? '1' : undefined, UPGRADE_TOOL)
+    requireTargetUrl(url, options.allowRealData ?? false, UPGRADE_TOOL)
   } catch (error) {
     if (error instanceof TargetRefused) throw new UpgradeError(error.message, 'refused')
     throw error
@@ -267,28 +292,23 @@ export function upgradeDatabase(url: string, options: UpgradeOptions): UpgradeRe
   const target = resolve(url)
   if (!existsSync(target)) throw new UpgradeError(`目标库不存在：${target}（本工具不新建数据库）`, 'refused')
   const migrationsFolder = options.migrationsFolder ?? join(import.meta.dirname, 'migrations')
+  const chain = readMigrationChain(migrationsFolder)
+  const steps = buildChainSteps(chain)
+  let judged: Judgement
+  try {
+    judged = withJudgementCopy(target, (copy) => judge(copy, chain, steps, migrationsFolder))
+  } catch (error) {
+    if (error instanceof BaselineRefused) throw new UpgradeError(error.message, 'refused')
+    throw error
+  }
+  if (judged.kind === 'up-to-date') return { ...judged.report, target }
+
+  // 有事可做。判定与取样来自刚才那份副本：副本与写入之间库若被别的进程改过，提交前校验（结构、账本、存量数据按升级前
+  // 的列逐行比对）会不过而整体回滚
+  const backup = backupDatabaseFiles(target, options.backupRoot)
   const sqlite = new Database(target, { fileMustExist: true })
   try {
-    const chain = readMigrationChain(migrationsFolder)
-    const steps = buildChainSteps(chain)
-    let plan: BaselinePlan
-    try {
-      plan = planBaseline(sqlite, migrationsFolder)
-    } catch (error) {
-      if (error instanceof BaselineRefused) throw new UpgradeError(error.message, 'refused')
-      throw error
-    }
-    const tablesBefore = businessTables(sqlite)
-    const base = {
-      target, step: plan.step, ledgerStatus: plan.ledgerStatus, ledgerRowsBefore: plan.ledgerBefore.length, ledgerDrifted: plan.drifted,
-    }
-    if (plan.pending.length === 0 && plan.ledgerStatus === 'match') {
-      // 已是最新：不动库，但把检查做完——标准命令迁移过的库正是靠这一步补上提交时没做的外键把关
-      checkHealth(sqlite, chain, steps, 'unhealthy')
-      return { ...base, status: 'up-to-date', ledgerRewritten: false, applied: [], backup: null, tablesBefore, tablesAfter: tablesBefore, existing: [] }
-    }
-    const before = snapshotTables(sqlite)
-    const backup = backupDatabaseFiles(target, options.backupRoot)
+    const { plan, tablesBefore, before } = judged
     let existing: UpgradeReport['existing']
     try {
       existing = sqlite.transaction(() => {
@@ -305,7 +325,11 @@ export function upgradeDatabase(url: string, options: UpgradeOptions): UpgradeRe
       throw new UpgradeError(`${reason}。升级前的备份在 ${backup.dir}（目标库已回滚，通常用不到它）`, 'failed')
     }
     return {
-      ...base,
+      target,
+      step: plan.step,
+      ledgerStatus: plan.ledgerStatus,
+      ledgerRowsBefore: plan.ledgerBefore.length,
+      ledgerDrifted: plan.drifted,
       status: 'upgraded',
       ledgerRewritten: plan.ledgerStatus !== 'match',
       applied: plan.pending,
@@ -365,17 +389,9 @@ export function formatReport(report: UpgradeReport): string[] {
 /** 命令行入口（npm run db:upgrade）：前置条件不满足时只打印原因并以退出码 2 结束，不动任何库；
  *  升级失败（已回滚）与「已是最新但检查发现问题」都以退出码 1 结束 */
 function main(): void {
-  let url: string
-  let allowRealData = false
+  const allowRealData = process.env[UPGRADE_ALLOW_REAL_DATA] === '1'
   try {
-    url = requireTargetUrl(process.env.DATABASE_URL, process.env[UPGRADE_ALLOW_REAL_DATA], UPGRADE_TOOL)
-    allowRealData = process.env[UPGRADE_ALLOW_REAL_DATA] === '1'
-  } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error))
-    process.exitCode = 2
-    return
-  }
-  try {
+    const url = requireTargetUrl(process.env.DATABASE_URL, allowRealData, UPGRADE_TOOL)
     const report = upgradeDatabase(url, {
       backupRoot: process.env[UPGRADE_BACKUP_DIR] || defaultBackupRoot(),
       allowRealData,
@@ -386,7 +402,7 @@ function main(): void {
     else if (report.status === 'upgraded') console.log('账本已补齐，没有需要应用的迁移。')
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error))
-    process.exitCode = error instanceof UpgradeError && error.kind === 'refused' ? 2 : 1
+    process.exitCode = error instanceof TargetRefused || (error instanceof UpgradeError && error.kind === 'refused') ? 2 : 1
   }
 }
 

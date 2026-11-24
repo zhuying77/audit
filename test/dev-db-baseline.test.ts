@@ -8,7 +8,10 @@
 // 与直接查账本表的语句，参照物是迁移器（公开入口 migrate）在空库上跑完整条迁移链的产物。
 // 临时目录、真实数据守卫、子进程、参照物等脚手架在 test/helpers/db-test-kit.ts，与 test/migrate-command.test.ts 共用。
 // 带数据的库经迁移器本体、经标准命令走完整条迁移链的测试在 test/migrate-command.test.ts（里程碑 0 工单 05）。
+// 目标库防护的判定（server/db/target-guard.ts，四个入口共用）在这里测：地址先规范化再判定，开发库的各种写法都拦得住。
+// 升级载体与基线化命令行入口的判定阶段只在临时副本上打开目标库：在「带着预写日志」的库上断言一族文件的大小与修改时间不变。
 import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import Database from 'better-sqlite3'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
@@ -27,9 +30,11 @@ import {
   structureShape,
 } from '../server/db/baseline'
 import type { StructureShape } from '../server/db/baseline'
+import { requireTargetUrl as requireSeedTarget } from '../server/db/seed'
+import { isRealDataDbPath, requireTargetUrl } from '../server/db/target-guard'
 import { UpgradeError, defaultBackupRoot, formatReport, tableDigest, upgradeDatabase } from '../server/db/upgrade'
-import { requireTargetUrl } from '../server/db/target-guard'
 import {
+  DEV_STEP_TAG,
   applyChainUpTo,
   businessTables,
   closeReferences,
@@ -53,8 +58,6 @@ import {
 import type { View } from './helpers/db-test-kit'
 
 const MIGRATIONS = join(repoRoot, 'server/db/migrations')
-/** 开发库停在的迁移（2026-11-24 在副本上实测：账本六行，结构是 0000—0005 应用完的样子） */
-const DEV_STEP_TAG = '0005_sudden_pestilence'
 /** 「只复制主文件」的副本停在的迁移：主文件是上次检查点时的状态，其后的变化只在预写日志里 */
 const CHECKPOINT_STEP_TAG = '0004_flawless_rocket_raccoon'
 
@@ -121,29 +124,61 @@ function buildDevDb(path: string, upTo = devStep): void {
   })
 }
 
-/** 仿照真实开发库的来历造一对副本：主文件停在较早的一步（上次检查点时的状态），其后的变化只写进了预写日志。
- *  主文件加预写日志一起复制＝开发库的当前状态；只复制主文件＝上次检查点时的旧状态 */
-function buildCheckpointedPair(slug: string): { withWal: string; mainOnly: string } {
+/** 仿开发库的来历：检查点之前建到迁移 0004 并写入数据；检查点之后只进预写日志的变化是再应用一个迁移到开发库停在的
+ *  那一步，并把解析结果改成「已确认」 */
+const DEV_ORIGIN: FamilyPhases = {
+  before: (sqlite: Database.Database) => {
+    applyChainUpTo(sqlite, chain, stepAfter(chain, CHECKPOINT_STEP_TAG))
+    seedDevData(sqlite)
+  },
+  after: (sqlite: Database.Database) => {
+    applyChainUpTo(sqlite, chain, devStep)
+    sqlite.prepare("update import_item_result set review_status = 'confirmed'").run()
+  },
+}
+
+/** 一组带预写日志的副本是怎么来的：before＝检查点之前做的事，after＝检查点之后只进预写日志的变化 */
+type FamilyPhases = { before: (sqlite: Database.Database) => void; after: (sqlite: Database.Database) => void }
+
+/** 仿照真实开发库的来历造一对副本：主文件停在较早的状态（上次检查点时的样子），其后的变化只写进了预写日志。
+ *  主文件加预写日志、共享内存一起复制＝当前状态（withWal）；只复制主文件＝上次检查点时的旧状态（mainOnly） */
+function buildCheckpointedPair(slug: string, phases: FamilyPhases = DEV_ORIGIN): { withWal: string; mainOnly: string } {
   const dir = workDir(slug)
   const source = join(dir, 'source.db')
   const sqlite = new Database(source)
   try {
     sqlite.pragma('journal_mode = WAL')
-    applyChainUpTo(sqlite, chain, stepAfter(chain, CHECKPOINT_STEP_TAG))
-    seedDevData(sqlite)
+    phases.before(sqlite)
     sqlite.pragma('wal_checkpoint(TRUNCATE)')
-    // 检查点之后的变化只进预写日志：再应用一个迁移，并把解析结果改成「已确认」
-    applyChainUpTo(sqlite, chain, devStep)
-    sqlite.prepare("update import_item_result set review_status = 'confirmed'").run()
+    // 检查点之后的变化只进预写日志
+    phases.after(sqlite)
     expect(statSync(`${source}-wal`).size, '预写日志里应有还没写回主文件的内容').toBeGreaterThan(0)
     for (const name of ['with-wal', 'main-only']) mkdirSync(join(dir, name))
-    copyFileSync(source, join(dir, 'with-wal', 'dev-copy.db'))
-    copyFileSync(`${source}-wal`, join(dir, 'with-wal', 'dev-copy.db-wal'))
+    // 开发库现状是三个文件齐全：主文件、预写日志、共享内存
+    for (const suffix of ['', '-wal', '-shm']) copyFileSync(`${source}${suffix}`, join(dir, 'with-wal', `dev-copy.db${suffix}`))
     copyFileSync(source, join(dir, 'main-only', 'dev-copy.db'))
   } finally {
     sqlite.close()
   }
   return { withWal: join(dir, 'with-wal', 'dev-copy.db'), mainOnly: join(dir, 'main-only', 'dev-copy.db') }
+}
+
+/** 造一个仿开发库的文件库，返回库路径与专属备份根目录 */
+const devFile = (slug: string): { path: string; backupRoot: string } => {
+  const dir = workDir(slug)
+  const path = join(dir, 'dev.db')
+  buildDevDb(path)
+  return { path, backupRoot: join(dir, 'backups') }
+}
+
+/** 「已升到链尾」的来历：先在迁移 0005 写入数据、再用迁移器升到链尾（与真实升级走过的路一致）；after 只写一笔解析结果的更新 */
+const UPGRADED: FamilyPhases = {
+  before: (sqlite: Database.Database) => {
+    applyChainUpTo(sqlite, chain, devStep)
+    seedDevData(sqlite)
+    applyChainUpTo(sqlite, chain, chain.length)
+  },
+  after: DEV_ORIGIN.after,
 }
 
 /** 参照物的账本：迁移器在空库上跑完整条迁移链写下的行 */
@@ -169,6 +204,12 @@ const withoutLedger = (state: ReturnType<typeof logicalStateOf>) => ({
 })
 
 const stampOf = (path: string): string => (existsSync(path) ? `${statSync(path).size}:${statSync(path).mtimeMs}` : 'missing')
+
+/** 一个目录里各文件的名字、大小与修改时间（按名字排序）——用来断言「一族文件没被改动，也没多出或少掉文件」 */
+const dirStamps = (dir: string): string[] => readdirSync(dir).sort().map((name) => `${name}:${stampOf(join(dir, name))}`)
+
+/** 系统临时目录里判定阶段的副本目录（以 audit-db-judge- 开头）：用例跑完后不应比跑之前多 */
+const judgeDirs = (): string[] => readdirSync(tmpdir()).filter((name) => name.startsWith('audit-db-judge-')).sort()
 
 /** 断言「升级后」与本文件的参照物一致（比对内容见测试辅助里的 expectSameAsReference） */
 const expectSameAsMigrator = (sqlite: Database.Database, view: View): void => expectSameAsReference(sqlite, referenceDb(), view)
@@ -380,13 +421,6 @@ describe('基线化：各起点（仿开发库，停在迁移 0005，带数据�
 })
 
 describe('升级载体：备份 → 基线化 → 迁移 → 提交前校验', () => {
-  /** 造一个仿开发库的文件库，返回库路径与专属备份根目录 */
-  const devFile = (slug: string): { path: string; backupRoot: string } => {
-    const dir = workDir(slug)
-    const path = join(dir, 'dev.db')
-    buildDevDb(path)
-    return { path, backupRoot: join(dir, 'backups') }
-  }
   /** 报告应当显示：结构停在给定的迁移，只应用了它之后的迁移 */
   const expectAppliedOnlyPending = (report: ReturnType<typeof upgradeDatabase>, afterTag: string): void => {
     expect(report.status).toBe('upgraded')
@@ -596,13 +630,6 @@ describe('升级载体：备份 → 基线化 → 迁移 → 提交前校验', (
 })
 
 describe('升级载体：拒绝与失败时不改库', () => {
-  const devFile = (slug: string): { path: string; backupRoot: string } => {
-    const dir = workDir(slug)
-    const path = join(dir, 'dev.db')
-    buildDevDb(path)
-    return { path, backupRoot: join(dir, 'backups') }
-  }
-
   it('结构不属于迁移链上任何一步时拒绝：不建备份、不基线化、不迁移，库不被改动', () => {
     const { path, backupRoot } = devFile('refuse-off-chain')
     withDb(path, (sqlite) => sqlite.exec('alter table import_item_result drop column reviewer'))
@@ -627,19 +654,23 @@ describe('升级载体：拒绝与失败时不改库', () => {
     expect(withDb(path, logicalStateOf)).toEqual(before)
   })
 
-  it('目标是开发库路径而未经确认时拒绝（哪怕那个位置只是临时目录里的一个副本）；确认后才执行', () => {
+  it('目标是开发库路径而未经确认时拒绝（哪怕那个位置只是临时目录里的一个副本）——地址换几种写法照样拒绝；确认后才执行', () => {
     const dir = workDir('refuse-real-path')
     mkdirSync(join(dir, 'data'))
     const path = join(dir, 'data', 'audit.db')
     buildDevDb(path)
     const family = ['', '-wal', '-shm'].map((suffix) => path + suffix)
-    const stamps = family.map(stampOf)
     const backupRoot = join(dir, 'backups')
-    const error = upgradeErrorOf(path, { backupRoot })
-    expect(error.kind).toBe('refused')
-    expect(error.message).toContain('UPGRADE_ALLOW_REAL_DATA')
-    expect(family.map(stampOf), '被拒绝时不得打开目标库（连预写日志、共享内存文件都不该被创建）').toEqual(stamps)
-    expect(existsSync(backupRoot)).toBe(false)
+    // 同一个文件的几种写法：`.`、重复斜杠、`..`、反斜杠加结尾句点
+    const spellings = [path, join(dir, 'data', '.', 'audit.db'), `${dir}/data//audit.db`, `${dir}/x/../data/audit.db`, `${dir}\\data\\audit.db.`]
+    for (const spelling of spellings) {
+      const stamps = family.map(stampOf)
+      const error = upgradeErrorOf(spelling, { backupRoot })
+      expect(error.kind, spelling).toBe('refused')
+      expect(error.message, spelling).toContain('UPGRADE_ALLOW_REAL_DATA')
+      expect(family.map(stampOf), `写法 ${spelling}：被拒绝时不得打开目标库（连预写日志、共享内存文件都不该被创建）`).toEqual(stamps)
+      expect(existsSync(backupRoot)).toBe(false)
+    }
     expect(upgradeDatabase(path, { backupRoot, allowRealData: true }).status).toBe('upgraded')
   })
 
@@ -715,16 +746,193 @@ describe('升级载体：拒绝与失败时不改库', () => {
   })
 })
 
+/** 目录快照里的文件名（条目形如「名字:大小:修改时间」） */
+const namesOf = (stamps: string[]): string[] => stamps.map((entry) => entry.slice(0, entry.indexOf(':')))
+
+describe('判定阶段不在目标库上打开：已是最新或被拒绝时，目标库一族文件的大小与修改时间不变', () => {
+  it('对照——在目标库上打开就会留下痕迹，所以判定阶段改在副本上开（仓库自带的数据库引擎在 Windows 上的行为，2026-11-24 实测）', () => {
+    // ① 带预写日志的一组文件：读写打开、读一下、关闭 → 预写日志被检查点写回主文件，两个旁文件被删
+    const hot = buildCheckpointedPair('judge-control-hot-wal', UPGRADED)
+    const hotDir = dirname(hot.withWal)
+    const before = dirStamps(hotDir)
+    withDb(hot.withWal, (sqlite) => {
+      const confirmed = sqlite.prepare("select count(*) as n from import_item_result where review_status = 'confirmed'").get() as { n: number }
+      expect(confirmed.n, '读到的应是预写日志里的最新内容').toBe(77)
+    })
+    const after = dirStamps(hotDir)
+    expect(namesOf(after)).toEqual(['dev-copy.db'])
+    expect(after[0]).not.toBe(before[0])
+
+    // ② 预写日志模式下干净关闭的库（没有旁文件）：只读打开、读一下、关闭 → 多出预写日志与共享内存两个文件
+    const cleanDir = workDir('judge-control-clean-wal')
+    const clean = join(cleanDir, 'dev.db')
+    withDb(clean, (sqlite) => {
+      sqlite.pragma('journal_mode = WAL')
+      applyChainUpTo(sqlite, chain, chain.length)
+      seedDevData(sqlite)
+    })
+    expect(readdirSync(cleanDir)).toEqual(['dev.db'])
+    const readonly = new Database(clean, { readonly: true, fileMustExist: true })
+    readonly.prepare('select count(*) from import_item_result').get()
+    readonly.close()
+    expect(readdirSync(cleanDir).sort()).toEqual(['dev.db', 'dev.db-shm', 'dev.db-wal'])
+  })
+
+  it('已是最新、库带着预写日志（开发库的现状）：全程不打开目标库——一族文件原样、不建备份、判定用的副本已删除', () => {
+    const pair = buildCheckpointedPair('judge-up-to-date-hot-wal', UPGRADED)
+    const dir = dirname(pair.withWal)
+    const before = dirStamps(dir)
+    expect(namesOf(before)).toEqual(['dev-copy.db', 'dev-copy.db-shm', 'dev-copy.db-wal'])
+    const leftovers = judgeDirs()
+    const backupRoot = join(workDir('judge-up-to-date-hot-wal-backups'), 'backups')
+    const report = upgradeDatabase(pair.withWal, { backupRoot })
+    expect(report.status).toBe('up-to-date')
+    expect(dirStamps(dir), '已是最新：一族文件的大小与修改时间都不变，也不多出或少掉文件').toEqual(before)
+    expect(existsSync(backupRoot)).toBe(false)
+    expect(judgeDirs().filter((name) => !leftovers.includes(name)), '判定用的副本用完要删除').toEqual([])
+  })
+
+  it('已是最新、预写日志模式下干净关闭的库（没有旁文件）：主文件原样，也不新建旁文件', () => {
+    const dir = workDir('judge-up-to-date-clean-wal')
+    const path = join(dir, 'dev.db')
+    withDb(path, (sqlite) => {
+      sqlite.pragma('journal_mode = WAL')
+      applyChainUpTo(sqlite, chain, chain.length)
+      seedDevData(sqlite)
+    })
+    expect(readdirSync(dir)).toEqual(['dev.db'])
+    const before = dirStamps(dir)
+    const report = upgradeDatabase(path, { backupRoot: join(dir, 'backups') })
+    expect(report.status).toBe('up-to-date')
+    expect(dirStamps(dir)).toEqual(before)
+  })
+
+  it('结构比迁移链末端还多出对象而被拒绝（库带着预写日志）：目标库同样全程不被打开', () => {
+    const pair = buildCheckpointedPair('judge-refused-hot-wal', {
+      before: UPGRADED.before,
+      after: (sqlite) => {
+        sqlite.exec('alter table import_batch add note text')
+        UPGRADED.after(sqlite)
+      },
+    })
+    const dir = dirname(pair.withWal)
+    const before = dirStamps(dir)
+    const backupRoot = join(workDir('judge-refused-hot-wal-backups'), 'backups')
+    const error = upgradeErrorOf(pair.withWal, { backupRoot })
+    expect(error.kind).toBe('refused')
+    expect(error.message).toMatch(/比迁移链末端还新/)
+    expect(dirStamps(dir)).toEqual(before)
+    expect(existsSync(backupRoot)).toBe(false)
+  })
+})
+
+describe('基线化命令行 npm run db:baseline（子进程里跑 server/db/baseline.ts）', () => {
+  /** 工作目录固定是仓库根目录（与 npm 脚本一致）；其余选项（目标库、环境变量）由用例给 */
+  const runBaseline = (options: Omit<Parameters<typeof runNode>[1], 'cwd' | 'tempRoot'>): { status: number | null; output: string } =>
+    runNode([tsxCli(), join(repoRoot, 'server/db/baseline.ts')], { cwd: repoRoot, tempRoot: area.root, ...options })
+
+  it('目标是开发库的路径形状而未经确认：退出码 2、提示设置 BASELINE_ALLOW_REAL_DATA，不打开任何库', () => {
+    const dir = workDir('cli-baseline-refuse')
+    mkdirSync(join(dir, 'data'))
+    const path = join(dir, 'data', 'audit.db')
+    buildDevDb(path)
+    const family = ['', '-wal', '-shm'].map((suffix) => path + suffix)
+    const stamps = family.map(stampOf)
+    const result = runBaseline({ databaseUrl: join(dir, 'data', '.', 'audit.db'), devPathShape: true })
+    expect(result.status, result.output).toBe(2)
+    expect(result.output).toContain('BASELINE_ALLOW_REAL_DATA')
+    expect(family.map(stampOf), '被拒绝时不得打开目标库').toEqual(stamps)
+  })
+
+  it('账本已经一致、库带着预写日志（停在迁移 0005）：退出码 0，报「无需基线化：未写任何东西」，一族文件的大小与修改时间都不变', () => {
+    const pair = buildCheckpointedPair('cli-baseline-noop')
+    const dir = dirname(pair.withWal)
+    const before = dirStamps(dir)
+    const leftovers = judgeDirs()
+    const result = runBaseline({ databaseUrl: pair.withWal })
+    expect(result.status, result.output).toBe(0)
+    expect(result.output).toContain('账本已经一致，无需基线化：未写任何东西')
+    expect(result.output).toContain('接下来用 npm run db:upgrade 应用尚未应用的迁移')
+    expect(dirStamps(dir), '无需基线化：一族文件的大小与修改时间都不变').toEqual(before)
+    expect(judgeDirs().filter((name) => !leftovers.includes(name)), '判定用的副本用完要删除').toEqual([])
+  })
+
+  it('账本被清空、库带着预写日志：退出码 0，账本补回与迁移器生成的一致；表结构与业务数据没动', () => {
+    const pair = buildCheckpointedPair('cli-baseline-repair', {
+      before: DEV_ORIGIN.before,
+      after: (sqlite) => {
+        applyChainUpTo(sqlite, chain, devStep)
+        sqlite.exec(`delete from ${LEDGER_TABLE}`)
+      },
+    })
+    // 取样子用复制件（打开带预写日志的库会改动文件），不碰原件
+    const view = viewOfFamilyIn(pair.withWal)
+    const result = runBaseline({ databaseUrl: pair.withWal })
+    expect(result.status, result.output).toBe(0)
+    expect(result.output).toContain(`基线化完成：账本已补成 ${devStep} 行`)
+    withDb(pair.withWal, (sqlite) => {
+      expect(ledgerRows(sqlite)).toEqual(referenceLedger().slice(0, devStep))
+      expect(viewOf(sqlite).before).toEqual(view.before)
+    })
+  })
+})
+
 describe('命令行守卫与辅助函数', () => {
   it('目标库地址必须显式给出；目标是开发库时须另行确认（不区分大小写与斜杠方向）；不接内存库', () => {
-    expect(() => requireTargetUrl(undefined, undefined, TOOL)).toThrow(/DATABASE_URL/)
-    expect(() => requireTargetUrl('', undefined, TOOL)).toThrow(/DATABASE_URL/)
-    expect(() => requireTargetUrl('./data/audit.db', undefined, TOOL)).toThrow(/UPGRADE_ALLOW_REAL_DATA/)
-    expect(() => requireTargetUrl('D:\\x\\data\\audit.db', undefined, TOOL)).toThrow(/UPGRADE_ALLOW_REAL_DATA/)
-    expect(() => requireTargetUrl('./Data/Audit.DB', undefined, TOOL)).toThrow(/UPGRADE_ALLOW_REAL_DATA/)
-    expect(() => requireTargetUrl(':memory:', undefined, TOOL)).toThrow(/只支持文件型数据库/)
-    expect(requireTargetUrl('./data/test-x.db', undefined, TOOL)).toBe('./data/test-x.db')
-    expect(requireTargetUrl('./data/audit.db', '1', TOOL)).toBe('./data/audit.db')
+    expect(() => requireTargetUrl(undefined, false, TOOL)).toThrow(/DATABASE_URL/)
+    expect(() => requireTargetUrl('', false, TOOL)).toThrow(/DATABASE_URL/)
+    expect(() => requireTargetUrl('./data/audit.db', false, TOOL)).toThrow(/UPGRADE_ALLOW_REAL_DATA/)
+    expect(() => requireTargetUrl('D:\\x\\data\\audit.db', false, TOOL)).toThrow(/UPGRADE_ALLOW_REAL_DATA/)
+    expect(() => requireTargetUrl('./Data/Audit.DB', false, TOOL)).toThrow(/UPGRADE_ALLOW_REAL_DATA/)
+    expect(() => requireTargetUrl(':memory:', false, TOOL)).toThrow(/只支持文件型数据库/)
+    expect(requireTargetUrl('./data/test-x.db', false, TOOL)).toBe('./data/test-x.db')
+    expect(requireTargetUrl('./data/audit.db', true, TOOL)).toBe('./data/audit.db')
+  })
+
+  /** 打开的是开发库 data/audit.db 的各种写法：`.`、`..`、重复斜杠、两种斜杠混用、大小写，
+   *  以及 Windows 打开文件时忽略的结尾句点、空格、斜杠（见 isRealDataDbPath 的说明）。2026-11-24 把相对的写法换成一个
+   *  临时库的名字逐个实测过：只读打开的都是同一个文件 */
+  const DEV_PATH_SPELLINGS = [
+    'data/audit.db', './data/audit.db', '.\\data\\audit.db', 'data\\audit.db', './Data/Audit.DB', 'D:\\x\\data\\audit.db', '/x/data/audit.db',
+    './data/./audit.db', 'data//audit.db', 'data/./audit.db', 'x/../data/audit.db', 'data\\..\\data\\audit.db', 'x\\..\\data\\./audit.db',
+    './data/audit.db.', 'data/audit.db ', 'data/audit.db...', 'data/audit.db. ', 'data/audit.db/', 'data/audit.db\\', 'data/audit.db/.', 'data/audit.db/. ',
+  ]
+
+  it('开发库的地址先规范化再判定：写法不同、打开的却是同一个文件的地址都被认出来', () => {
+    for (const spelling of DEV_PATH_SPELLINGS) expect(isRealDataDbPath(spelling), spelling).toBe(true)
+    // 当前目录就是 data 目录时只写文件名，打开的也是它
+    const dataDir = join(area.root, 'data')
+    expect(isRealDataDbPath('audit.db', dataDir), 'audit.db').toBe(true)
+    expect(isRealDataDbPath('.\\AUDIT.DB.', dataDir), '.\\AUDIT.DB.').toBe(true)
+  })
+
+  it('不是开发库的地址不被误拦：名字相近的、上一级目录叫别的、内存库、临时目录里的库', () => {
+    const others = [
+      './data/test-x.db', './data/audit-copy.db', 'D:\\x\\mydata\\audit.db', 'D:\\x\\data\\audit.db.bak', 'D:\\x\\data\\Audit copy.db',
+      'D:\\x\\data', 'D:\\x\\data\\', ':memory:', 'file:data/audit.db', 'data./audit.db', 'data /audit.db',
+    ]
+    for (const other of others) expect(isRealDataDbPath(other), other).toBe(false)
+    for (const slug of ['guard-ok', 'guard-ok/data', 'guard-ok/data/audit']) {
+      const dir = workDir(slug)
+      const path = join(dir, 'dev.db')
+      buildDevDb(path)
+      for (const spelling of [path, join(dir, '.', 'dev.db'), `${dir}//dev.db`, `${dir}\\sub\\..\\dev.db`]) {
+        expect(isRealDataDbPath(spelling), spelling).toBe(false)
+        expect(requireTargetUrl(spelling, false, TOOL), spelling).toBe(spelling)
+      }
+    }
+    // 当前目录不是 data 目录时，只写文件名打开的不是开发库
+    expect(isRealDataDbPath('audit.db', join(area.root, 'elsewhere'))).toBe(false)
+  })
+
+  it('四个入口共用的那份判定：开发库的各种写法一律要求确认，确认后原样放行；种子脚本的入口同样拦得住', () => {
+    for (const spelling of DEV_PATH_SPELLINGS) {
+      expect(() => requireTargetUrl(spelling, false, TOOL), spelling).toThrow(/UPGRADE_ALLOW_REAL_DATA/)
+      expect(requireTargetUrl(spelling, true, TOOL), spelling).toBe(spelling)
+      expect(() => requireSeedTarget(spelling, undefined), spelling).toThrow(/SEED_ALLOW_REAL_DATA/)
+    }
+    expect(() => requireSeedTarget('./data/./audit.db', '0')).toThrow(/SEED_ALLOW_REAL_DATA/)
+    expect(requireSeedTarget('./data/./audit.db', '1')).toBe('./data/./audit.db')
   })
 
   it('默认备份根目录在仓库的 data/backups 下；.gitignore 里有 data/ 规则，整个目录（连同备份）被版本控制忽略', () => {

@@ -11,9 +11,12 @@
 // 散列是按当前迁移文件现算的（取自迁移器自己的 readMigrationFiles），没有写死的值：迁移文件改了，这里认的散列跟着变。
 // 安全：命令行入口只认显式的 DATABASE_URL，不默认指向开发库 data/audit.db；目标正是开发库时还须另设
 // BASELINE_ALLOW_REAL_DATA=1 才执行（与种子脚本的 SEED_ALLOW_REAL_DATA 同一口径；须经用户确认后才设置）。
+// 命令行入口分两个阶段：判定阶段只在临时副本上打开目标库（见 withJudgementCopy），账本已经一致时到此为止、
+// 目标库全程不被打开；确有东西要写，才读写打开目标库。
 // 给真实开发库升级请用 upgrade.ts（先备份、再基线化、再迁移、提交前校验），本入口用于只想修账本、不迁移的场合。
-import { existsSync, readFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import Database from 'better-sqlite3'
 import { BetterSQLiteSession } from 'drizzle-orm/better-sqlite3/session'
@@ -317,6 +320,49 @@ export function baselineDatabase(sqlite: Database.Database, migrationsFolder: st
   return { plan, changed: true }
 }
 
+/** 数据库一族文件的后缀：主文件、预写日志、共享内存 */
+export const DB_FILE_SUFFIXES = ['', '-wal', '-shm']
+
+/** 判定阶段打开的是副本，不是目标库：把目标库一族文件（主文件、预写日志、共享内存，存在哪几个复制哪几个）复制到
+ *  系统临时目录里的专属目录，在副本上打开交给回调，用完删除副本——目标库本身全程不被打开，一族文件的大小与修改时间
+ *  都不变，「无需基线化／已是最新，没有做任何改动」在文件层面才成立。
+ *  为什么不直接在目标库上只读打开（2026-11-24 在开发库副本上实测，数据库引擎 3.49.2、Windows）：
+ *  - 读写打开：关闭时把预写日志检查点写回主文件，并删掉预写日志与共享内存两个文件；
+ *  - 只读打开：主文件与预写日志不动，但带预写日志的库，共享内存文件的修改时间会变（内容不变）；
+ *    预写日志模式下已干净关闭的库（没有旁文件），会被新建出预写日志与共享内存两个文件并留在那里；
+ *  - 只读再加独占锁：直接报磁盘输入输出错误，读不了。
+ *  只有在副本上开才能两样都避免。副本用读写方式打开：副本用完即删，怎么开都动不到目标库；而只读打不开
+ *  「带着没回滚完的回滚日志」的库（实测报只读、需要回滚），读写打开能在副本上先把日志回滚完，判定结果才与之后
+ *  读写打开目标库时看到的一致。
+ *  复制不持有数据库的读锁：期间目标库文件在变（有进程正在使用这个库）就拒绝——与备份同一个前提，运行前先停掉
+ *  所有使用该库的进程。副本目录以 audit-db-judge- 开头；进程被强杀时可能留下一个，可以直接删 */
+export function withJudgementCopy<T>(target: string, fn: (sqlite: Database.Database) => T): T {
+  const scratch = mkdtempSync(join(tmpdir(), 'audit-db-judge-'))
+  try {
+    const name = basename(target)
+    for (const suffix of DB_FILE_SUFFIXES) {
+      const source = `${target}${suffix}`
+      if (!existsSync(source)) continue
+      const before = statSync(source)
+      copyFileSync(source, join(scratch, `${name}${suffix}`))
+      const after = statSync(source)
+      if (before.size !== after.size || before.mtimeMs !== after.mtimeMs) {
+        throw new BaselineRefused(
+          `复制目标库文件 ${name}${suffix} 期间它在变化——是否有开发服务器或别的进程正在使用这个库？请先停掉再重试（目标库尚未改动）`,
+        )
+      }
+    }
+    const sqlite = new Database(join(scratch, name), { fileMustExist: true })
+    try {
+      return fn(sqlite)
+    } finally {
+      sqlite.close()
+    }
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
+}
+
 export const BASELINE_ALLOW_REAL_DATA = 'BASELINE_ALLOW_REAL_DATA'
 
 /** 本入口在目标库防护里的登记：只接文件型数据库（不新建库、不接内存库）；目标是开发库时须另设确认环境变量 */
@@ -350,22 +396,30 @@ export function describePlan(plan: BaselinePlan): string[] {
  *  并以退出码 2 结束，不动任何库；其余失败退出码 1 */
 function main(): void {
   try {
-    const url = requireTargetUrl(process.env.DATABASE_URL, process.env[BASELINE_ALLOW_REAL_DATA], BASELINE_TOOL)
-    if (!existsSync(url)) throw new BaselineRefused(`目标库不存在：${resolve(url)}（本工具不新建数据库）`)
-    const sqlite = new Database(url, { fileMustExist: true })
-    try {
-      const result = baselineDatabase(sqlite, join(import.meta.dirname, 'migrations'))
-      console.log(`目标库：${resolve(url)}`)
-      for (const line of describePlan(result.plan)) console.log(line)
-      console.log(result.changed
-        ? `基线化完成：账本已补成 ${result.plan.ledgerExpected.length} 行（散列与时间戳与迁移器自己生成的逐行一致）；表结构与业务数据未动`
-        : '账本已经一致，无需基线化：未写任何东西')
-      console.log(result.plan.pending.length
-        ? '接下来用 npm run db:upgrade 应用尚未应用的迁移（它会先备份）'
-        : '没有待应用的迁移。')
-    } finally {
-      sqlite.close()
+    const url = requireTargetUrl(process.env.DATABASE_URL, process.env[BASELINE_ALLOW_REAL_DATA] === '1', BASELINE_TOOL)
+    const target = resolve(url)
+    if (!existsSync(target)) throw new BaselineRefused(`目标库不存在：${target}（本工具不新建数据库）`)
+    const migrationsFolder = join(import.meta.dirname, 'migrations')
+    // 判定阶段只在副本上打开；账本已经一致就到此为止，目标库全程不被打开
+    const judged = withJudgementCopy(target, (copy) => planBaseline(copy, migrationsFolder))
+    console.log(`目标库：${target}`)
+    for (const line of describePlan(judged)) console.log(line)
+    let changed = false
+    if (judged.ledgerStatus !== 'match') {
+      // 确有东西要写才读写打开目标库；写之前按当时的情况再判一次（baselineDatabase 自己判），以当时为准
+      const sqlite = new Database(target, { fileMustExist: true })
+      try {
+        changed = baselineDatabase(sqlite, migrationsFolder).changed
+      } finally {
+        sqlite.close()
+      }
     }
+    console.log(changed
+      ? `基线化完成：账本已补成 ${judged.ledgerExpected.length} 行（散列与时间戳与迁移器自己生成的逐行一致）；表结构与业务数据未动`
+      : '账本已经一致，无需基线化：未写任何东西')
+    console.log(judged.pending.length
+      ? '接下来用 npm run db:upgrade 应用尚未应用的迁移（它会先备份）'
+      : '没有待应用的迁移。')
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error))
     process.exitCode = error instanceof TargetRefused ? 2 : 1

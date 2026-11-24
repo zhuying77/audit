@@ -6,17 +6,19 @@
 // 结尾「= OFF」清掉重建表攒下的未决计数。只重建、不删被引用父表的迁移（0006）不加这两句：加了只会让
 // 「新加的外键与存量数据不符」静默提交。这里守住：
 // - 带数据的库（存量 8 张表、以及 0006 新建的表）经迁移器本体、经标准命令（子进程里跑 drizzle-kit 命令行）都能走通且数据无损；
-// - 含 DROP TABLE 的迁移开头、结尾必须是那两句（人工补写漏了会被拦住；经实验确认不需要的迁移列在豁免清单里并写明理由）；
-// - 不带目标库时迁移命令拒绝执行；不连库的命令与其他连库的命令各自的行为。
+// - 含 DROP TABLE 的迁移开头、结尾必须是那两句（人工补写漏了会被拦住）。哪些可以不带不看人工填的理由，机械判定：
+//   不删「被其他表外键引用的父表」的才可以列进豁免清单并写明理由；
+// - 不带目标库时迁移命令拒绝执行；不连库的命令与其他连库的命令各自的行为；认命令名与 drizzle-kit 本人的行为对得上。
 // 隔离：只用内存库与系统临时目录里的库，子进程的目标库都指向测试专属的临时目录；结束时比对真实库一族文件
 //（主文件、预写日志、共享内存）与真实存档目录的前后状态。脚手架在 test/helpers/db-test-kit.ts。
-import { cpSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import Database from 'better-sqlite3'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator'
 import { afterAll, describe, expect, it } from 'vitest'
 import { readMigrationChain } from '../server/db/baseline'
+import type { ChainMigration } from '../server/db/baseline'
 import * as schema from '../server/db/schema'
 import { seed } from '../server/db/seed'
 import { commandNameOf, migrateCommandTarget } from '../server/db/target-guard'
@@ -26,13 +28,13 @@ import {
   closeReferences,
   createRealDataGuard,
   createTestArea,
+  DEV_STEP_TAG,
   drizzleKitBin,
   expectSameAsReference,
   ledgerRows,
   must,
   referenceFor,
   repoRoot,
-  readDirNames,
   runNode,
   sha256Of,
   stepAfter,
@@ -43,8 +45,6 @@ import {
 
 const MIGRATIONS = join(repoRoot, 'server/db/migrations')
 const CONFIG = join(repoRoot, 'drizzle.config.ts')
-/** 开发库停在的迁移（2026-11-24 在副本上实测：账本六行） */
-const DEV_STEP_TAG = '0005_sudden_pestilence'
 const SIXTH_TAG = '0006_pink_sir_ram'
 /** 种子写入时间固定：授权、配置的起始日期才有确定的期望值 */
 const SEEDED_AT = '2026-11-23T12:00:00.000Z'
@@ -101,6 +101,12 @@ function seedRichData(sqlite: Database.Database): void {
       insert('maturity_criteria', { item_code: item.code, version_code: VERSION, tier_level: tier, seq: 'a', text: `${item.code} ${tier}`, sort_order: 0 })
     }
   }
+}
+
+/** 上面那套数据落在哪几张表、各多少行（键按表名升序）：停在迁移 0005 时库里一共 8 张表，每张都有行 */
+const RICH_ROWS = {
+  app_meta: 1, audit_item: 77, import_batch: 1, import_item_result: 77,
+  maturity_criteria: 60, standard_discipline: 2, standard_subsection: 7, standard_version: 1,
 }
 
 /** 造一个带上述数据的库（内存库或文件库），停在迁移 0005；调用方负责关闭 */
@@ -170,13 +176,15 @@ describe('带数据的库经迁移器本体走完整条迁移链（外键保持�
     ['停在迁移 0006、新建的表里也有行：组织、用户、角色、配置、日历、授权、用户角色', createSeededSixthStepDb],
   ]
 
-  for (const [label, create] of STARTS) {
+  for (const [index, [label, create]] of STARTS.entries()) {
     it(`${label}：升到链尾成功；按迁移前的列逐行无损；外键与完整性检查通过；账本、建表语句与空库全链一致`, () => {
       const origin = create(':memory:')
       const view = viewOf(origin)
       const before = tablesWithRows(origin)
       origin.close()
       expect(Object.keys(before)).toContain('import_item_result')
+      // 第一个起点就是缺陷票第 2 条验收项所指的库：存量 8 张表都有行
+      if (index === 0) expect(before, '停在迁移 0005 的库存量 8 张表都有行').toEqual(RICH_ROWS)
       const migrated = create(':memory:')
       try {
         expect(migrated.pragma('foreign_keys', { simple: true })).toBe(1)
@@ -190,6 +198,18 @@ describe('带数据的库经迁移器本体走完整条迁移链（外键保持�
       }
     })
   }
+
+  it('「存量 8 张表都有行」这个起点确实造对了：停在迁移 0005 的库一共 8 张业务表，每张都有行，账本 6 行', () => {
+    const sqlite = createRichDb(':memory:')
+    try {
+      expect(businessTables(sqlite)).toHaveLength(8)
+      expect(tablesWithRows(sqlite)).toEqual(RICH_ROWS)
+      expect(ledgerRows(sqlite)).toHaveLength(devStep)
+      expect(sqlite.pragma('foreign_key_check')).toEqual([])
+    } finally {
+      sqlite.close()
+    }
+  })
 
   it('「新建的表里也有行」这个起点确实造对了：组织、用户、角色、配置、日历、授权、用户角色都有行，且在 0007 重建的表之内', () => {
     const sqlite = createSeededSixthStepDb(':memory:')
@@ -333,17 +353,42 @@ describe('为什么会删被引用父表的迁移，开头、结尾各要一句�
 })
 
 describe('人工补写迁移的守卫', () => {
-  /** 经实验确认不需要那两句的迁移，连同理由。实验结论（工单 05）：0006 虽然重建四张表，但不删被引用的父表——
-   *  那一步库里唯一的外键是解析结果指向批次，而 0006 不删批次表；加上那两句反而只会让「新加的外键与存量数据不符」静默提交 */
-  const EXEMPT: Record<string, string> = {
-    '0006_pink_sir_ram': '重建四张表，但不删被引用的父表；带数据的全部测试在没有这两句的情况下通过',
-  }
-
   /** 一句话的规范化：去掉注释行，统一大小写与空白，去掉结尾分号——断点标记在切分时已经剥掉 */
   const normalize = (statement: string | undefined): string =>
     (statement ?? '').split('\n').filter((line) => !line.trimStart().startsWith('--')).join(' ').trim().replace(/;\s*$/, '').replace(/\s+/g, ' ').toLowerCase()
   const dropsTable = (statement: string): boolean => /\bdrop\s+table\b/i.test(statement)
+  /** 一条迁移的 DROP TABLE 删掉的表名（小写；引号与方括号去掉） */
+  const droppedTables = (migration: ChainMigration): string[] => migration.sql.flatMap((statement) =>
+    [...statement.matchAll(/\bdrop\s+table\s+(?:if\s+exists\s+)?["'`[]?([A-Za-z_][A-Za-z0-9_]*)["'`\]]?/gi)]
+      .map((match) => must(match[1], `DROP TABLE 的表名：${statement}`).toLowerCase()))
+  /** 迁移链逐步应用，记下每一步之前「被其他表外键引用的父表」：下标 i 是即将应用第 i 个迁移（从 0 数）之前的状况。
+   *  只算别的表引用它的——只有自引用外键的表，带着行删掉也不报错（实测），不需要那两句 */
+  const referencedParentsBefore: Array<Set<string>> = []
+  withDb(':memory:', (sqlite) => {
+    for (let index = 0; index < chain.length; index += 1) {
+      const referenced = businessTables(sqlite).flatMap((table) =>
+        (sqlite.prepare(`pragma foreign_key_list("${table}")`).all() as Array<{ table: string }>)
+          .map((foreignKey) => foreignKey.table).filter((parent) => parent !== table))
+      referencedParentsBefore.push(new Set(referenced))
+      applyChainUpTo(sqlite, chain, index + 1)
+    }
+  })
+  /** 名字叫 tag 的迁移删掉的表里，被其他表外键引用的父表有哪些（按那一步之前的外键关系算）；链里没有这个迁移时为空 */
+  const referencedParentsDroppedBy = (tag: string): string[] => {
+    const index = chain.findIndex((migration) => migration.tag === tag)
+    const parents = index < 0 ? undefined : referencedParentsBefore[index]
+    return parents ? droppedTables(must(chain[index], tag)).filter((table) => parents.has(table)) : []
+  }
   const rebuilders = chain.filter((migration) => migration.sql.some(dropsTable))
+  /** 会删被引用父表的迁移：删旧表时子表的行还引用着它，必须开头推迟、结尾清计数 */
+  const needsGuard = rebuilders.filter((migration) => referencedParentsDroppedBy(migration.tag).length > 0)
+
+  /** 不需要那两句的迁移，连同理由。能不能列进来由上面的机械判定说了算（见下面的测试：不得删被其他表外键引用的父表），
+   *  理由只是给人看的说明。0006 虽然重建四张表，但那一步库里唯一的外键是解析结果指向批次，它不删批次表；
+   *  带上那两句反而只会让「新加的外键与存量数据不符」静默提交（对照实验见工单 05） */
+  const EXEMPT: Record<string, string> = {
+    '0006_pink_sir_ram': '重建四张表，但不删被引用的父表；带数据的全部测试在没有这两句的情况下通过',
+  }
   const guarded = rebuilders.filter((migration) => !(migration.tag in EXEMPT))
 
   it('含 DROP TABLE 的迁移，开头必须是「推迟外键检查」、结尾必须是「关掉」——按迁移器切出的语句识别，不看断点标记写在哪一行', () => {
@@ -358,10 +403,23 @@ describe('人工补写迁移的守卫', () => {
   it('豁免清单不过期：列在里面的迁移必须仍然存在、确实含 DROP TABLE', () => {
     expect(rebuilders.map((migration) => migration.tag).sort()).toEqual(Object.keys(EXEMPT).concat(guarded.map((migration) => migration.tag)).sort())
   })
+
+  it('豁免由机械判定把关，不是填一行理由就行：列在清单里的迁移不得删「被其他表外键引用的父表」——必须带那两句的与带了而未被豁免的是同一批', () => {
+    const offenders = Object.keys(EXEMPT).flatMap((tag) => referencedParentsDroppedBy(tag).map((parent) => `${tag} 删了被引用的父表 ${parent}`))
+    expect(offenders, '会删被引用父表的迁移不许豁免：开头、结尾必须各带一句').toEqual([])
+    expect(guarded.map((migration) => migration.tag).sort(), '每一条会删被引用父表的迁移都必须在守卫之内').toEqual(needsGuard.map((migration) => migration.tag).sort())
+  })
+
+  it('机械判定的依据本身对得上现状：0007 删的批次表被解析结果表引用；0006 重建四张表，其中没有被别的表引用的', () => {
+    expect(referencedParentsDroppedBy('0007_productive_grey_gargoyle')).toContain('import_batch')
+    expect(droppedTables(must(chain[sixthStep - 1], SIXTH_TAG)).sort())
+      .toEqual(['audit_item', 'import_item_result', 'maturity_criteria', 'standard_subsection'])
+    expect(referencedParentsDroppedBy('0006_pink_sir_ram')).toEqual([])
+  })
 })
 
 describe('标准迁移命令的目标库防护（drizzle.config.ts 用的判定，纯函数）', () => {
-  it('认命令名时跳过选项及其取值：--config <路径> migrate 里的路径不是命令名', () => {
+  it('认命令名：跳过选项及其取值——--config <路径> migrate 里的路径不是命令名', () => {
     expect(commandNameOf(['migrate'])).toBe('migrate')
     expect(commandNameOf(['--config', './x/drizzle.config.ts', 'migrate'])).toBe('migrate')
     expect(commandNameOf(['migrate', '--config', './x/drizzle.config.ts'])).toBe('migrate')
@@ -373,6 +431,40 @@ describe('标准迁移命令的目标库防护（drizzle.config.ts 用的判定�
     expect(commandNameOf([])).toBeUndefined()
   })
 
+  it('认命令名：不带等号的选项一律吃掉下一个参数，不问它是哪种选项、它认不认识（照抄 drizzle-kit 自己的算法）', () => {
+    // 它真实的选项名大多是驼峰（--tablesFilter、--schemaFilters），少数是短横线（--auth-token、--introspect-casing）；
+    // 写错了它不认识，但照样吃掉下一个参数
+    expect(commandNameOf(['--tablesFilter', 'users', 'push'])).toBe('push')
+    expect(commandNameOf(['--tables-filter', 'users', 'migrate'])).toBe('migrate')
+    expect(commandNameOf(['--auth-token', 'x', 'introspect'])).toBe('introspect')
+    // 布尔选项也吃：`--breakpoints migrate` 在 drizzle-kit 眼里根本没有命令（只打印帮助）
+    expect(commandNameOf(['--breakpoints', 'migrate'])).toBeUndefined()
+    expect(commandNameOf(['--custom', 'migrate', '--config', 'x.ts'])).toBeUndefined()
+    // 取值恰好长得像命令名：被吃掉的不是命令
+    expect(commandNameOf(['--name', 'generate', 'migrate'])).toBe('migrate')
+    expect(commandNameOf(['--name=migrate', 'generate'])).toBe('generate')
+    expect(commandNameOf(['migrate', '--breakpoints', 'generate'])).toBe('migrate')
+  })
+
+  it('认命令名：帮助与版本开关本身不算命令，后面跟 0、1、true、false 时连它一起跳过', () => {
+    expect(commandNameOf(['migrate', '--help'])).toBe('migrate')
+    expect(commandNameOf(['-h', 'migrate'])).toBe('migrate')
+    expect(commandNameOf(['--help', 'true', 'migrate'])).toBe('migrate')
+    expect(commandNameOf(['-v', '0', 'migrate'])).toBe('migrate')
+    expect(commandNameOf(['--version', 'migrate'])).toBe('migrate')
+    expect(commandNameOf(['--help', 'generate'])).toBe('generate')
+    // 只跟到 0、1、true、false；别的仍是命令
+    expect(commandNameOf(['--help', 'migrate'])).toBe('migrate')
+  })
+
+  it('认命令名：别名认得出；认不出返回 undefined——未知命令、只剩选项、它留用的 help', () => {
+    expect(commandNameOf(['pull'])).toBe('pull')
+    expect(commandNameOf(['introspect'])).toBe('introspect')
+    for (const argv of [['foo'], ['--config', 'x.ts'], ['--config', 'x.ts', 'foo'], ['help', 'migrate'], ['generate:sqlite']]) {
+      expect(commandNameOf(argv), argv.join(' ')).toBeUndefined()
+    }
+  })
+
   it('命令是 migrate 而没给目标库：报错并给出中性的示例；其他命令不设目标库不报错', () => {
     expect(() => migrateCommandTarget(['migrate'], undefined)).toThrow(/未设置 DATABASE_URL/)
     expect(() => migrateCommandTarget(['--config', 'x.ts', 'migrate'], undefined)).toThrow(/未设置 DATABASE_URL/)
@@ -381,6 +473,21 @@ describe('标准迁移命令的目标库防护（drizzle.config.ts 用的判定�
     expect(migrateCommandTarget(['generate'], undefined)).toBeUndefined()
     expect(migrateCommandTarget(['check'], undefined)).toBeUndefined()
     expect(migrateCommandTarget(['migrate'], './data/tmp-migrate.db')).toBe('./data/tmp-migrate.db')
+  })
+
+  it('失败关闭：凡是会被认成 migrate 的写法，没给目标库都报错（宁可多报，不放行）；认不出命令名时不带连接参数', () => {
+    const migrateSpellings = [
+      ['migrate'], ['migrate', '--config', 'x.ts'], ['--config', 'x.ts', 'migrate'], ['--config=x.ts', 'migrate'], ['--dialect', 'sqlite', 'migrate'],
+      ['--tables-filter', 'x', 'migrate'], ['-h', 'migrate'], ['--help', 'true', 'migrate'], ['migrate', '--breakpoints', 'generate'],
+    ]
+    for (const argv of migrateSpellings) {
+      expect(commandNameOf(argv), argv.join(' ')).toBe('migrate')
+      expect(() => migrateCommandTarget(argv, undefined), argv.join(' ')).toThrow(/未设置 DATABASE_URL/)
+    }
+    // 认不出命令名（drizzle-kit 只打印帮助或报未知命令，不连库）：没给目标库就不带连接参数，而不是缺省指向哪个库
+    for (const argv of [['--breakpoints', 'migrate'], ['foo'], ['--config', 'x.ts'], []]) {
+      expect(migrateCommandTarget(argv, undefined), argv.join(' ')).toBeUndefined()
+    }
   })
 })
 
@@ -405,7 +512,22 @@ describe('标准命令 npm run db:migrate（子进程里跑 drizzle-kit 命令�
     expect(scripts['db:migrate']).toBe('drizzle-kit migrate')
   })
 
-  it('带数据的临时库（存量表与新建的表都有行）：退出码 0；账本、建表语句与空库全链一致，存量数据逐行无损，外键与完整性检查通过', () => {
+  it('缺陷票第 2 条验收项所指的库——停在迁移 0005、存量 8 张表都有行：退出码 0，只应用尚未应用的迁移，存量数据逐行无损，外键与完整性检查通过', () => {
+    const path = join(workDir('cli-data-from-0005'), 'rich.db')
+    createRichDb(path).close()
+    const before = withDb(path, (sqlite) => ({ rows: tablesWithRows(sqlite), view: viewOf(sqlite), ledger: ledgerRows(sqlite) }))
+    expect(before.rows, '起点：存量 8 张表都有行').toEqual(RICH_ROWS)
+    expect(before.ledger, '起点：账本停在迁移 0005').toHaveLength(devStep)
+    const result = runKit(['migrate'], { cwd: repoRoot, databaseUrl: path })
+    expect(result.status, result.output).toBe(0)
+    withDb(path, (sqlite) => {
+      // 账本与迁移器在空库上跑完整条迁移链写下的相同（8 行）、建表语句相同、存量表按迁移前的列逐行相同
+      expectSameAsReference(sqlite, referenceDb(), before.view)
+      expect(tablesWithRows(sqlite), '有行的还是那 8 张表，行数不变').toEqual(RICH_ROWS)
+    })
+  })
+
+  it('停在迁移 0006、存量表与新建的表都有行的临时库：退出码 0；账本、建表语句与空库全链一致，存量数据逐行无损，外键与完整性检查通过', () => {
     const path = join(workDir('cli-data'), 'seeded.db')
     createSeededSixthStepDb(path).close()
     const view = withDb(path, viewOf)
@@ -451,12 +573,46 @@ describe('标准命令 npm run db:migrate（子进程里跑 drizzle-kit 命令�
     expect(repoMigrationsFingerprint(), '仓库的迁移目录不得被写').toBe(fingerprintBefore)
   })
 
+  it('认命令名与 drizzle-kit 本人的行为对得上（临时目录里的仓库复制品里实跑）：实际执行了迁移的写法，这里都认得出是 migrate', () => {
+    /** 在一个新的复制品里带上目标库跑一次命令行，返回「迁移是否真的被执行了」（目标库的账本从 6 行变成整条链的行数）
+     *  以及这里认出的命令名是不是 migrate。目标库停在迁移 0005、8 张表都有行 */
+    const runOnReplica = (slug: string, args: string[]): { ran: boolean; recognized: boolean; status: number | null; output: string } => {
+      const { dir } = replica(slug, true)
+      const target = join(dir, 'target.db')
+      createRichDb(target).close()
+      const argv = [...args, '--config', CONFIG]
+      const result = runKit(args, { cwd: dir, databaseUrl: target })
+      return {
+        ran: withDb(target, (sqlite) => must(ledgerRows(sqlite), '目标库的账本').length === chain.length),
+        recognized: commandNameOf(argv) === 'migrate',
+        status: result.status,
+        output: result.output,
+      }
+    }
+    // 选项在前、命令在后：确实执行了迁移，这里也认得出
+    const ran = runOnReplica('command-name-ran', ['--config', CONFIG, 'migrate'])
+    expect(ran.status, ran.output).toBe(0)
+    expect(ran.ran, ran.output).toBe(true)
+    expect(ran.recognized).toBe(true)
+    // 布尔选项不带等号，吃掉了后面的 migrate：drizzle-kit 眼里没有命令，只打印帮助，没有执行迁移
+    const eaten = runOnReplica('command-name-eaten', ['--breakpoints', 'migrate'])
+    expect(eaten.status, eaten.output).toBe(0)
+    expect(eaten.ran, eaten.output).toBe(false)
+    expect(eaten.recognized).toBe(false)
+    // 帮助开关后面跟 true：同样只打印帮助，没有执行迁移。这里仍把它认成 migrate（宁可多报）——不带目标库时会被拦下；
+    // 而 drizzle-kit 打印帮助之前根本不读配置，两头都不连库
+    const helped = runOnReplica('command-name-help', ['--help', 'true', 'migrate'])
+    expect(helped.status, helped.output).toBe(0)
+    expect(helped.ran, helped.output).toBe(false)
+    expect(helped.recognized).toBe(true)
+  })
+
   /** 仓库迁移目录里各文件的内容散列（用来断言某条命令没有往里写东西） */
   function repoMigrationsFingerprint(): string {
     const folder = MIGRATIONS
     const files = [
-      ...readDirNames(folder).filter((name) => name.endsWith('.sql')),
-      ...readDirNames(join(folder, 'meta')).map((name) => join('meta', name)),
+      ...readdirSync(folder).filter((name) => name.endsWith('.sql')),
+      ...readdirSync(join(folder, 'meta')).map((name) => join('meta', name)),
     ]
     return files.sort().map((name) => `${name}:${sha256Of(join(folder, name))}`).join('\n')
   }

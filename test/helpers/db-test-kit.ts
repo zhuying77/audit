@@ -6,9 +6,9 @@
 // 这里不碰任何真实数据：库由调用方给路径（内存库或测试专属的临时目录）。
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import Database from 'better-sqlite3'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator'
@@ -17,17 +17,16 @@ import type { MigrationMeta } from 'drizzle-orm/migrator'
 import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core'
 import { expect } from 'vitest'
 import type { ChainMigration } from '../../server/db/baseline'
-import { REAL_DATA_DB } from '../../server/db/target-guard'
+import { isRealDataDbPath } from '../../server/db/target-guard'
 import { createTestIsolation } from './test-isolation'
 
 export const repoRoot = join(import.meta.dirname, '..', '..')
 export const LEDGER = '__drizzle_migrations'
+/** 开发库停在的迁移（2026-11-24 在副本上实测：账本六行，结构是 0000—0005 应用完的样子） */
+export const DEV_STEP_TAG = '0005_sudden_pestilence'
 
 /** 一个文件内容的散列（用来断言「文件没被改动」） */
 export const sha256Of = (path: string): string => createHash('sha256').update(readFileSync(path)).digest('hex')
-
-/** 一个目录下一层的名字 */
-export const readDirNames = (dir: string): string[] => readdirSync(dir)
 
 /** 取值不存在就报错（测试夹具缺了东西时给出明确原因，而不是之后某处莫名的空值） */
 export function must<T>(value: T | undefined | null, what = '测试要用的值'): T {
@@ -71,15 +70,17 @@ export function createRealDataGuard(): { assertUntouched(): void } {
 
 /** 在子进程里跑一段命令：command 是交给 node 的参数（脚本或命令行入口在前）。
  *  目标库只经 DATABASE_URL 给出；不给就把它从环境里摘掉，免得外面的设置漏进来。
- *  给了目标库时，它必须落在 tempRoot 里、且不得是开发库的路径形状 */
+ *  给了目标库时，它必须落在 tempRoot 里。目标库不得是开发库的路径形状——除非显式声明 devPathShape：那是用例有意
+ *  拿「临时目录里照开发库路径形状放的副本」去试防护，判定用的是与防护同一个函数 */
 export function runNode(
   command: string[],
-  options: { cwd: string; tempRoot: string; databaseUrl?: string; env?: Record<string, string> },
+  options: { cwd: string; tempRoot: string; databaseUrl?: string; env?: Record<string, string>; devPathShape?: boolean },
 ): { status: number | null; output: string } {
   const env: NodeJS.ProcessEnv = { ...process.env }
   delete env.DATABASE_URL
   if (options.databaseUrl !== undefined) {
-    expect(REAL_DATA_DB.test(options.databaseUrl), '测试的目标库不得是开发库的路径').toBe(false)
+    const devPathShape = isRealDataDbPath(options.databaseUrl)
+    expect(devPathShape, '测试的目标库不得是开发库的路径形状（有意试防护时请声明 devPathShape）').toBe(options.devPathShape ?? false)
     expect(options.databaseUrl.startsWith(options.tempRoot), '测试的目标库必须在测试专属的临时目录里').toBe(true)
     env.DATABASE_URL = options.databaseUrl
   }
@@ -88,14 +89,19 @@ export function runNode(
   return { status: result.status, output: `${result.stdout}${result.stderr}` }
 }
 
-/** drizzle-kit 命令行入口：按它自己登记的 bin 字段找，与 npm 脚本里的 drizzle-kit 是同一个文件 */
-export const drizzleKitBin = (): string => {
-  const manifest = JSON.parse(readFileSync(join(repoRoot, 'node_modules', 'drizzle-kit', 'package.json'), 'utf8')) as { bin: Record<string, string> }
-  return join(repoRoot, 'node_modules', 'drizzle-kit', must(manifest.bin['drizzle-kit']))
+/** 仓库自带的某个命令行工具的入口：按它自己登记的 bin 字段找（bin 可以是一个路径，也可以是「命令名 → 路径」的表；
+ *  与 npm 脚本里的同名命令是同一个文件），不写死它内部的文件布局 */
+const binOf = (manifestPath: string, command: string): string => {
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as { bin: string | Record<string, string> }
+  const relative = typeof manifest.bin === 'string' ? manifest.bin : manifest.bin[command]
+  return join(dirname(manifestPath), must(relative, `${manifestPath} 的 bin.${command}`))
 }
 
+/** drizzle-kit 命令行入口 */
+export const drizzleKitBin = (): string => binOf(join(repoRoot, 'node_modules', 'drizzle-kit', 'package.json'), 'drizzle-kit')
+
 /** 仓库自带的脚本运行器 tsx 的入口（npm 脚本里的 tsx 就是它）：用 node 直接运行它，免得依赖命令行里的路径解析 */
-export const tsxCli = (): string => join(repoRoot, 'node_modules', 'tsx', 'dist', 'cli.mjs')
+export const tsxCli = (): string => binOf(join(repoRoot, 'node_modules', 'tsx', 'package.json'), 'tsx')
 
 // —————————————————— 迁移链与参照物 ——————————————————
 
