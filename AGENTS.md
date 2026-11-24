@@ -32,12 +32,12 @@
 
 ## 开发阶段入口（2026-11-23）
 
-- **自主接力执行中（2026-11-23 起）**：无人值守时项目的持续执行由 autopilot（自主接力）执行窗口承担，协议见 `docs/agents/autopilot.md`；进度、锁与断点以 `.scratch/autopilot/state.md` 为唯一真源，替用户先做的选择记在 `.scratch/autopilot/deferred.md`（待用户逐条裁定）。**其他会话开工前先看 `state.md` 的锁，不要与持锁窗口并行改同一批文件**
+- **自主接力执行中（2026-11-23 起）**：无人值守时项目的持续执行由 autopilot（自主接力）执行窗口承担，协议见 `docs/agents/autopilot.md`；进度、锁与断点以 `.scratch/autopilot/state.md` 为唯一真源，替用户先做的选择记在 `.scratch/autopilot/deferred.md`（待用户逐条裁定）。**其他会话开工前先看 `state.md` 的锁，不要与持锁窗口并行改同一批文件**。当前状态：**PAUSED-FOR-USER（暂停待用户）**——M0（里程碑 0）已合并 main（主分支）、真实开发库已迁移至 48 表（均为 2026-11-24 用户确认后执行），仅剩延后账本 25 条待用户裁定；裁定后把 state.md 的 status 改回 RUNNING，接续窗口从 M1（里程碑 1）开始
 - 当前功能：标准库导入（ISM（IOSA 标准手册）Word（微软文字格式）/PDF（便携文档格式）解析）——方案见 `docs/design/standard-import-parsing-solution.md`；解析器实测 ORG（组织）分册 77 条款 / 完整率 100% / 残余 0，对拍基准 `tools/spike_parse_org.py` 与 `.scratch/spike-org-result.json`
-- 开发路线已拍板（决策记录 domain-004）：里程碑 M0 地基（48 表一次迁移+演示登录+种子）→ M1 检查单 → M2 计划与执行 → M3 整改闭环 → M4 报告；M0 与标准导入收尾并行，M3 稳健串行。**下一切片 M0 规格：`.scratch/foundation-m0/spec.md`**（待切工单；开工分支 `feat/foundation-m0` 基于 main）
+- 开发路线已拍板（决策记录 domain-004）：里程碑 M0 地基（48 表一次迁移+演示登录+种子）→ M1 检查单 → M2 计划与执行 → M3 整改闭环 → M4 报告；M0 与标准导入收尾并行，M3 稳健串行。**M0 已完成并合并 main（2026-11-24，工单 01–05 见 `.scratch/foundation-m0/`）**；下一切片 M1 检查单（先写规格再切工单）与标准导入 T5 收尾
 - **任何一方开工前必读 `docs/agents/multi-agent.md` 与 `docs/adr/`。** T0–T3 是在未读这两者的情况下实施的，事后对照才发现实现有 5 处与已批准的决策不一致（逐条见各工单的 Comments）
-- 实施进度：spec 与 T0–T5 六票在 `.scratch/standard-import/`。T0 脚手架、T1 解析器核心、T2 受控导入与解析预览、T3 人工校核工作台、T4 发布入库+差异报告+PDF（便携文档格式）交叉校验已实施，状态 ready-for-human（待人工验收；用户已对 T0–T3 的开发库批次做过一轮人工验收，77 条已确认）；T5 未开工
-- 提交前的验证命令：`npm run typecheck`（0 错误；范围是 `app/`、`server/`、`shared/`，**不含 `test/`**）与 `npm run test`（56 项通过，2026-11-23 T4 实施后；本机安装依赖须加 --legacy-peer-deps）。端到端测试与页面走查都不得触碰开发库 `data/audit.db` 与真实存档 `data/uploads`
+- 实施进度：spec 与 T0–T5 六票在 `.scratch/standard-import/`。T0–T4 五票全部关票（T0–T3 经用户开发库批次人工验收；**T4 于 2026-11-24 用户验收通过关票**——四条验收标准通过、五条局限接受、无行为变更，裁定原文记录于工单 Comments）；T5 未开工、已解锁（条款库查询+标准检查单页）
+- 提交前的验证命令：`npm run typecheck`（0 错误；范围是 `app/`、`server/`、`shared/`，**不含 `test/`**）与 `npm run test`（236 项通过，12 个文件，2026-11-24 M0 收口后；本机安装依赖须加 --legacy-peer-deps）。端到端测试与页面走查都不得触碰开发库 `data/audit.db` 与真实存档 `data/uploads`（开发库已于 2026-11-24 迁移至 48 表、含用户验收过的演示批次，触碰前先看 state.md 交接要点的连库命令铁律）
 - 解析器只对 ORG（组织）分册做过逐字段对照。其余 7 册都能读出条款，但「8 个分册结构同构」的假设不成立：签派（DSP）、客舱（CAB）、飞行（FLT）三册有组织分册没有的表结构，会产生结构异常残余——详见 `docs/design/standard-import-parsing-solution.md` 第 8 节
 - 用户已于 2026-11-23 裁定并落实：ADR-0001（架构决策记录第 1 号）关于服务端外部依赖的表述、ADR-0002（架构决策记录第 2 号）的解析选型与 PDF（便携文档格式）交叉校验范围均已修订（见两份文件的「修订记录」）；导入页步骤条由三步扩为四步已确认接受
 - 分支流程（2026-11-23 用户裁定）：自 `26149a2` 之后的提交都在功能分支 `feat/standard-import` 上，经外部评审（协议 v0.2 为 Codex，v0.3 起为本地 code-review 技能）连续两轮通过后再合并到 main。此前的 T0–T3 提交是在改用分支之前直接提交到 main 的，没有回退
