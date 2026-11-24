@@ -5,7 +5,7 @@
 **Blocked by:** 无。
 
 Category: bug
-Status: ready-for-agent
+Status: done
 
 - [x] 依赖树一致：`npm ls` 无缺失、无无效；`better-sqlite3` 13.2.0 落地，`node-addon-api` 随之进入，`prebuild-install` 等旧依赖退出
 - [x] `npm run typecheck` 退出码 0；`npm run test` 13 个文件 254 项全过，与迁机前的基线相同
@@ -39,3 +39,9 @@ Status: ready-for-agent
   - `@vercel/nft` 的版本号更正为 1.11.11（上一段误写成 11.11.11）。
   - 看门狗缺席的说明归并成运行手册「看门狗」一节末尾的一句（见上一段的更正）。
   - 其余处置见 `reviews/R02-review.md` 的 Comments。
+
+- 2026-11-25 01:08（关票，编排会话）：
+  - 关票依据：R02、R03 连续两轮「通过」（`reviews/R02-review.md`、`R03-review.md`，两轮均无必改项）；此前 R01 有条件通过，条件已实测满足。
+  - 关票前独立验证（提交前共跑三次，结果相同；最后一次 2026-11-25 01:06）：`npm run typecheck` 退出码 0；`npm run test` 退出码 0，13 个文件 254 项全过，用时 87 秒；`data/audit.db` 仍是 1765376 字节、修改时间 2026-11-24 22:37:56，没有旁文件；`data/uploads` 仍是 1 个文件、291261 字节；没有残留的 Node 进程。
+  - 第三轮两条判断题的处置：运行手册修订记录那一行恢复「按评审建议」的出处；`R02-review.md` 的 Comments 追加一条更正。没有记为遗留、不再改动的条目。
+  - 留给用户：①确认合并分支 `fix/env-node24-better-sqlite3` 到 main（主分支）；②架构记录 ADR-0001（架构决策记录第 1 号）里三处与现状不符的表述要不要补修订记录；③看门狗要不要按手册参数重建；④运行手册里看门狗缺席的说明是采纳评审建议加的，随合并一并确认。
