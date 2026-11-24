@@ -345,6 +345,11 @@ onMounted(() => {
             <p v-for="i in t.items" :key="i.seq" class="en"><code>{{ i.seq }}</code> {{ i.text }}</p>
           </div>
         </template>
+        <!-- 空态按标记判空（R06 返工）：[MA]（成熟度评估）标记在而判据空 ≠ 不适用——两种状态分开说，如实区分 -->
+        <template v-else-if="drawer.markers.includes('[MA]')">
+          <h4>成熟度评估</h4>
+          <p class="muted">本条款带 [MA]（成熟度评估）标记，但库内暂无判据内容——标记存在，判据待发布（或未随发布入库），请核对来源批次。</p>
+        </template>
         <template v-else>
           <h4>成熟度评估</h4>
           <p class="muted">本条款不适用成熟度评估（无 [MA]（成熟度评估）标记）。</p>

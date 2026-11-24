@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 标准检查单页（T5，基线 = 原型 m3「标准IOSA检查单」）：按子部分自动组装的只读检查单列表与内容。
+// 标准检查单页（T5，基线 = 原型 m3「标准IOSA（国际航协运行安全审计）检查单」）：按子部分自动组装的只读检查单列表与内容。
 // 组单口径与 T4 发布摘要一致：已发布条款按（版本, 专业, 子部分）聚合的派生视图，不建检查单表（设计文档 §6 / D1）。
 // 只读引用（ITEM-10/11）：本页不提供编辑入口，检查单内容随标准版本发布维护。
 import type { ChecklistContent, ChecklistGroup } from '~~/server/utils/item-library-service'

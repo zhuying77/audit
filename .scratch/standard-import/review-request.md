@@ -1,30 +1,21 @@
-# 评审请求 R05：standard-import（标准库导入：ISM（IOSA 标准手册）Word（微软文字格式）/PDF（便携文档格式）解析入库）
+# 评审请求 R06：standard-import T5（条款库查询 + 标准检查单页）
 
-- 评审范围：`git diff ab17fef...HEAD`（当前 HEAD：`22ad2c9`）。基点不变。**R04 以来的增量 = `git diff 3ff2049...22ad2c9` 两个提交**：R04 报告落盘（含双轴发现）+ 建议项处置（`22ad2c9`）。请重点核对 R04 的 9 条判断题处置是否落实、处置过程有没有引入新问题。
-- 规格来源：`.scratch/standard-import/spec.md`；分票验收标准与实施记录在 `issues/00`–`04`（工单 04 末尾 = T4 实施记录）。
-- 规范来源：`docs/adr/`（0001、0002 含修订 1–3）、`GLOSSARY.md`、`docs/design/standard-import-parsing-solution.md`（§4/§6/§7.1）、AGENTS.md 写作规范。
-- 上一轮报告：`.scratch/standard-import/reviews/R04-review.md`（结论=**通过**：规范轴 9 条判断题无硬违规、规格轴 1 条存疑待用户裁断；文末 Comments = ZCode 逐条处置表：#1/3/5/6/7/9 已修、#2/8 留档、#4 授权解释覆盖、Spec 存疑留档待用户复核）。
-- 输出：按协议第 5 节格式落盘 `.scratch/standard-import/reviews/R05-review.md`，每轴 400 字以内（评审执行者 = code-review 技能，协议 v0.3 第 7 节）。
+- 评审范围：`git diff fa0092c...HEAD`（当前 HEAD：`4d892b5`，分支 `feat/standard-import-t5`）——基点 fa0092c 为 T5 开工前的 docs 提交，diff 即 T5 全部实施（14 个文件、+1416 行）。
+- 规格来源：`.scratch/standard-import/spec.md`（User Stories、Implementation Decisions 的 D1/D3/D7、ITEM-03/ITEM-04）；本票工单与实施记录在 `issues/05-item-library.md`（末尾 Comments = T5 实施记录，2026-11-24）。
+- 规范来源：`docs/adr/`（0001、0002 含修订 1–3——注意 ADR-0002（架构决策记录第 2 号）边界：条款检索用 SQLite（嵌入式单文件数据库）LIKE（模糊查询）、FTS（全文检索）列正式版；附件下载按人授权已裁定延期、页面不得宣称已做权限控制）、`GLOSSARY.md`（如存在）、`docs/design/standard-import-parsing-solution.md` §6/§7（组单口径与验收标准）、AGENTS.md 写作规范（全大写缩写每次括注中文）。
+- 上一轮报告：无（本票首审；R01–R05 为此前工单 T0–T4 的评审历史，本次评审对象仅为上述 diff）。
+- 输出：按协议第 5 节格式落盘 `.scratch/standard-import/reviews/R06-review.md`，每轴 400 字以内（评审执行者 = code-review 技能，协议 v0.3 第 7 节）。
 
-## 本轮增量的变更明细（实施者自述，供核对）
+## 变更明细（实施者自述，供核对）
 
-- `server/utils/ism-parser.ts`：导出 `KIND_STRUCTURAL` 与 `REQUIRED_FIELDS`（code+subsection+text+nature），fillRate 改用共享清单——对 ORG 金样本数值无影响（fillRate 仍 100%）。
-- `server/utils/import-service.ts`：删除本地 `KIND_STRUCTURAL` 副本改导入；`confidenceOf` 的必填判定改用 `REQUIRED_FIELDS`。
-- `server/utils/review-service.ts`：`REQUIRED` 改用 `REQUIRED_FIELDS`（FIELD_LABEL 增加 code 条目；code 实际不会缺，口径统一）。
-- `server/utils/disciplines.ts`（新增）：`DISCIPLINE_CODES` + `DISCIPLINE_NAMES` 单一出处；`publish-service.ts` 删本地副本改导入；`pdf-check-service.ts` 的条款号正则由 `DISCIPLINE_CODES` 拼接。
-- `app/utils/standard-labels.ts`：新增 `natureTag`（短文案+颜色）；`import.vue` 预览表格的「性质」列改用（原内联三元删除）。
-- `app/pages/items/import-review.vue`：删除 `nextPendingId` 上方的孤儿注释（R03 返工遗留）。
-- `test/helpers/test-isolation.ts`（新增）：`createTestIsolation(prefix)` 收拢 removeTestPath（白名单）/snapshot（递归含子目录）/fileStamp；`e2e-standard-import`、`import-archive-recovery`、`publish-diff-pdf` 三个测试文件改用（前缀各自传入）。
-- **未动的处置**：#2（残余统计两服务重复）、#8（import.vue 发散式变化）留 T5 重构窗口；#4（MARKER_OPTIONS 跨边界复制）按工单 03 已记录的边界决策不修；Spec 存疑（批次级错误明细形态）留档待用户复核。
+**新增 8 个文件**：`server/utils/item-library-service.ts`（只读查询服务：多维筛选、详情、组单派生视图）、`server/api/standard/items.get.ts`、`server/api/standard/items/[id].get.ts`、`server/api/standard/checklists.get.ts`、`server/api/standard/checklists/content.get.ts`、`server/api/standard/versions.get.ts`（五个只读端点）、`app/pages/items/checklists.vue`（标准检查单页）、`test/item-library-query.test.ts`（端到端 18 项）。
 
-## 请评审者特别留意（实施者自述，供核对，不要求认同）
+**修改 6 个文件**：`app/pages/items/index.vue`（T0 占位替换为条款库查询页 + 详情抽屉）、`app/layouts/default.vue`（侧栏挂「标准检查单」入口）、`app/utils/standard-labels.ts`（`FIVE_CHOICES` 与 `translationLabel`）、`app/pages/items/import.vue`（发布摘要占位文案指向新页）、`server/utils/publish-service.ts`（+2 行）、`issues/05-item-library.md`（实施记录）。
 
-1. 处置提交 `22ad2c9` 后验证：类型检查 0 错误；全量 6 文件 **56 项通过**。收拢过程曾两次误删（e2e 的 `listFiles`、单测桩里的 `rmSync`），均由测试运行抓出并修复——如你发现同类的收拢遗漏，请指出。
-2. 类型检查仍不覆盖 `test/` 目录（历轮相同）。
-3. `REQUIRED_FIELDS` 含 `code`：对真实数据无行为影响（条款主表无编号就不构成主表），只为三处口径一致；如你认为确认拦截不应包含 code，请作为判断题提出。
-4. 开发库与真实存档未触碰（测试内快照断言通过）。
-5. 提交仍在功能分支 `feat/standard-import`；本轮为第五轮（新机制第二轮），连续两轮「通过」且用户确认后合并。
+## 请评审者特别留意（编排窗口标注，供核实，不要求认同）
 
-## 验证（本轮最终状态，实施者自述）
-
-- 类型检查 0 错误；全量 6 文件 **56 项通过**；开发库与真实存档在测试前后快照一致。
+1. **跨票小修（唯一触碰已评审代码之处）**：`server/utils/publish-service.ts` 发布入库补写 `sourceResultId: item.id`（2 行）——该列是 M0（里程碑 0）给 `audit_item` 的补强列，T4 实现早于它从未回填；T5 条款详情的附件引用（D7）依赖此列，不补则附件恒显示「无」。开发库存量 77 行沿用「存量不回填」口径仍为 NULL（ORG（组织）分册无附件条款，实际无影响）。覆盖发布会更新该列指向最新批次——属 T4 语义微调，请评估是否可接受。
+2. 检索实现：LIKE 字面转义（`%` 与 `_` 转义、`escape '\\'`），Drizzle（对象关系映射）参数化片段，无裸 SQL（结构化查询语言）字符串拼接。
+3. 条款只读控制（ITEM-04）：两页无编辑入口，尾注/脚注明示变更走标准版本维护流程。
+4. 五选一为固定模板展示（解析器不逐字入库）——实施记录列为已知局限。
+5. 验证（编排窗口独立复跑，非自述）：`npm run typecheck` 退出码 0；`npm run test` 13 个文件 254 项全过（基线 236 +18）、退出码 0；真实库一族文件与 `data/uploads` 未触碰。页面走查由实施者在隔离库上做过 22/22（系统 Chrome 无头 + CDP（Chrome 开发工具协议），视口 1680×1000）——**若本轮触发返工，返工后走查须重做**。

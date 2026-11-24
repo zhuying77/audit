@@ -1,7 +1,7 @@
 // 条款库查询服务（T5）：已发布条款的只读查询、条款详情与标准检查单组单视图。
 // 口径：
 // - 数据来源 = 发布事务写入的 audit_item / maturity_criteria（本服务不做任何写入；条款只读控制 ITEM-04 在业务层兑现）；
-// - 检索用 SQLite（嵌入式单文件数据库）LIKE（ADR（架构决策记录第 2 号）边界：FTS（全文检索）扩展列正式版），
+// - 检索用 SQLite（嵌入式单文件数据库）LIKE（模糊查询；ADR（架构决策记录第 2 号）边界：FTS（全文检索）扩展列正式版），
 //   用户输入按字面匹配（% 与 _ 转义，不把检索词当通配符）；
 // - 标准检查单 = 已发布条款按（版本, 专业, 子部分）聚合的只读视图，与 T4 发布摘要的组单派生同一口径，不建检查单表。
 import { and, asc, eq, like, or, sql, type SQL } from 'drizzle-orm'
@@ -11,7 +11,7 @@ import {
   standardSubsection, standardVersion,
 } from '../db/schema'
 import { clampPage } from './import-service'
-import { DISCIPLINE_CODES, DISCIPLINE_NAMES, type DisciplineCode } from './disciplines'
+import { DISCIPLINE_CODES, disciplineDisplayName } from './disciplines'
 
 // ---------- 查询与展示类型 ----------
 
@@ -32,7 +32,7 @@ export interface LibraryQuery {
   version?: string
   discipline?: string
   subsection?: string
-  /** 条款编号 / 正文关键词（LIKE 包含匹配，编号与正文任一命中即返回） */
+  /** 条款编号 / 正文关键词（LIKE（模糊查询）包含匹配，编号与正文任一命中即返回） */
   q?: string
   nature?: string
   /** 标记集筛选：命中任一选中标记即返回（OR 语义） */
@@ -75,7 +75,7 @@ export interface ChecklistContent {
 
 // ---------- 工具 ----------
 
-/** LIKE 里的用户输入按字面匹配：\ % _ 前加转义符，配合查询里的 escape '\' */
+/** LIKE（模糊查询）里的用户输入按字面匹配：\ % _ 前加转义符，配合查询里的 escape '\' */
 function likeContains(term: string): string {
   return `%${term.replace(/[\\%_]/g, (c) => `\\${c}`)}%`
 }
@@ -110,7 +110,7 @@ export function listPublishedItems(query: LibraryQuery, rawPage: unknown = 1, ra
   if (query.subsection) conds.push(eq(auditItem.subsectionCode, query.subsection))
   if (query.nature) conds.push(eq(auditItem.nature, query.nature))
   if (query.q) {
-    // 检索词在编号或英文正文任一命中；ASCII（英文字母）不区分大小写是 SQLite LIKE 的默认行为
+    // 检索词在编号或英文正文任一命中；ASCII（英文字母）不区分大小写是 SQLite（嵌入式单文件数据库）LIKE（模糊查询）的默认行为
     const kw = likeContains(query.q)
     conds.push(or(
       sql`${auditItem.code} like ${kw} escape '\\'`,
@@ -213,7 +213,7 @@ export function getItemDetail(id: number): ItemDetail | null {
   return {
     id: it.id, code: it.code, versionCode: it.versionCode,
     disciplineCode: it.disciplineCode,
-    disciplineName: disc?.name ?? DISCIPLINE_NAMES[it.disciplineCode as DisciplineCode] ?? it.disciplineCode,
+    disciplineName: disciplineDisplayName(it.disciplineCode, disc?.name),
     subsectionCode: it.subsectionCode, subsectionTitle: row.subsectionTitle ?? null,
     textEn: it.textEn, textZh: it.textZh, translationStatus: it.translationStatus,
     nature: it.nature, markers: JSON.parse(it.markersJson) as string[],
@@ -255,7 +255,7 @@ export function listChecklistGroups(query: { version?: string; discipline?: stri
   const groups = rows
     .filter((r) => !needle
       || `${r.disciplineCode} ${r.subsectionCode} ${r.subsectionTitle ?? ''}`.toLowerCase().includes(needle))
-    .map((r) => ({ ...r, disciplineName: r.disciplineName ?? r.disciplineCode }))
+    .map((r) => ({ ...r, disciplineName: disciplineDisplayName(r.disciplineCode, r.disciplineName) }))
     .sort((a, z) => a.versionCode.localeCompare(z.versionCode)
       || disciplineOrder(a.disciplineCode) - disciplineOrder(z.disciplineCode)
       || byNaturalCode(a.subsectionCode, z.subsectionCode))
@@ -289,7 +289,7 @@ export function getChecklistContent(target: { version: string; discipline: strin
   return {
     versionCode: target.version,
     disciplineCode: target.discipline,
-    disciplineName: disc?.name ?? target.discipline,
+    disciplineName: disciplineDisplayName(target.discipline, disc?.name),
     subsectionCode: target.subsection,
     subsectionTitle: sub?.title ?? null,
     itemCount: rows.length,

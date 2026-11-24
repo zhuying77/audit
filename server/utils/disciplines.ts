@@ -9,3 +9,11 @@ export const DISCIPLINE_NAMES: Record<DisciplineCode, string> = {
   ORG: '组织与管理', FLT: '飞行', DSP: '签派', CAB: '客舱',
   MNT: '维修', GRH: '地面保障', CGO: '货运', SEC: '安保',
 }
+
+/**
+ * 专业显示名（T5 评审 R06 建议：查询侧三处回退口径收拢至此）：standard_discipline 字典行优先，
+ * 字典没落行时退回分册码表，再不行给原码——不猜、不静默改名。
+ */
+export function disciplineDisplayName(code: string, fromDictionary: string | null | undefined): string {
+  return fromDictionary ?? DISCIPLINE_NAMES[code as DisciplineCode] ?? code
+}
