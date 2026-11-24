@@ -249,7 +249,7 @@ const criterionCount = (m: BatchItemRow['provision']['maturity']) =>
             <el-table-column prop="title" label="标题" />
             <el-table-column prop="count" label="条款数" width="90" />
           </el-table>
-          <p class="muted">条款库查询页与标准检查单页在下一工单（T5）提供。</p>
+          <p class="muted">发布结果可在侧栏「事项清单」与「标准检查单」页查询。</p>
         </el-card>
 
         <!-- 已发布批次（重开页面）的发布信息 -->

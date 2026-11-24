@@ -49,3 +49,21 @@ export function natureTag(n: string | null | undefined): { type: 'danger' | 'inf
 }
 
 export const fmtTime = (t: string | null | undefined) => (t ? t.slice(0, 19).replace('T', ' ') : '')
+
+/**
+ * 五选一勾选模板（条款库只读展示）：ISM（IOSA 标准手册）检查单的评估选项，审计执行时五选一勾选。
+ * 真实 ORG（组织）分册 77 条条款该行的五个选项文本完全一致（2026-11-24 对原件实测 77/77）；
+ * 解析器只校验该行段数（恰好 5 段）不逐字入库，页面按固定模板展示。
+ */
+export const FIVE_CHOICES = [
+  'Documented and Implemented (Conformity)',
+  'Documented not Implemented (Finding)',
+  'Implemented not Documented (Finding)',
+  'Not Documented not Implemented (Finding)',
+  'N/A',
+]
+
+/** 翻译状态（D3：演示版只入库英文原文，中文为空 + 「待翻译」；不引入演示翻译） */
+export function translationLabel(status: string | null | undefined): string {
+  return status === 'pending' || !status ? '待翻译' : status
+}

@@ -19,6 +19,7 @@ const menus: { label: string; children: { label: string; to: string }[] }[] = [
     children: [
       { label: '标准导入', to: '/items/import' },
       { label: '事项清单', to: '/items' },
+      { label: '标准检查单', to: '/items/checklists' },
     ],
   },
   { label: '审计员资质管理', children: [{ label: '审计员档案', to: '/auditors' }] },
