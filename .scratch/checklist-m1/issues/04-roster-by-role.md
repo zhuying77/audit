@@ -1,10 +1,10 @@
-# 03: 名册改按角色取数（承接 M0（里程碑 0）的评审遗留）
+# 04: 名册改按角色取数（承接 M0（里程碑 0）的评审遗留）
 
 **What to build:** 审计员名册现在靠种子写进用户档案的「审计员」标记入册，入册查询用了 SQLite（嵌入式单文件数据库）专有的 `json_extract`，与架构决策记录第 1 号「代码不直接写 SQL（结构化查询语言）」略有出入；授权也只看记录状态、不看有效期。工单 02 装了角色绑定，本票把名册改成：绑定了在用的「审计员」角色、且绑定在有效期内才入册；按专业筛选只算当天仍有效的授权；筛选在代码侧用查询构建器表达。库里没有任何角色绑定时名册为空并给出提示。
 
 **Blocked by:** 02（角色权限数据）。
 
-Spec: `.scratch/checklist-m1/spec.md`（Out of Scope 一节列了本票接的是哪两条遗留、没接的是哪些）
+Spec: `.scratch/checklist-m1/spec.md`（Out of Scope 一节列了本票接的是哪几条遗留、没接的是哪些；待用户裁定 D8）
 
 Category: enhancement
 Status: ready-for-agent
@@ -23,14 +23,16 @@ Status: ready-for-agent
 
 ### 必读
 
+- `AGENTS.md`、`docs/agents/project-context.md`、`docs/agents/multi-agent.md`、`docs/adr/`（两份架构决策记录，连同文末的修订记录）——开工前必读，是入口文件的硬性要求。
 - 规格的「每张票的共同约定」；`.scratch/foundation-m0/issues/03-demo-login-pages.md` 的 Comments（评审遗留的原文）。
-- `server/utils/user-service.ts` 全文、`server/api/roster/auditors.get.ts`、`app/pages/auditors.vue`、`server/utils/permission-service.ts`（工单 02 的产物）。
+- `server/utils/user-service.ts` 全文、`server/api/roster/auditors.get.ts`、`app/pages/auditors.vue`。
+- 工单 02 的产物：`server/utils/permission-service.ts`（在用绑定总数的统计）、`shared/utils/china-date.ts`（「今天」的函数）。
 - `test/e2e-demo-login.test.ts` 的名册用例。
 
 ### 做法
 
 1. `server/utils/user-service.ts` 的 `listAuditors`：
-   - 增加「今天」参数（缺省取工单 02 的 `todayInChina()`），测试可传固定日期。
+   - 增加「今天」参数，缺省取共用目录里的 `todayInChina()`，测试可传固定日期。
    - 入册条件：存在一条 `user_role` 记录，指向编码为 `auditor` 的角色，绑定状态在用、生效日不晚于今天、到期日为空或不早于今天、角色状态在用。用查询构建器表达（联接或 `exists` 子查询）。
    - 按专业筛选：存在一条对应专业的授权记录，状态有效，且当天在有效期内。
    - 按单位筛选照旧。
@@ -41,7 +43,7 @@ Status: ready-for-agent
    - 原「名册口径（演示期）：入册看种子的审计员标记」一条改写为「入册看角色绑定」。
    - 新增：直接改库解除某人的绑定 → 不在册；把绑定到期日改成早于固定的今天 → 不在册（服务层调用，传固定日期）。
    - 新增：清空角色绑定 → 接口返回 `notice`，清单为空。
-   - 新增：授权过期后按专业筛不到这个人。
+   - 新增：直接改库把某人的授权到期日改到过去 → 按那个专业筛不到他。
 
 ### 影响面
 

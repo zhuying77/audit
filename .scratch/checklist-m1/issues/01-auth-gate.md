@@ -26,7 +26,8 @@ Status: ready-for-agent
 
 ### 必读
 
-- `AGENTS.md` 的写作规范；规格的「登录门」一节与「每张票的共同约定」。
+- `AGENTS.md`、`docs/agents/project-context.md`、`docs/agents/multi-agent.md`、`docs/adr/`（两份架构决策记录，连同文末的修订记录）——开工前必读，是入口文件的硬性要求。
+- 规格的「登录门」一节与「每张票的共同约定」。
 - 现状代码：`server/utils/session.ts`（当前用户与会话）、`app/stores/auth.ts`、`app/app.vue`、`app/pages/login.vue`、`app/layouts/default.vue`、`app/pages/index.vue`、`server/utils/http-errors.ts`。
 - 测试：`test/e2e-demo-login.test.ts`（会话保管、真实数据守卫、空库用例的写法），以及上面三个要改的端到端文件。
 
@@ -64,6 +65,6 @@ Status: ready-for-agent
 
 ### 不做
 
-不做角色与权限的判断（工单 02）；不改会话凭证的形态（仍是选账号即登录、标识不签名）；不给标准导入接口加角色校验。
+不做角色与权限的判断（工单 02）；标准导入写接口的权限校验与操作人留痕在工单 03；不改会话凭证的形态（仍是选账号即登录、标识不签名）。
 
 ## Comments
