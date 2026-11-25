@@ -7,6 +7,8 @@
 // - 通过 / 退回：持审批权限（以版本流程快照为准，接口按快照判）且当前版本审批中；退回要填意见。
 // 页签名「变更记录」而不是需求原文的「操作日志」：它展示的是业务事件，与工单 05 按需求 SYS-08
 // 记录的系统操作日志是两回事，同名会让人找错地方（规格「自制检查单」一节）。
+// 另有「另存为模板」（原 M1 工单 10，按 process-001 移入 M2（里程碑 2，计划与执行）首单元）：
+// 持 checklist.template.manage 才显示，可另存任一版本为新模板草稿。
 import type {
   ChecklistDetail, ChecklistVersionItemRow, ChecklistVersionItemsResult,
 } from '~~/server/utils/checklist-query-service'
@@ -23,6 +25,8 @@ const route = useRoute()
 const auth = useAuthStore()
 const canWrite = computed(() => auth.can('checklist.custom.write'))
 const canApprove = computed(() => auth.can('checklist.custom.approve'))
+/** 模板维护权（原 M1 工单 10，按 process-001 移入 M2（里程碑 2，计划与执行）首单元）：「另存为模板」只对持权者显示；服务端校验不依赖它 */
+const canManageTemplate = computed(() => auth.can('checklist.template.manage'))
 
 const detail = ref<ChecklistDetail | null>(null)
 const detailLoading = ref(true)
@@ -271,6 +275,48 @@ async function doReturn() {
   }
 }
 
+// ---------- 另存为模板（原 M1 工单 10，按 process-001 移入 M2 首单元） ----------
+
+const saveAsTemplateOpen = ref(false)
+const templateName = ref('')
+const templateRevision = ref<number | null>(null)
+const savingTemplate = ref(false)
+
+function openSaveAsTemplate() {
+  // 默认另存当前正在看的版本，可改成任一版本（票面验收：可另存任一版本）
+  templateName.value = detail.value?.name ?? ''
+  templateRevision.value = selectedRevision.value
+  saveAsTemplateOpen.value = true
+}
+
+async function doSaveAsTemplate() {
+  if (!detail.value) return
+  if (!templateName.value.trim()) {
+    ElMessage.warning('请填写模板名称')
+    return
+  }
+  if (templateRevision.value === null) {
+    ElMessage.warning('请选择要另存的版本')
+    return
+  }
+  savingTemplate.value = true
+  try {
+    const created = await $fetch<{ templateId: number; code: string }>('/api/checklist-templates', {
+      method: 'POST',
+      body: {
+        name: templateName.value,
+        source: { type: 'checklist', id: detail.value.id, revisionNo: templateRevision.value },
+      },
+    })
+    ElMessage.success(`已另存为模板 ${created.code}（草稿第 1 修订），到「检查单模板」页发布后可用于生成检查单`)
+    saveAsTemplateOpen.value = false
+  } catch (err) {
+    ElMessage.error(errorReason(err, '另存为模板失败，请稍后重试'))
+  } finally {
+    savingTemplate.value = false
+  }
+}
+
 // ---------- 业务事件（审批记录、变更记录两个页签共用一次取数） ----------
 
 const events = ref<ChecklistEventRow[]>([])
@@ -357,6 +403,8 @@ onMounted(() => {
         <el-button v-if="reviewable" type="success" size="small" :loading="reviewing" @click="doApprove">通过</el-button>
         <el-button v-if="reviewable" type="danger" size="small" :loading="reviewing" @click="openReturnDialog">退回</el-button>
         <el-button v-if="revisable" size="small" :loading="submitting" @click="doRevise">修订</el-button>
+        <!-- 另存为模板（有模板权限才显示；服务端校验不依赖它）——可另存任一版本 -->
+        <el-button v-if="canManageTemplate" size="small" @click="openSaveAsTemplate">另存为模板</el-button>
       </div>
       <p class="muted meta">
         标准版本 {{ detail.standardVersion ?? '—' }} ·
@@ -528,6 +576,29 @@ onMounted(() => {
         <template #footer>
           <el-button @click="returnDialogOpen = false">取消</el-button>
           <el-button type="danger" :loading="reviewing" @click="doReturn">退回</el-button>
+        </template>
+      </el-dialog>
+
+      <!-- 另存为模板：名称＋版本（可另存任一版本，默认当前查看的版本） -->
+      <el-dialog v-model="saveAsTemplateOpen" width="560px" title="另存为检查单模板" :close-on-click-modal="false">
+        <el-form label-width="130px">
+          <el-form-item label="模板名称" required>
+            <el-input v-model="templateName" maxlength="100" show-word-limit placeholder="模板名称" />
+          </el-form-item>
+          <el-form-item label="另存的版本" required>
+            <el-select v-model="templateRevision" style="width: 100%">
+              <el-option v-for="v in detail.versions" :key="v.revisionNo" :value="v.revisionNo"
+                :label="`第 ${v.revisionNo} 版（${revisionStatusLabel[v.status] ?? v.status}，${v.itemCount} 项）`" />
+            </el-select>
+          </el-form-item>
+        </el-form>
+        <p class="muted">
+          所选版本的检查项（键、顺序、检查说明）照搬进新模板（编号 TP（模板）-三位序号，草稿第 1 修订）；
+          模板须在「检查单模板」页发布后才能生成检查单或被计划预挂。
+        </p>
+        <template #footer>
+          <el-button @click="saveAsTemplateOpen = false">取消</el-button>
+          <el-button type="primary" :loading="savingTemplate" @click="doSaveAsTemplate">另存</el-button>
         </template>
       </el-dialog>
     </template>

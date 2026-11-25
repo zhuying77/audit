@@ -202,13 +202,20 @@ function currentContentOf(row: typeof auditItem.$inferSelect, criteria: (typeof 
 // ---------- 列表 ----------
 
 /** 检查单列表的筛选：种类、专业、标准版本、关键词（编号或名称包含）、最新版本状态
- *  （M1（里程碑 1，检查单）工单 07 起自制检查单列表页按状态筛选——筛的是「最新版本的状态」） */
+ *  （M1（里程碑 1，检查单）工单 07 起自制检查单列表页按状态筛选——筛的是「最新版本的状态」）；
+ *  另两个落点筛选（工单 11，规格「M2（里程碑 2，计划与执行）的落点」）：
+ *  - selectable：只留「在用且有生效版本」的检查单（标准检查单与生效的自制检查单），供计划预挂；
+ *  - standardItemId：只留生效版本里引用了该条款的检查单，给条款详情的「关联检查单」（需求 ITEM-04）。 */
 export interface ChecklistListFilter {
   kind?: string
   discipline?: string
   standardVersion?: string
   status?: string
   q?: string
+  /** 只返回在用（active）且有生效版本的检查单（落点 selectable=true） */
+  selectable?: boolean
+  /** 只返回生效版本里引用了该条款（条款库行标识）的检查单（落点 standardItemId=） */
+  standardItemId?: number
 }
 
 /** 检查单列表：每行带版本与状态汇总；按编号自然序排序后内存分页（演示规模单册 22 张）。
@@ -227,6 +234,11 @@ export function listChecklists(filter: ChecklistListFilter, rawPage: unknown = 1
     const versions = loadVersions(db, row.id)
     const latest = versions[0]
     const effective = versions.find((v) => v.status === 'effective')
+    const effectiveItems = effective ? loadVersionItemRows(db, [effective.id]) : []
+    // 落点筛选（工单 11）：selectable＝在用且有生效版本；standardItemId＝生效版本里引用了该条款
+    if (filter.selectable && !(row.status === 'active' && effective)) continue
+    if (filter.standardItemId !== undefined
+      && !effectiveItems.some((item) => item.standardItemId === filter.standardItemId)) continue
     const scopeVersion = effective ?? latest // 标准检查单恒有生效版本，走 effective（行为不变）
     const scope = scopeVersion ? parseScope(scopeVersion.applicableScopeJson) : {}
     const disciplines = scope.disciplines ?? []
@@ -240,7 +252,7 @@ export function listChecklists(filter: ChecklistListFilter, rawPage: unknown = 1
       latestRevisionStatus: latest?.status ?? null,
       effectiveRevisionNo: effective?.revisionNo ?? null,
       itemCount: effective
-        ? loadVersionItemRows(db, [effective.id]).length
+        ? effectiveItems.length
         : (latest ? loadVersionItemRows(db, [latest.id]).length : 0),
       standardVersion: scope.standardVersion ?? null,
       disciplines,

@@ -74,8 +74,11 @@ function validatedName(raw: unknown): string {
   return name
 }
 
+/** 键分配基准：一个键空间（一张检查单的全部版本，或一个模板编码的全部修订）里已用掉的自定义项键与最大序号 */
+export interface CustomKeyBasis { used: Set<string>; maxSeq: number }
+
 /** 一张检查单全部版本里已用掉的自定义项键（C:<序号>）与最大序号；键规则「序号在一张检查单内只增不减」的基准 */
-function existingCustomKeys(db: Dbx, checklistId: number): { used: Set<string>; maxSeq: number } {
+function existingCustomKeys(db: Dbx, checklistId: number): CustomKeyBasis {
   const rows = db.select({ itemKey: checklistItem.itemKey })
     .from(checklistItem)
     .innerJoin(checklistVersion, eq(checklistItem.checklistVersionId, checklistVersion.id))
@@ -102,8 +105,8 @@ function allocateCustomKey(candidate: string | null | undefined, used: Set<strin
 }
 
 /** 一份规范化检查项推出的适用范围：标准版本与专业由被引用条款推出（全是自定义项时为空对象）。
- *  校验已保证至多一个标准版本（D16）；专业按编码排序去重 */
-function scopeOfItems(db: Dbx, items: ChecklistItemNormalized[]): ChecklistScope {
+ *  校验已保证至多一个标准版本（D16）；专业按编码排序去重。工单 10 起模板服务也复用（模板的适用范围同样由检查项推出） */
+export function scopeOfItems(db: Dbx, items: ChecklistItemNormalized[]): ChecklistScope {
   const ids = [...new Set(items.filter((i) => i.sourceType === 'standard' && i.standardItemId !== null).map((i) => i.standardItemId!))]
   if (!ids.length) return {}
   const rows = db.select({ versionCode: auditItem.versionCode, disciplineCode: auditItem.disciplineCode })
@@ -125,10 +128,12 @@ function scopeOfItems(db: Dbx, items: ChecklistItemNormalized[]): ChecklistScope
  * - 自定义项：中文正文必填（≤2000 字），英文正文（≤2000 字）与检查说明（≤1000 字）可选；键按分配规则给出；
  * - 各项的检查说明都 ≤1000 字；同一版本内键不重复；一个版本只引用同一个标准版本（D16）。
  * 抛 ChecklistRejected 表示被拒；通过时返回带键与顺序的规范化清单。
+ * 键分配基准由调用方传入（工单 10 起模板用自己的键空间：模板编码下全部修订的自定义项键）；
+ * 传入一张检查单的基准（customKeyBasisOfChecklist）时与原先按检查单取基准的行为完全一致。
  */
-export function validateChecklistItems(db: Dbx, checklistId: number, raw: unknown): ChecklistItemNormalized[] {
+export function validateChecklistItemsWithBasis(db: Dbx, basis: CustomKeyBasis, raw: unknown): ChecklistItemNormalized[] {
   if (!Array.isArray(raw)) reject('检查项清单必须是数组')
-  const { used, maxSeq } = existingCustomKeys(db, checklistId)
+  const { used, maxSeq } = basis
   const counter = { maxSeq }
   const normalized: ChecklistItemNormalized[] = []
   for (const [index, entry] of raw.entries()) {
@@ -195,6 +200,16 @@ export function validateChecklistItems(db: Dbx, checklistId: number, raw: unknow
   return normalized
 }
 
+/** 一张检查单的键分配基准（existingCustomKeys 的对外出口——工单 10 的模板服务同样需要按「全部版本已用键」取基准） */
+export function customKeyBasisOfChecklist(db: Dbx, checklistId: number): CustomKeyBasis {
+  return existingCustomKeys(db, checklistId)
+}
+
+/** 校验一张检查单的检查项（键基准＝这张检查单全部版本已用键）：工单 07 各调用点的原签名，行为不变 */
+export function validateChecklistItems(db: Dbx, checklistId: number, raw: unknown): ChecklistItemNormalized[] {
+  return validateChecklistItemsWithBasis(db, existingCustomKeys(db, checklistId), raw)
+}
+
 // ---------- 事件 ----------
 
 /** 记一条挂在检查单上的业务事件（对象类型 checklist；快照按动作给）；意见（comment）可选随行直接写入——
@@ -243,8 +258,9 @@ export interface CreatedChecklist {
   revisionNo: number
 }
 
-/** 下一个自制检查单编号 CK（检查单）-<年>-<三位序号>：年按中国时区取，序号同年内递增、按已有最大序号加一（D17） */
-function nextCustomCode(db: Dbx, now: string): string {
+/** 下一个自制检查单编号 CK（检查单）-<年>-<三位序号>：年按中国时区取，序号同年内递增、按已有最大序号加一（D17）。
+ *  工单 10 起模板服务生成检查单（instantiate）也用同一编号规则，导出复用 */
+export function nextCustomCode(db: Dbx, now: string): string {
   const year = new Date(new Date(now).getTime() + CHINA_OFFSET_MS).toISOString().slice(0, 4)
   const rows = db.select({ code: checklist.code }).from(checklist).where(like(checklist.code, `CK-${year}-%`)).all()
   let maxSeq = 0
