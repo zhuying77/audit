@@ -43,6 +43,10 @@ export interface ReviewActor {
 }
 const DEMO_REVIEWER: ReviewActor = { name: DEMO_ACTOR, userId: null }
 const actorOf = (actor?: ReviewActor): ReviewActor => actor ?? DEMO_REVIEWER
+/** 把当前登录用户转成校核操作人（M1 工单 03；四个校核接口共用，收敛各自一行的重复） */
+export function reviewActorOf(user: { displayName: string; id: number }): ReviewActor {
+  return { name: user.displayName, userId: user.id }
+}
 /** 当前值里必须齐全的字段（与解析器 fillRate、置信标记同一份清单；code 实际不会缺，列进来保持口径统一） */
 const REQUIRED = REQUIRED_FIELDS
 type RequiredField = (typeof REQUIRED)[number]

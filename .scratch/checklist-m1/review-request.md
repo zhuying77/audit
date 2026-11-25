@@ -1,8 +1,10 @@
-# 评审请求 R09：checklist-m1 工单 02（角色权限，确认轮）
+# 评审请求 R10：checklist-m1 工单 03（标准导入写接口的权限校验与操作人留痕）
 
-- 评审范围：R08 处置的增量——git diff 572d73b...3fd9984 的代码部分（`app/`：新增 `app/composables/archive-download-permission.ts`（composable（组合式函数），Nuxt 自动导入）、两个标准导入页面改用该 composable 并删去各自的重复 computed（计算属性）与文案、`app/stores/auth.ts` 的 `can()` 参数由 `string` 收紧为 `PermissionCode` 联合类型；当前 HEAD（最新提交）：3fd9984）。工单 02 的主体实现自 572d73b 起冻结，未再改动
-- 规格来源、规范来源：同 R08（见 `reviews/R08-review.md` 头部与评审请求存档——本请求为覆盖更新，R08 请求内容已并入 R08 报告所在提交）
-- 上一轮报告：reviews/R08-review.md（两轴均「通过」；三条判断题的处置记录在其 Comments：采纳两条＝本次增量，不采纳一条留档）
-- 重点（窄）：①增量是否与 R08 前行为等价（显隐逻辑同一句、文案同一句、类型收紧不改变运行时行为）；②composable 的自动导入在类型检查与端到端构建下真实成立（窗口已跑 typecheck（类型检查）退出码 0 与 14 个文件 267 项全过，评审读代码核对即可）；③增量里有没有新的违规或越界
-- 输出：按协议第 5 节格式落盘 .scratch/checklist-m1/reviews/R09-review.md，每轴 400 字以内
-- 计数说明：按分级制（decision-log process-001），本票为高风险票——R08「通过」为第一个通过位，本轮「通过」即视为达成连续两轮、关票；「需返工」全部重置
+- 评审范围：工单 03 的全部实现——git diff 5547c48...8f3f41e 的代码部分（`app/`、`server/`、`test/`；当前 HEAD（最新提交）：8f3f41e；工单面 `.scratch/checklist-m1/issues/03-standard-import-access.md`，实施记录在其 Comments 首条）
+- 规格来源：`.scratch/checklist-m1/spec.md`——「按人授权」一节（标准导入接口分写/读两类的清单）、「菜单访问」一节、「每张票的共同约定」；待用户裁定 D2、D8、D21、D24 已裁定同意暂定做法（`.scratch/autopilot/deferred.md` 裁定节）
+- 规范来源：`docs/adr/`（两份架构决策记录连同修订记录；工单 02 刚交付的 `server/utils/permission-service.ts` 是判定服务——本票接它，不改它）、`AGENTS.md` 写作规范（全大写缩写每次括注中文）、Fowler（福勒）坏味道基线
+- 工单 01 的登录门与工单 02 的角色权限基础设施不在本次评审范围（已分别由 R06/R07、R08/R09 关票），但本票的 401/403 行为依赖它们
+- 替用户先做的取舍：实施细节四条，逐条列在工单 Comments 首条（未登延后账本——不构成需求分叉）；其中**取舍②提请评审关注：导入页第②步的「进入人工校核」「发布入库 / 差异核对」导航类按钮对无权限者保留**（通往只读内容；票面「看不到……发布……的按钮」按「发起写动作的按钮」理解，校核台顶部的「发布入库」已隐藏；真正的发布 POST 已由接口层权限闸守住并有用例）
+- 重点：①七个写接口的权限闸是否齐全且在处理器第一行（票面清单 vs `server/api/import/`、`server/api/standard/` 全部文件再核一遍——凡是改库或存档的都要接）；②操作人传递链是否完整（upload→importDocx 的 importerUserId；四类校核→recordReview；批量确认只写被确认的行；不传时保持「演示账号」现状、存量不回填）；③标准导入链的业务规则（解析、查重、校核规则、发布事务）是否确实未改；④客户端伪造导入人照旧被忽略；⑤端到端只增不减、断言钉住验收项
+- 输出：按协议第 5 节格式落盘 .scratch/checklist-m1/reviews/R10-review.md，每轴 400 字以内
+- 计数说明：按分级制（decision-log process-001），本票为高风险票（权限），需两轮——「有条件通过」的必改项处置提交后，紧接的下一轮「通过」即视为达成；「需返工」全部重置

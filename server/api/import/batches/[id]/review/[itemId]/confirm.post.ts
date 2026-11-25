@@ -2,10 +2,10 @@
 // 按人授权（M1 工单 03）：需 standard.import.write；校核人取当前登录用户（姓名与身份列一并写入）
 import { requirePermission } from '../../../../../../utils/permission-service'
 import { reviewIds, reviewResult } from '../../../../../../utils/review-http'
-import { confirmItem } from '../../../../../../utils/review-service'
+import { confirmItem, reviewActorOf } from '../../../../../../utils/review-service'
 
 export default defineEventHandler((event) => {
   const user = requirePermission(event, 'standard.import.write')
   const { batchId, itemId } = reviewIds(event)
-  return reviewResult(() => confirmItem(batchId, itemId, { name: user.displayName, userId: user.id }))
+  return reviewResult(() => confirmItem(batchId, itemId, reviewActorOf(user)))
 })
