@@ -34,7 +34,7 @@ Status: ready-for-agent
 ### 做法
 
 1. 服务（在 `server/utils/plan-service.ts` 里扩展）：`submitBatch`、`reviewBatch({ decision, comment })`、`publishBatch`、`submitSpecialEntry`、`reviewSpecialEntry`、`listStaleReferences(batchId)`、`refreshReferences(batchId)`。
-   - 状态流转（提交、退回、发布）一律「按旧状态条件更新」：更新语句带旧状态条件，更新行数为 0 就拒绝（防重复提交、防对未获批批次发布——批次表没有并发修订号列，靠这个）。审批的幂等不走状态列（审批通过不改批次状态）：靠审批事件待办办结——提交时先记 `pending` 待办（`assignedTo` 指向审批人），审批办结置 `completed`，办结后无待办、第二次审批被拒（机制照 M1（里程碑 1，检查单）工单 09）。
+   - 状态流转（提交、退回、发布）一律「按旧状态条件更新」：更新语句带旧状态条件，更新行数为 0 就拒绝（防重复提交、防重复发布、防草稿/退回状态发布——批次表没有并发修订号列，靠这个；「审批已通过」的判定不靠状态列，由发布校验以审批事件判定）。审批的幂等不走状态列（审批通过不改批次状态）：靠审批事件待办办结——提交时先记 `pending` 待办（`assignedTo` 指向审批人），审批办结置 `completed`，办结后无待办、第二次审批被拒（机制照 M1（里程碑 1，检查单）工单 09）。
    - 流程快照形状与审批权限读取照 M1（里程碑 1，检查单）工单 09：`{ settingId, revisionNo, nodes: [{ code, name, permission }] }`，审批权限取首节点的。
    - 发布事务：批次快照（条目清单、各条预挂的检查单编码/版本修订号/模板编码修订号、专业、月份、组长）＋条目 `published_scope_json`（同粒度）＋`original_selection_json`（原选择全文）＋状态与 `publishedAt`/`approvedAt`。审批人、审批时间、退回原因没有列，记业务事件（规格「字段撑不住」清单第 1 条）。
    - 引用更新：`listStaleReferences` 比较预挂行的 `checklist_version_id` 与该检查单当前生效版本（用 M1（里程碑 1，检查单）落点 `GET /api/checklists/[id]/versions` 背后的读模型函数，不另写一套）；`refreshReferences` 只对草稿批次生效。
