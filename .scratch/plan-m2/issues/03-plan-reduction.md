@@ -18,6 +18,7 @@ Status: ready-for-agent
 - [ ] 业务事件：变更的创建、提交（待办落点指向审批人）、审批办结、应用各记一条，对象类型 `plan_change`（证据：服务层测试）
 - [ ] 权限：申请、提交需 `plan.write`；审批需 `plan.approve`；无权 403、未登录 401、对象不存在 404（证据：端到端用例）
 - [ ] 页面：`/plans/annual` 的条目详情提供「发起调减」向导（选计划行、填原因）与变更记录列表（状态时间线）；入口按状态与权限显示（证据：冒烟清单）
+- [ ] 变更历史追溯（演示增补）：条目详情的「变更记录」聚合该条目与所属任务全部变更业务事件的时间线——调减、排期与组长变更、成员与负责人调整、下发与撤回，时间、操作人、事件摘要可见（执行层调整不走审批但留痕可翻）（证据：服务层测试＋冒烟清单）
 - [ ] `npm run typecheck` 退出码 0；`npm run test` 全过，只增不减（证据：两条命令的输出）
 - [ ] 测试与冒烟没有触碰 `data/audit.db` 一族文件与 `data/uploads`（证据：测试内的真实数据守卫通过）
 
@@ -34,7 +35,7 @@ Status: ready-for-agent
 
 1. 服务（在 `server/utils/plan-service.ts` 里扩展）：`createReduction`（校验目标行属于 `active` 条目、逐行查实例填写状态，混有已填写实例的整单拒绝）、`submitChange`、`reviewChange`（通过即同事务 `applyReduction`：行转 `reduced`、未填写实例 `scope_status` 转 `reduced`、条目按情况转 `reduced`、写 `appliedAt`）、`listChanges(entryId)`。前后快照的形状：`{ planChecklists: [{ id, kind, code, name, versionRevision, executionStatus, firstFilledAt }], entryStatus }`。
 2. 接口：`POST /api/plans/entries/[id]/changes`（请求体 `{ planChecklistIds, reason }`）、`POST /api/plans/changes/[id]/submit`、`POST /api/plans/changes/[id]/review`、`GET /api/plans/entries/[id]/changes`。
-3. 页面：条目详情抽屉加「发起调减」向导与变更记录区。
+3. 页面：条目详情抽屉加「发起调减」向导与变更记录区（含全部变更事件时间线——按业务事件的对象聚合，演示增补）。
 4. 测试：`test/plan-service.test.ts` 增补（构造已发布批次＋下发过的实例做调减场景——下发能力来自工单 04，若本票先于工单 04 实施，用直接写测试库的方式构造实例行，工单 04 落地后换成真实下发路径并保留断言）；端到端增补调减全链与形态用例。
 
 ### 影响面
