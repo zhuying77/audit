@@ -10,7 +10,7 @@ Category: enhancement
 Status: ready-for-agent
 
 - [ ] 批次提交：仅草稿或退回状态可提交；条目数至少一条、每条至少一张预挂行，否则 400 并说明原因；提交时读取当前生效的 `plan_workflow`，把配置标识、修订号、节点写进批次的流程快照；库里没有生效配置或配置不是单节点时拒绝提交并说明原因（证据：服务层测试）
-- [ ] 审批：需 `plan.approve`（以批次上的流程快照为准）；通过→批次状态保持 `under_review`，「审批已通过」以审批业务事件判定（状态枚举里没有「已批准」值）；退回→意见必填、批次转 `returned` 可整批重提；重复提交、重复审批、对不在审批中的批次审批被状态条件挡住，不产生第二条事件（证据：服务层测试）
+- [ ] 审批：需 `plan.approve`（以批次上的流程快照为准）；通过→批次状态保持 `under_review`，「审批已通过」以审批业务事件判定（状态枚举里没有「已批准」值）；退回→意见必填、批次转 `returned` 可整批重提；重复提交与对不在审批中的批次审批被状态条件挡住，重复审批由审批事件待办办结拦住（`pending`→`completed`，办结后无待办、第二次审批被拒），不产生第二条事件（证据：服务层测试）
 - [ ] 发布：需 `plan.write`；仅「审批已通过（以审批事件判定）且未发布」可发布；一个事务内写批次 `publishedAt` 与 `publishedSnapshotJson`（整批条目与预挂汇总）、各年度条目 `publishedScopeJson` 与状态 `active`、各 `plan_checklist.originalSelectionJson` 定格为发布时选择（预挂期初值被覆盖，此后不被自动更新覆盖）；中途出错全部回滚（证据：服务层测试＋查库核对快照内容）
 - [ ] 快照保护：发布后再发布新版本检查单、改模板，批次的发布快照与 `original_selection_json` 不变（构造场景：覆盖发布后查快照仍为发布时内容）（证据：服务层测试）
 - [ ] 已发布批次不可编辑、不可删除、不出新修订；已提交审批的批次不可编辑（D2）（证据：服务层测试）
@@ -34,7 +34,7 @@ Status: ready-for-agent
 ### 做法
 
 1. 服务（在 `server/utils/plan-service.ts` 里扩展）：`submitBatch`、`reviewBatch({ decision, comment })`、`publishBatch`、`submitSpecialEntry`、`reviewSpecialEntry`、`listStaleReferences(batchId)`、`refreshReferences(batchId)`。
-   - 状态流转一律「按旧状态条件更新」：更新语句带旧状态条件，更新行数为 0 就拒绝（防重复提交、重复审批——批次表没有并发修订号列，靠这个）。
+   - 状态流转（提交、退回、发布）一律「按旧状态条件更新」：更新语句带旧状态条件，更新行数为 0 就拒绝（防重复提交、防对未获批批次发布——批次表没有并发修订号列，靠这个）。审批的幂等不走状态列（审批通过不改批次状态）：靠审批事件待办办结——提交时先记 `pending` 待办（`assignedTo` 指向审批人），审批办结置 `completed`，办结后无待办、第二次审批被拒（机制照 M1（里程碑 1，检查单）工单 09）。
    - 流程快照形状与审批权限读取照 M1（里程碑 1，检查单）工单 09：`{ settingId, revisionNo, nodes: [{ code, name, permission }] }`，审批权限取首节点的。
    - 发布事务：批次快照（条目清单、各条预挂的检查单编码/版本修订号/模板编码修订号、专业、月份、组长）＋条目 `published_scope_json`（同粒度）＋`original_selection_json`（原选择全文）＋状态与 `publishedAt`/`approvedAt`。审批人、审批时间、退回原因没有列，记业务事件（规格「字段撑不住」清单第 1 条）。
    - 引用更新：`listStaleReferences` 比较预挂行的 `checklist_version_id` 与该检查单当前生效版本（用 M1（里程碑 1，检查单）落点 `GET /api/checklists/[id]/versions` 背后的读模型函数，不另写一套）；`refreshReferences` 只对草稿批次生效。
