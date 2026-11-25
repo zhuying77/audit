@@ -14,6 +14,33 @@ export function notFound(message: string): H3Error {
   return createError({ statusCode: 404, statusMessage: 'Not Found', message })
 }
 
+/**
+ * 领域异常到接口响应的共用映射（M1（里程碑 1，检查单）工单 07 抽出）：执行一段操作——
+ * 抛出「被拒绝」异常转成 400、抛出「找不到」异常或操作返回空值转成 404，其余错误原样抛出。
+ * 异常类与「返回空值时的 404 文案」由调用方传入（检查单传自定义检查单的异常类，校核接口传 ReviewRejected / ReviewNotFound 与「批次不存在」）；
+ * 「被拒绝」异常类可省略（纯读接口没有 400 的领域异常，工单 09 的事件清单接口即此用法）。
+ * 原因一律放响应体 message（用本文件现成的 badRequest 与 notFound），状态行只用标准短语。
+ * 数据约定（.scratch/checklist-m1/spec.md）：领域异常到接口响应的映射用一个共用函数，不每个模块抄一份。
+ */
+export function domainResult<T>(run: () => T, errors: {
+  /** 操作被业务规则拒绝（400）时抛的异常类；纯读接口可省略 */
+  rejected?: new (message: string) => Error
+  /** 目标对象不存在（404）时抛的异常类 */
+  missing: new (message: string) => Error
+  /** 操作返回空值（null）时的 404 文案 */
+  missingMessage: string
+}): T {
+  try {
+    const result = run()
+    if (result === null) throw notFound(errors.missingMessage)
+    return result
+  } catch (e) {
+    if (errors.rejected && e instanceof errors.rejected) throw badRequest(e.message)
+    if (e instanceof errors.missing) throw notFound(e.message)
+    throw e
+  }
+}
+
 /** 认出「库里没有这张表」并给出给用户看的原因；别的情况返回空 */
 export function missingTableReason(error: unknown): string | null {
   const message = error instanceof Error ? error.message : ''

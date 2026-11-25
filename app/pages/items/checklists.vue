@@ -168,6 +168,14 @@ const disciplineName = (code: string) => disciplines.value.find((d) => d.code ==
 /** 一条检查项的判据总数 */
 const criterionCount = (row: ChecklistVersionItemRow) => row.content?.criteria.length ?? 0
 
+/** 引用创建自制检查单（工单 07）：持编制权限的人可以从这张标准检查单引用建单——
+ *  跳到自制检查单列表页并带 createFrom 参数，那边自动打开新建对话框并预选本单为来源 */
+const canCreateCustom = computed(() => auth.can('checklist.custom.write'))
+function createFromThis() {
+  if (!detail.value) return
+  navigateTo(`/items/custom-checklists?createFrom=${detail.value.id}`)
+}
+
 /** 一条检查项的判据按档分组（档内按接口返回顺序） */
 function criteriaTiers(row: ChecklistVersionItemRow): { level: string; items: { seq: string; text: string }[] }[] {
   const tiers: { level: string; items: { seq: string; text: string }[] }[] = []
@@ -295,6 +303,10 @@ onMounted(() => {
         <div class="head-line">
           <b class="code">{{ detail.code }}</b>
           <span class="name">{{ detail.name }}</span>
+          <!-- 引用创建自制检查单（M1（里程碑 1，检查单）工单 07）：跳到自制检查单页并预选本单为来源；
+               有编制权限才显示，服务端校验不依赖按钮显隐 -->
+          <el-button v-if="canCreateCustom" link type="primary" class="create-custom"
+            @click="createFromThis">引用创建自制检查单</el-button>
         </div>
         <p class="muted">
           {{ detail.standardVersion ?? '—' }} ·
@@ -383,6 +395,7 @@ onMounted(() => {
 .head-line { display: flex; align-items: baseline; gap: 10px; margin-bottom: 4px; }
 .head-line .code { font-size: 16px; }
 .head-line .name { color: #606266; }
+.head-line .create-custom { padding: 0; }
 .version-line { display: flex; align-items: center; gap: 10px; margin: 8px 0; }
 .frozen-note { margin-bottom: 8px; }
 .foot { margin-top: 12px; }

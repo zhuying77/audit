@@ -45,6 +45,7 @@ const menus = computed<{ label: string; children: { label: string; to: string }[
       { label: '标准导入', to: '/items/import' },
       { label: '事项清单', to: '/items' },
       { label: '标准检查单', to: '/items/checklists' },
+      { label: '自制检查单', to: '/items/custom-checklists' }, // M1（里程碑 1，检查单）工单 07
     ],
   },
   { label: '审计员资质管理', children: [{ label: '审计员档案', to: '/auditors' }] },

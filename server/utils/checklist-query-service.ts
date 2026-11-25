@@ -8,7 +8,7 @@
 import { and, asc, desc, eq, inArray } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import { useDb } from '../db'
-import { auditItem, checklist, checklistItem, checklistVersion, maturityCriteria } from '../db/schema'
+import { appUser, auditItem, checklist, checklistItem, checklistVersion, maturityCriteria } from '../db/schema'
 import { clampPage } from './import-service'
 import { loadGenerationSnapshot, type StandardItemContent } from './standard-checklist-service'
 import { libraryComparedValues } from './publish-service'
@@ -24,7 +24,7 @@ export interface ChecklistScope {
   subsection?: string
 }
 
-/** 检查单列表的一行：编号、名称、种类、检查单状态、最新修订号与状态、生效修订号、检查项数（生效版本的）、标准版本、专业码清单 */
+/** 检查单列表的一行：编号、名称、种类、检查单状态、最新修订号与状态、生效修订号、检查项数、标准版本、专业码清单、更新时间 */
 export interface ChecklistListRow {
   id: number
   code: string
@@ -37,22 +37,30 @@ export interface ChecklistListRow {
   itemCount: number
   standardVersion: string | null
   disciplines: string[]
+  /** 更新时间（零时区时间串；界面按中国时区显示）——自制检查单列表页的「更新时间」列（工单 07） */
+  updatedAt: string
 }
 
-/** 版本清单的一行 */
+/** 版本清单的一行（M1（里程碑 1，检查单）工单 09 起带提交时间与编制人，供自制检查单的版本历史页签） */
 export interface ChecklistVersionSummary {
   revisionNo: number
   status: string
   createdAt: string
+  /** 提交审批时间（未提交过为空） */
+  submittedAt: string | null
   effectiveAt: string | null
+  /** 编制人姓名（该版本创建者的显示姓名） */
+  createdByName: string | null
   itemCount: number
 }
 
-/** 检查单详情：列表行的字段加版本清单（最新在前） */
+/** 检查单详情：列表行的字段加版本清单（最新在前）；编制人姓名供自制检查单详情页头部显示（工单 07） */
 export interface ChecklistDetail extends ChecklistListRow {
   autoGroupKey: string | null
   createdAt: string
   updatedAt: string
+  /** 编制人姓名（created_by 的显示姓名；历史数据没有编制人时为空） */
+  createdByName: string | null
   versions: ChecklistVersionSummary[]
 }
 
@@ -75,7 +83,11 @@ export interface ChecklistVersionItemRow {
   sourceType: 'standard' | 'internal'
   /** 标准项引用的条款编号（自定义项为空） */
   code: string | null
-  /** 检查说明（工单 08 起可编辑，本票恒为空） */
+  /** 标准项引用的条款库行标识（自定义项为空）——编辑器保存回写与「已引用置灰」用（工单 08 起） */
+  standardItemId: number | null
+  /** 检查项显示编号：标准项＝条款编号，自定义项＝CUS（自定义）-<序号>（工单 07 起带出，数据约定的显示编号） */
+  displayNo: string
+  /** 检查说明（工单 08 起可编辑，本票先具备读取能力） */
   checkInstruction: string | null
   /** 是否为生成时的冻结内容（标准项取到该版本的生成事件快照时为真） */
   frozen: boolean
@@ -116,17 +128,28 @@ const loadVersionItemRows = (db: Dbx, versionIds: number[]) =>
         .orderBy(asc(checklistItem.sortOrder)).all()
     : []
 
-/** 一张检查单的版本清单（最新在前），各带检查项数 */
+/** 一张检查单的版本清单（最新在前），各带检查项数、提交时间与编制人姓名（工单 09 起版本历史页签用） */
 function versionSummaries(db: Dbx, checklistId: number): ChecklistVersionSummary[] {
   const versions = loadVersions(db, checklistId)
   const counts = new Map(versions.map((v) => [v.id, 0]))
   for (const row of loadVersionItemRows(db, versions.map((v) => v.id)))
     counts.set(row.checklistVersionId, (counts.get(row.checklistVersionId) ?? 0) + 1)
+  // 编制人姓名：本单各版本的创建者一批查出（演示规模每单几个版本，不为它建缓存）
+  const creatorIds = [...new Set(versions.map((v) => v.createdBy).filter((id): id is number => id !== null))]
+  const creatorNames = new Map(
+    creatorIds.length
+      ? db.select({ id: appUser.id, displayName: appUser.displayName }).from(appUser)
+          .where(inArray(appUser.id, creatorIds)).all()
+          .map((u) => [u.id, u.displayName])
+      : [],
+  )
   return versions.map((v) => ({
     revisionNo: v.revisionNo,
     status: v.status,
     createdAt: v.createdAt,
+    submittedAt: v.submittedAt,
     effectiveAt: v.effectiveAt,
+    createdByName: v.createdBy === null ? null : (creatorNames.get(v.createdBy) ?? null),
     itemCount: counts.get(v.id) ?? 0,
   }))
 }
@@ -138,6 +161,18 @@ const parseScope = (json: string): ChecklistScope => {
   } catch {
     return {}
   }
+}
+
+/** 自定义项的键 C:<序号> 里的序号；键不是这个形状返回空（标准项的键 S:<条款编号> 走另一支） */
+export function customKeySeq(itemKey: string): number | null {
+  const m = /^C:(\d+)$/.exec(itemKey)
+  return m ? Number(m[1]) : null
+}
+
+/** 自定义项的显示编号：CUS（自定义）-<序号>（数据约定）；键不合形状时原样显示键（不冒充） */
+export const customDisplayNo = (itemKey: string) => {
+  const seq = customKeySeq(itemKey)
+  return seq === null ? itemKey : `CUS-${seq}`
 }
 
 /** 签名口径内容的展开（快照与现行条款两侧共用一个视图形状） */
@@ -166,15 +201,20 @@ function currentContentOf(row: typeof auditItem.$inferSelect, criteria: (typeof 
 
 // ---------- 列表 ----------
 
-/** 检查单列表的筛选：种类、专业、标准版本、关键词（编号或名称包含；其余筛选等用到的票再加） */
+/** 检查单列表的筛选：种类、专业、标准版本、关键词（编号或名称包含）、最新版本状态
+ *  （M1（里程碑 1，检查单）工单 07 起自制检查单列表页按状态筛选——筛的是「最新版本的状态」） */
 export interface ChecklistListFilter {
   kind?: string
   discipline?: string
   standardVersion?: string
+  status?: string
   q?: string
 }
 
-/** 检查单列表：每行带版本与状态汇总；按编号自然序排序后内存分页（演示规模单册 22 张） */
+/** 检查单列表：每行带版本与状态汇总；按编号自然序排序后内存分页（演示规模单册 22 张）。
+ *  专业与标准版本：有生效版本取生效版本的适用范围（标准检查单恒走这条路，行为不变），
+ *  没有则回退最新版本的自制检查单适用范围——自制检查单的适用范围由检查项推出（保存时写入，全是自定义项时为空），
+ *  草稿期也有专业与标准版本可看；检查项数同理（有生效版本数生效版本，否则数最新版本） */
 export function listChecklists(filter: ChecklistListFilter, rawPage: unknown = 1, rawSize: unknown = 20)
   : { total: number; items: ChecklistListRow[] } {
   const db = useDb()
@@ -187,19 +227,24 @@ export function listChecklists(filter: ChecklistListFilter, rawPage: unknown = 1
     const versions = loadVersions(db, row.id)
     const latest = versions[0]
     const effective = versions.find((v) => v.status === 'effective')
-    const scope = effective ? parseScope(effective.applicableScopeJson) : {}
+    const scopeVersion = effective ?? latest // 标准检查单恒有生效版本，走 effective（行为不变）
+    const scope = scopeVersion ? parseScope(scopeVersion.applicableScopeJson) : {}
     const disciplines = scope.disciplines ?? []
     if (filter.discipline && !disciplines.includes(filter.discipline)) continue
     if (filter.standardVersion && (scope.standardVersion ?? '') !== filter.standardVersion) continue
+    if (filter.status && (latest?.status ?? '') !== filter.status) continue
     if (needle && !`${row.code} ${row.name}`.toLowerCase().includes(needle)) continue
     list.push({
       id: row.id, code: row.code, name: row.name, kind: row.kind, status: row.status,
       latestRevisionNo: latest?.revisionNo ?? null,
       latestRevisionStatus: latest?.status ?? null,
       effectiveRevisionNo: effective?.revisionNo ?? null,
-      itemCount: effective ? loadVersionItemRows(db, [effective.id]).length : 0,
+      itemCount: effective
+        ? loadVersionItemRows(db, [effective.id]).length
+        : (latest ? loadVersionItemRows(db, [latest.id]).length : 0),
       standardVersion: scope.standardVersion ?? null,
       disciplines,
+      updatedAt: row.updatedAt,
     })
   }
   list.sort((a, z) => byNaturalCode(a.code, z.code))
@@ -211,7 +256,8 @@ export function listChecklists(filter: ChecklistListFilter, rawPage: unknown = 1
 // ---------- 详情与版本清单 ----------
 
 /** 一张检查单的详情（含版本清单，最新在前）；不存在返回空。版本清单与逐版计数直接用
- *  versionSummaries（R16 规范轴建议 1 的收敛：原先这里手写了一份同样的循环） */
+ *  versionSummaries（R16 规范轴建议 1 的收敛：原先这里手写了一份同样的循环）。
+ *  适用范围与检查项数：有生效版本取生效版本（标准检查单恒走这条路），否则回退最新版本（自制检查单草稿期，工单 07） */
 export function getChecklistDetail(id: number): ChecklistDetail | null {
   const db = useDb()
   const [row] = db.select().from(checklist).where(eq(checklist.id, id)).limit(1).all()
@@ -219,13 +265,20 @@ export function getChecklistDetail(id: number): ChecklistDetail | null {
   const versions = loadVersions(db, row.id)
   const latest = versions[0]
   const effective = versions.find((v) => v.status === 'effective')
-  const scope = effective ? parseScope(effective.applicableScopeJson) : {}
+  const scopeVersion = effective ?? latest
+  const scope = scopeVersion ? parseScope(scopeVersion.applicableScopeJson) : {}
   const summaries = versionSummaries(db, row.id)
-  const effectiveCount = summaries.find((s) => s.revisionNo === effective?.revisionNo)?.itemCount ?? 0
+  const effectiveCount = summaries.find((s) => s.revisionNo === effective?.revisionNo)?.itemCount
+    ?? summaries.find((s) => s.revisionNo === latest?.revisionNo)?.itemCount ?? 0
+  // 编制人姓名：created_by 指向的用户显示姓名（自制检查单详情页头部，工单 07）
+  const creator = row.createdBy
+    ? db.select({ displayName: appUser.displayName }).from(appUser).where(eq(appUser.id, row.createdBy)).limit(1).all()[0]
+    : undefined
   return {
     id: row.id, code: row.code, name: row.name, kind: row.kind, status: row.status,
     autoGroupKey: row.autoGroupKey,
     createdAt: row.createdAt, updatedAt: row.updatedAt,
+    createdByName: creator?.displayName ?? null,
     latestRevisionNo: latest?.revisionNo ?? null,
     latestRevisionStatus: latest?.status ?? null,
     effectiveRevisionNo: effective?.revisionNo ?? null,
@@ -277,7 +330,8 @@ export function getChecklistVersionItems(checklistId: number, revisionNo: number
   const items: ChecklistVersionItemRow[] = composition.map((c) => {
     if (c.sourceType === 'internal') {
       return {
-        itemKey: c.itemKey, sourceType: 'internal', code: null,
+        itemKey: c.itemKey, sourceType: 'internal', code: null, standardItemId: null,
+        displayNo: customDisplayNo(c.itemKey),
         checkInstruction: c.checkInstruction, frozen: false, content: null,
         requirementText: c.requirementText, requirementTextEn: c.requirementTextEn,
       }
@@ -285,14 +339,16 @@ export function getChecklistVersionItems(checklistId: number, revisionNo: number
     const snap = snapByKey.get(c.itemKey)
     if (snap) {
       return {
-        itemKey: c.itemKey, sourceType: 'standard', code: snap.code,
+        itemKey: c.itemKey, sourceType: 'standard', code: snap.code, standardItemId: c.standardItemId,
+        displayNo: snap.code, // 标准项的显示编号就是条款编号
         checkInstruction: c.checkInstruction, frozen: true, content: viewOf(snap.content),
         requirementText: null, requirementTextEn: null,
       }
     }
     const lib = c.standardItemId !== null ? libById.get(c.standardItemId) : undefined
     return {
-      itemKey: c.itemKey, sourceType: 'standard', code: lib?.code ?? null,
+      itemKey: c.itemKey, sourceType: 'standard', code: lib?.code ?? null, standardItemId: c.standardItemId,
+      displayNo: lib?.code ?? c.itemKey,
       checkInstruction: c.checkInstruction, frozen: false,
       content: lib
         ? viewOf(currentContentOf(lib, libCriteria.filter((k) => k.itemCode === lib.code && k.versionCode === lib.versionCode)))
@@ -308,7 +364,11 @@ export function getChecklistVersionItems(checklistId: number, revisionNo: number
         revisionNo: version.revisionNo,
         status: version.status,
         createdAt: version.createdAt,
+        submittedAt: version.submittedAt,
         effectiveAt: version.effectiveAt,
+        createdByName: version.createdBy === null
+          ? null
+          : (db.select({ displayName: appUser.displayName }).from(appUser).where(eq(appUser.id, version.createdBy)).limit(1).all()[0]?.displayName ?? null),
         itemCount: items.length,
         scope: parseScope(version.applicableScopeJson),
         frozen: snapshot !== null,
