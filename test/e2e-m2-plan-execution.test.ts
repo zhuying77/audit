@@ -1,21 +1,25 @@
-// 计划与执行切片（M2（里程碑 2，计划与执行））工单 01＋02 组票的接口层端到端测试：
+// 计划与执行切片（M2（里程碑 2，计划与执行））工单 01＋02 组票与工单 04 的接口层端到端测试：
 // 真实构建、装种子、真实登录（演示管理员持 plan.write 与 plan.approve）；从发布真实 ORG（组织）分册、
-// 生成标准检查单与发布一张模板起步，覆盖两个工单的接口主链：
+// 生成标准检查单与发布一张模板起步，覆盖三个工单的接口主链：
 // - 工单 01：建批次、录条目（可一并预挂）、批次详情、覆盖预演、复制与删除条目、批次删除；
 //   校验形态 400（类型、专业、重复预挂）、401（未登录）、403（审计员无 plan.write；读接口放行）、404（对象不存在）；
 // - 工单 02：提交审批（流程快照、待办）→ 退回（意见必填）→ 整批重提 → 通过（状态保持审批中）→ 发布
 //   （整批快照与条目发布范围快照冻结、original_selection_json 定格）；发布后不可编辑；引用更新提示与一键更新
-//   （标准检查单出新版后，草稿批次提示、已发布批次不提示）；专项条目独立提交与批准。
+//   （标准检查单出新版后，草稿批次提示、已发布批次不提示）；专项条目独立提交与批准；
+// - 工单 04：月度提取（专项不限月份）→ 任务幂等创建 → 排期与组长、成员、负责人（整专业授权校验的拒绝与通过）
+//   → 模板转单（instantiate 落点返回被正确挂接；草稿未生效不能下发）→ 下发（实例与评估行、待办事件）→
+//   重复下发 400 → 撤回与复活（同一实例）→ 权限形态（401/403/404）。
 // 隔离约定同既有端到端文件：只用 data/test-m2-plan-e2e 前缀的专属库与存档目录，结束时比对真实存档与开发库快照。
 import { readFileSync } from 'node:fs'
 import { afterAll, describe, expect, it } from 'vitest'
 import { FetchError } from 'ofetch'
-import { eq } from 'drizzle-orm'
-import { auditItem } from '../server/db/schema'
+import { and, eq } from 'drizzle-orm'
+import { assessment, auditItem, businessEvent, checklistExecution, checklistItem, checklistVersion } from '../server/db/schema'
 import type { PlanBatchDetail, BatchListRow, PlanEntryView } from '../server/utils/plan-service'
 import type { CoveragePreview } from '../server/utils/plan-derivation'
-import type { ChecklistListRow } from '../server/utils/checklist-query-service'
+import type { ChecklistListRow, ChecklistDetail } from '../server/utils/checklist-query-service'
 import type { PublishedTemplateRow } from '../server/utils/checklist-template-service'
+import type { MonthlyEntryRow, TaskDetailView } from '../server/utils/task-dispatch-service'
 import type { OrgNode, UserProfile } from '../server/utils/user-service'
 import { apiFetch, clearSession, loginAs, setupSeededServer } from './helpers/api-session'
 import { createTestIsolation } from './helpers/test-isolation'
@@ -368,5 +372,191 @@ describe('工单 02：提交→退回→重提→通过→发布全链', () => {
 
     // 清理：草稿批次删除
     await apiFetch(`/api/plans/batches/${draft.batchId}`, { method: 'DELETE' })
+  })
+})
+
+// ———————————————— 工单 04：月度排期与下发 ————————————————
+
+describe('工单 04：月度排期与下发', () => {
+  /** 主链条目（已发布 2027 批次，ORG（组织）1.1＋模板行）的任务与两条预挂行 */
+  let taskId04 = 0
+  let orgRowId = 0
+  let tplRowId = 0
+  let auditorZhang = 0
+  let auditorYu = 0
+
+  it('月度提取：2027-03 命中已发布年度条目与已批准专项（专项不限月份）；月份形状不合法 400', async () => {
+    const list = await apiFetch<{ month: string; items: MonthlyEntryRow[] }>('/api/tasks?month=2027-03')
+    const mine = list.items.find((r) => r.entryId === entryId)!
+    expect(mine).toMatchObject({ sourceType: 'annual', unitName: '南京分公司', planChecklistCount: 2, taskId: null })
+    expect(mine.batchCode).toBe('PB-2027-001')
+    // 专项（2027-05 立项）不限月份，2027-03 也列出
+    expect(list.items.some((r) => r.entryCode === 'PE-2027-0002')).toBe(true)
+    const bad = await apiFetch('/api/tasks?month=2027-13').catch((e: unknown) => e)
+    expect((bad as FetchError<any>).statusCode).toBe(400)
+
+    const auditors = await apiFetch<{ items: UserProfile[] }>('/api/roster/auditors')
+    auditorZhang = auditors.items.find((u) => u.account === 'zhangzhiming')!.id
+    auditorYu = auditors.items.find((u) => u.account === 'yuxiaochen')!.id
+  })
+
+  it('任务幂等创建（首次排期）→ 排期与组长 → 成员 → 负责人（整专业授权：无授权被拒、覆盖通过）', async () => {
+    const created = await apiFetch<{ taskId: number; code: string; created: boolean }>('/api/tasks', {
+      method: 'POST', body: { planEntryId: entryId },
+    })
+    expect(created).toMatchObject({ code: 'AP-2026-001', created: true })
+    taskId04 = created.taskId
+    const again = await apiFetch<{ taskId: number; created: boolean }>('/api/tasks', { method: 'POST', body: { planEntryId: entryId } })
+    expect(again).toMatchObject({ taskId: taskId04, created: false }) // 幂等：同一安排同一任务
+
+    let detail = await apiFetch<TaskDetailView>(`/api/tasks/${taskId04}`)
+    expect(detail).toMatchObject({ status: 'preparing', statusLabel: '排期准备' })
+    expect(detail.leaderId).toBe(leaderId) // 组长默认拟派组长
+    orgRowId = detail.rows.find((r) => r.kind === 'checklist')!.id
+    tplRowId = detail.rows.find((r) => r.kind === 'template')!.id
+
+    // 排期与组长（含各计划行计划执行日，随 schedule 段一并提交）
+    await apiFetch(`/api/tasks/${taskId04}`, {
+      method: 'PATCH',
+      body: { schedule: { startDate: '2027-03-01', endDate: '2027-03-31', leaderId, dates: { [String(orgRowId)]: '2027-03-10' } } },
+    })
+    const badDates = await apiFetch(`/api/tasks/${taskId04}`, {
+      method: 'PATCH', body: { schedule: { startDate: '2027-03-31', endDate: '2027-03-01' } },
+    }).catch((e: unknown) => e)
+    expect((badDates as FetchError<any>).statusCode).toBe(400)
+    expect(rejectReason(badDates)).toContain('早于开始日期')
+
+    // 成员：在用账号（无 ORG（组织）授权的于晓晨也先加进来——授权拒绝用例要用）
+    await apiFetch(`/api/tasks/${taskId04}`, { method: 'PATCH', body: { members: [leaderId, auditorZhang, auditorYu] } })
+    detail = await apiFetch<TaskDetailView>(`/api/tasks/${taskId04}`)
+    expect(detail.members.map((m) => m.userId).sort()).toEqual([leaderId, auditorZhang, auditorYu].sort())
+
+    // 负责人授权校验：于晓晨只有 FLT（飞行）授权，被拒并给可读原因（整专业粒度——义务④）
+    const denied = await apiFetch(`/api/tasks/${taskId04}`, {
+      method: 'PATCH', body: { owner: { planChecklistId: orgRowId, userId: auditorYu } },
+    }).catch((e: unknown) => e)
+    expect((denied as FetchError<any>).statusCode).toBe(400)
+    expect(rejectReason(denied)).toContain('没有「组织与管理（ORG）」专业的授权记录')
+    // 组长史国向有 ORG（组织）授权：通过
+    await apiFetch(`/api/tasks/${taskId04}`, {
+      method: 'PATCH', body: { owner: { planChecklistId: orgRowId, userId: leaderId } },
+    })
+    detail = await apiFetch<TaskDetailView>(`/api/tasks/${taskId04}`)
+    expect(detail.rows.find((r) => r.id === orgRowId)).toMatchObject({ ownerId: leaderId, ownerName: '史国向', authorizationWarning: null })
+  })
+
+  it('模板转单：instantiate 落点返回被正确挂接；草稿未生效不能下发；审批生效后可下发', async () => {
+    // 模板行未转单：下发被拒
+    const blocked = await apiFetch(`/api/tasks/${taskId04}/dispatch`, {
+      method: 'POST', body: { planChecklistIds: [tplRowId] },
+    }).catch((e: unknown) => e)
+    expect((blocked as FetchError<any>).statusCode).toBe(400)
+    expect(rejectReason(blocked)).toContain('模板行未转单')
+
+    // 转单：返回的新检查单被正确挂接到计划行（行不变、引用返回值）
+    const converted = await apiFetch<{ checklistId: number; checklistCode: string; checklistVersionRevisionNo: number }>(
+      `/api/tasks/${taskId04}/instantiate`, { method: 'POST', body: { planChecklistId: tplRowId } })
+    expect(converted.checklistVersionRevisionNo).toBe(1) // 草稿第 1 版
+    const twice = await apiFetch(`/api/tasks/${taskId04}/instantiate`, {
+      method: 'POST', body: { planChecklistId: tplRowId },
+    }).catch((e: unknown) => e)
+    expect((twice as FetchError<any>).statusCode).toBe(400)
+    expect(rejectReason(twice)).toContain('不能重复转单')
+    let detail = await apiFetch<TaskDetailView>(`/api/tasks/${taskId04}`)
+    const rowView = detail.rows.find((r) => r.id === tplRowId)!
+    expect(rowView).toMatchObject({ kind: 'checklist', checklistId: converted.checklistId, checklistCode: converted.checklistCode })
+    expect(rowView.dispatchBlockReason).toContain('没有生效版本') // 草稿未生效：不能下发的明确提示
+
+    // 落点核对的另一面：检查单读模型能看到这张草稿
+    const cl = await apiFetch<ChecklistDetail>(`/api/checklists/${converted.checklistId}`)
+    expect(cl.versions[0]).toMatchObject({ revisionNo: 1, status: 'draft' })
+
+    // 给转出的检查单补一个自定义项 → 提交审批 → 通过（生效）
+    await apiFetch(`/api/checklists/${converted.checklistId}/versions/1`, {
+      method: 'PUT',
+      body: { name: 'e2e 计划预挂模板（转单）', items: [{ sourceType: 'internal', requirementText: '转单用内部检查项。' }] },
+    })
+    await apiFetch(`/api/checklists/${converted.checklistId}/versions/1/submit`, { method: 'POST' })
+    await apiFetch(`/api/checklists/${converted.checklistId}/versions/1/review`, { method: 'POST', body: { decision: 'approve' } })
+
+    detail = await apiFetch<TaskDetailView>(`/api/tasks/${taskId04}`)
+    expect(detail.rows.find((r) => r.id === tplRowId)!.dispatchBlockReason).toBe('未分配检查单负责人') // 生效后只剩负责人
+    // 分配负责人（转出的检查单只有自定义项、适用范围无专业——授权不做专业拦截）
+    await apiFetch(`/api/tasks/${taskId04}`, { method: 'PATCH', body: { owner: { planChecklistId: tplRowId, userId: auditorYu } } })
+  })
+
+  it('下发：实例与评估行生成（分工默认＝负责人、钉当前生效版本）、下发待办事件；重复下发 400；撤回复活同一实例', async () => {
+    const outcome = await apiFetch<{ dispatchedCount: number; taskStatus: string; rows: { executionId: number; revived: boolean }[] }>(
+      `/api/tasks/${taskId04}/dispatch`, { method: 'POST', body: { planChecklistIds: [orgRowId, tplRowId] } })
+    expect(outcome.dispatchedCount).toBe(2)
+    expect(outcome.taskStatus).toBe('dispatched')
+
+    // 直查测试库核对：ORG（组织）1.1 行的实例钉当前生效版本（第 2 版）、评估行＝组成项数、分工默认＝负责人
+    const [effective] = db.select().from(checklistVersion)
+      .where(and(eq(checklistVersion.checklistId, org11.id), eq(checklistVersion.status, 'effective'))).all()
+    const [execution] = db.select().from(checklistExecution).where(eq(checklistExecution.planChecklistId, orgRowId)).all()
+    expect(execution!.checklistVersionId).toBe(effective!.id)
+    expect(execution!).toMatchObject({ ownerId: leaderId, scheduledDate: '2027-03-10', status: 'not_started' })
+    const composition = db.select().from(checklistItem).where(eq(checklistItem.checklistVersionId, effective!.id)).all()
+    const rows = db.select().from(assessment).where(eq(assessment.executionId, execution!.id)).all()
+    expect(rows).toHaveLength(composition.length)
+    expect(rows.every((r) => r.assigneeId === leaderId)).toBe(true)
+    // 下发事件：pending 待办、assignedTo＝负责人（D19 待办落点）
+    const [event] = db.select().from(businessEvent)
+      .where(and(eq(businessEvent.objectType, 'checklist_execution'), eq(businessEvent.objectId, execution!.id), eq(businessEvent.action, 'dispatched'))).all()
+    expect(event!).toMatchObject({ state: 'pending', assignedTo: leaderId })
+
+    // 重复下发 400
+    const repeat = await apiFetch(`/api/tasks/${taskId04}/dispatch`, {
+      method: 'POST', body: { planChecklistIds: [orgRowId] },
+    }).catch((e: unknown) => e)
+    expect((repeat as FetchError<any>).statusCode).toBe(400)
+    expect(rejectReason(repeat)).toContain('不能重复下发')
+
+    // 撤回（未填写）：转 withdrawn、待办取消；重新下发复活同一实例
+    const withdrawn = await apiFetch<{ status: string }>(`/api/executions/${execution!.id}/withdraw`, { method: 'POST' })
+    expect(withdrawn.status).toBe('withdrawn')
+    const [cancelled] = db.select().from(businessEvent)
+      .where(and(eq(businessEvent.objectId, execution!.id), eq(businessEvent.action, 'dispatched'))).all()
+    expect(cancelled!.state).toBe('cancelled')
+    const revived = await apiFetch<{ rows: { executionId: number; revived: boolean }[] }>(
+      `/api/tasks/${taskId04}/dispatch`, { method: 'POST', body: { planChecklistIds: [orgRowId] } })
+    expect(revived.rows[0]).toMatchObject({ executionId: execution!.id, revived: true }) // 同一实例复活
+    expect(db.select().from(checklistExecution).where(eq(checklistExecution.planChecklistId, orgRowId)).all()).toHaveLength(1)
+  })
+
+  it('权限与存在性：未登录 401、审计员（无 plan.write）写 403（读放行）、对象不存在 404', async () => {
+    clearSession()
+    const unauthList = await apiFetch('/api/tasks?month=2027-03').catch((e: unknown) => e)
+    expect((unauthList as FetchError<any>).statusCode).toBe(401)
+    const unauthCreate = await apiFetch('/api/tasks', { method: 'POST', body: { planEntryId: entryId } }).catch((e: unknown) => e)
+    expect((unauthCreate as FetchError<any>).statusCode).toBe(401)
+    const unauthWithdraw = await apiFetch('/api/executions/1/withdraw', { method: 'POST' }).catch((e: unknown) => e)
+    expect((unauthWithdraw as FetchError<any>).statusCode).toBe(401)
+
+    await loginAs('zhangzhiming') // 审计员：没有 plan.write
+    const readList = await apiFetch<{ items: MonthlyEntryRow[] }>('/api/tasks?month=2027-03') // 读接口只要登录
+    expect(readList.items.length).toBeGreaterThan(0)
+    const readDetail = await apiFetch<TaskDetailView>(`/api/tasks/${taskId04}`)
+    expect(readDetail.taskId).toBe(taskId04)
+    const forbiddenPatch = await apiFetch(`/api/tasks/${taskId04}`, {
+      method: 'PATCH', body: { members: [auditorZhang] },
+    }).catch((e: unknown) => e)
+    expect((forbiddenPatch as FetchError<any>).statusCode).toBe(403)
+    expect(rejectReason(forbiddenPatch)).toContain('月度排期与分工')
+    const forbiddenDispatch = await apiFetch(`/api/tasks/${taskId04}/dispatch`, {
+      method: 'POST', body: { planChecklistIds: [orgRowId] },
+    }).catch((e: unknown) => e)
+    expect((forbiddenDispatch as FetchError<any>).statusCode).toBe(403)
+    const forbiddenWithdraw = await apiFetch('/api/executions/999999/withdraw', { method: 'POST' }).catch((e: unknown) => e)
+    expect((forbiddenWithdraw as FetchError<any>).statusCode).toBe(403)
+
+    await loginAs('admin')
+    const absentTask = await apiFetch('/api/tasks/999999').catch((e: unknown) => e)
+    expect((absentTask as FetchError<any>).statusCode).toBe(404)
+    const absentEntry = await apiFetch('/api/tasks', { method: 'POST', body: { planEntryId: 999999 } }).catch((e: unknown) => e)
+    expect((absentEntry as FetchError<any>).statusCode).toBe(404)
+    const absentWithdraw = await apiFetch('/api/executions/999999/withdraw', { method: 'POST' }).catch((e: unknown) => e)
+    expect((absentWithdraw as FetchError<any>).statusCode).toBe(404)
   })
 })
