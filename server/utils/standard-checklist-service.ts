@@ -256,7 +256,8 @@ export function syncStandardChecklists(db: Dbx, actor: StandardSyncActor, now: s
       }
       let checklistId: number
       if (!existing) {
-        const created_ = tx.insert(checklist).values({
+        // 插入的检查单行（R16 规范轴建议 4：原名 created_ 为避撞计数器，改名为说得出它是什么的 inserted）
+        const inserted = tx.insert(checklist).values({
           code: `${target.disciplineCode} ${target.subsectionCode}`,
           name: target.subsectionTitle ?? target.subsectionCode,
           kind: 'standard',
@@ -266,7 +267,7 @@ export function syncStandardChecklists(db: Dbx, actor: StandardSyncActor, now: s
           createdAt: now,
           updatedAt: now,
         }).returning({ id: checklist.id }).get()!
-        checklistId = created_.id
+        checklistId = inserted.id
         created += 1
       } else {
         tx.update(checklist).set({ updatedAt: now }).where(eq(checklist.id, existing.id)).run()

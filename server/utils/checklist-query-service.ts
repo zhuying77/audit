@@ -210,7 +210,8 @@ export function listChecklists(filter: ChecklistListFilter, rawPage: unknown = 1
 
 // ---------- 详情与版本清单 ----------
 
-/** 一张检查单的详情（含版本清单，最新在前）；不存在返回空 */
+/** 一张检查单的详情（含版本清单，最新在前）；不存在返回空。版本清单与逐版计数直接用
+ *  versionSummaries（R16 规范轴建议 1 的收敛：原先这里手写了一份同样的循环） */
 export function getChecklistDetail(id: number): ChecklistDetail | null {
   const db = useDb()
   const [row] = db.select().from(checklist).where(eq(checklist.id, id)).limit(1).all()
@@ -219,9 +220,8 @@ export function getChecklistDetail(id: number): ChecklistDetail | null {
   const latest = versions[0]
   const effective = versions.find((v) => v.status === 'effective')
   const scope = effective ? parseScope(effective.applicableScopeJson) : {}
-  const counts = new Map(versions.map((v) => [v.id, 0]))
-  for (const item of loadVersionItemRows(db, versions.map((v) => v.id)))
-    counts.set(item.checklistVersionId, (counts.get(item.checklistVersionId) ?? 0) + 1)
+  const summaries = versionSummaries(db, row.id)
+  const effectiveCount = summaries.find((s) => s.revisionNo === effective?.revisionNo)?.itemCount ?? 0
   return {
     id: row.id, code: row.code, name: row.name, kind: row.kind, status: row.status,
     autoGroupKey: row.autoGroupKey,
@@ -229,16 +229,10 @@ export function getChecklistDetail(id: number): ChecklistDetail | null {
     latestRevisionNo: latest?.revisionNo ?? null,
     latestRevisionStatus: latest?.status ?? null,
     effectiveRevisionNo: effective?.revisionNo ?? null,
-    itemCount: effective ? (counts.get(effective.id) ?? 0) : 0,
+    itemCount: effectiveCount,
     standardVersion: scope.standardVersion ?? null,
     disciplines: scope.disciplines ?? [],
-    versions: versions.map((v) => ({
-      revisionNo: v.revisionNo,
-      status: v.status,
-      createdAt: v.createdAt,
-      effectiveAt: v.effectiveAt,
-      itemCount: counts.get(v.id) ?? 0,
-    })),
+    versions: summaries,
   }
 }
 
