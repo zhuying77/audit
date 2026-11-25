@@ -5,10 +5,10 @@
 ## Standards 轴（规范）
 
 **硬违规（AGENTS.md「写作规范（硬性）」：全大写缩写每次出现须括注中文）**
-- `app/layouts/default.vue:49`、`app/pages/items/custom-checklist-detail.vue:10/28/278`、`test/e2e-checklist.test.ts:69/608`：M1、M2 未括注（同文件他处均注，漏注）
-- `server/utils/checklist-template-service.ts:454`、`test/checklist-template-service.test.ts:169`：CK 未括注
-- `test/checklist-template-service.test.ts:3/98/143`、`test/e2e-checklist.test.ts:619`：TP 未括注
-- `test/e2e-checklist.test.ts:70/612/898`：ORG 未括注
+- `app/layouts/default.vue:49`、`app/pages/items/custom-checklist-detail.vue:10/28/278`、`test/e2e-checklist.test.ts:69/608`：M1（里程碑 1，检查单）、M2（里程碑 2，计划与执行）未括注（同文件他处均注，漏注）
+- `server/utils/checklist-template-service.ts:454`、`test/checklist-template-service.test.ts:169`：CK（检查单）未括注
+- `test/checklist-template-service.test.ts:3/98/143`、`test/e2e-checklist.test.ts:619`：TP（模板）未括注
+- `test/e2e-checklist.test.ts:70/612/898`：ORG（组织）未括注
 
 **判断题（Fowler（福勒）坏味道）**
 - Speculative Generality（投机泛化）：`custom-checklist-service.ts:204` `customKeyBasisOfChecklist` 全库零调用（模板实际用自建 `templateKeyBasis`），建议删除

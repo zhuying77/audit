@@ -275,7 +275,7 @@ async function doReturn() {
   }
 }
 
-// ---------- 另存为模板（原 M1 工单 10，按 process-001 移入 M2 首单元） ----------
+// ---------- 另存为模板（原 M1（里程碑 1，检查单）工单 10，按 process-001 移入 M2（里程碑 2，计划与执行）首单元） ----------
 
 const saveAsTemplateOpen = ref(false)
 const templateName = ref('')

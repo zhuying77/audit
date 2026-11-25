@@ -750,7 +750,7 @@ describe('工单 10：模板的建立、编辑、发布、停用与生成检查�
       await loginAs('admin')
     }
 
-    // 未登录 401（登录门先拦）：七个写接口各试一次
+    // 未登录 401（登录门先拦）：七个受控接口各试一次（六个写接口＋一个导出）
     clearSession()
     for (const attempt of [
       () => apiFetch('/api/checklist-templates', { method: 'POST', body: { name: 'x' } }),

@@ -129,7 +129,7 @@ export function scopeOfItems(db: Dbx, items: ChecklistItemNormalized[]): Checkli
  * - 各项的检查说明都 ≤1000 字；同一版本内键不重复；一个版本只引用同一个标准版本（D16）。
  * 抛 ChecklistRejected 表示被拒；通过时返回带键与顺序的规范化清单。
  * 键分配基准由调用方传入（工单 10 起模板用自己的键空间：模板编码下全部修订的自定义项键）；
- * 传入一张检查单的基准（customKeyBasisOfChecklist）时与原先按检查单取基准的行为完全一致。
+ * 包装函数 validateChecklistItems 传入一张检查单的基准，与原先按检查单取基准的行为完全一致。
  */
 export function validateChecklistItemsWithBasis(db: Dbx, basis: CustomKeyBasis, raw: unknown): ChecklistItemNormalized[] {
   if (!Array.isArray(raw)) reject('检查项清单必须是数组')
