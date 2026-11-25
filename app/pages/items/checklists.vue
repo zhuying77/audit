@@ -11,6 +11,7 @@ import { useAuthStore } from '~/stores/auth'
 import { errorReason } from '~/utils/error-reason'
 import { formatChinaTime } from '~/utils/china-time'
 import { markerLabel, natureTag } from '~/utils/standard-labels'
+import { checklistStatusLabel, revisionStatusLabel } from '~/utils/checklist-labels'
 
 useHead({ title: '标准检查单' })
 
@@ -41,14 +42,7 @@ const detail = ref<ChecklistDetail | null>(null)
 const selectedRevision = ref<number | null>(null)
 const versionItems = ref<ChecklistVersionItemsResult | null>(null)
 const itemsLoading = ref(false)
-
-/** 版本状态的中文标签（schema 的状态词表） */
-const revisionStatusLabel: Record<string, string> = {
-  effective: '生效', historical: '历史', draft: '草稿',
-  under_review: '审批中', returned: '已退回', inactive: '已停用',
-}
-/** 检查单状态的中文标签 */
-const checklistStatusLabel: Record<string, string> = { active: '在用', inactive: '已停用', archived: '已归档' }
+// 版本与检查单状态的中文标签从 app/utils/checklist-labels.ts 引入——与自制检查单两页共用一份（R19 兜底评审建议 3）
 
 function buildQuery(): string {
   const qp = new URLSearchParams({ kind: 'standard' })

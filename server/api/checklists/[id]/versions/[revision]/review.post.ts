@@ -7,6 +7,7 @@
 import { createError } from 'h3'
 import { useDb } from '../../../../../db'
 import { PERMISSIONS, requireLogin, type PermissionCode } from '../../../../../utils/permission-service'
+import { recordOperation } from '../../../../../utils/operation-log-service'
 import { approvePermissionOf, ChecklistNotFound, ChecklistRejected, reviewVersion } from '../../../../../utils/custom-checklist-service'
 import { requireChecklistActor, requireChecklistId, requireChecklistRevision } from '../../../../../utils/checklist-http'
 import { domainResult } from '../../../../../utils/http-errors'
@@ -17,8 +18,18 @@ export default defineEventHandler(async (event) => {
   // 先确认登录（401），再看快照权限码（403）——次序见文件头注释
   requireLogin(event)
   // 审批权限码以版本上的流程快照为准（工单 09）；不在权限表里的码一律拒绝
+  // （R19 兜底评审规格轴存疑 2：这里的 403 也是权限拒绝，补记 permission.denied 日志后再抛——与 requirePermission 的拒绝行为一致）
   const permission = approvePermissionOf(useDb(), id, revision)
   if (!(permission in PERMISSIONS)) {
+    const user = requireLogin(event)
+    recordOperation(useDb(), {
+      actorId: user.id,
+      actor: { account: user.account, displayName: user.displayName },
+      action: 'permission.denied',
+      result: 'failure',
+      // 操作日志的对象类型按规格只有批次与模板两种（业务事件才有检查单），对象信息放详情里
+      details: { permission, checklistId: id, revision },
+    })
     throw createError({
       statusCode: 403,
       statusMessage: 'Forbidden',
