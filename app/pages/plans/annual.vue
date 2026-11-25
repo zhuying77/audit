@@ -7,7 +7,7 @@
 // 预挂抽屉的数据来自两个落点接口：GET /api/checklists?selectable=true（在用且有生效版本的检查单）、
 // GET /api/checklist-templates?published=true（已发布模板）——页面原样展示来源、版本、状态与范围；
 // 模板行标注「预挂模板不等于可直接下发，下发前须转为有效检查单」（ITEM-19）。
-import type { BatchListRow, BatchDetail, PlanEntryView, StaleReferenceRow } from '~~/server/utils/plan-service'
+import type { BatchListRow, PlanBatchDetail, PlanEntryView, StaleReferenceRow } from '~~/server/utils/plan-service'
 import type { CoveragePreview } from '~~/server/utils/plan-derivation'
 import type { ChecklistListRow } from '~~/server/utils/checklist-query-service'
 import type { PublishedTemplateRow } from '~~/server/utils/checklist-template-service'
@@ -98,7 +98,7 @@ async function loadBatches() {
 // ---------- 编制工作区（选中批次） ----------
 
 const selectedId = ref<number | null>(null)
-const detail = ref<BatchDetail | null>(null)
+const detail = ref<PlanBatchDetail | null>(null)
 const detailLoading = ref(false)
 /** 该批次是否已有「审批通过」的审批事件（发布按钮的依据；服务端仍会以审批事件判定） */
 const batchApproved = computed(() => detail.value?.events.some((e) => e.action === 'approved' && e.state === 'completed') ?? false)
@@ -111,7 +111,7 @@ async function openBatch(id: number) {
   preview.value = null
   staleRows.value = []
   try {
-    detail.value = await $fetch<BatchDetail>(`/api/plans/batches/${id}`)
+    detail.value = await $fetch<PlanBatchDetail>(`/api/plans/batches/${id}`)
     await loadStale(id)
   } catch (err) {
     ElMessage.error(errorReason(err, '批次详情加载失败，请稍后重试'))

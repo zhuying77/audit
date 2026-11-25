@@ -12,7 +12,7 @@ import { afterAll, describe, expect, it } from 'vitest'
 import { FetchError } from 'ofetch'
 import { eq } from 'drizzle-orm'
 import { auditItem } from '../server/db/schema'
-import type { BatchDetail, BatchListRow, PlanEntryView } from '../server/utils/plan-service'
+import type { PlanBatchDetail, BatchListRow, PlanEntryView } from '../server/utils/plan-service'
 import type { CoveragePreview } from '../server/utils/plan-derivation'
 import type { ChecklistListRow } from '../server/utils/checklist-query-service'
 import type { PublishedTemplateRow } from '../server/utils/checklist-template-service'
@@ -127,7 +127,7 @@ describe('工单 01：批次与条目（创建、详情、预挂、复制删除�
     expect(entry.planChecklistCount).toBe(2)
     entryId = entry.entryId
 
-    const detail = await apiFetch<BatchDetail>(`/api/plans/batches/${batchId}`)
+    const detail = await apiFetch<PlanBatchDetail>(`/api/plans/batches/${batchId}`)
     expect(detail).toMatchObject({ code: 'PB-2027-001', planYear: 2027, status: 'draft', statusLabel: '草稿' })
     const view = detail.entries[0]!
     expect(view.planChecklists[0]).toMatchObject({ kind: 'checklist', checklistCode: 'ORG 1.1', checklistVersionRevisionNo: 1 })
@@ -152,16 +152,16 @@ describe('工单 01：批次与条目（创建、详情、预挂、复制删除�
   it('条目复制（预挂照搬）与删除；条目更新', async () => {
     const copy = await apiFetch<{ entryId: number; code: string }>(`/api/plans/entries/${entryId}/copy`, { method: 'POST' })
     expect(copy.code).toBe('PE-2027-0002')
-    const copyDetail = await apiFetch<BatchDetail>(`/api/plans/batches/${batchId}`)
+    const copyDetail = await apiFetch<PlanBatchDetail>(`/api/plans/batches/${batchId}`)
     expect(copyDetail.entries.find((e) => e.id === copy.entryId)!.planChecklists).toHaveLength(2) // 预挂照搬
     await apiFetch(`/api/plans/entries/${copy.entryId}`, { method: 'DELETE' })
-    const after = await apiFetch<BatchDetail>(`/api/plans/batches/${batchId}`)
+    const after = await apiFetch<PlanBatchDetail>(`/api/plans/batches/${batchId}`)
     expect(after.entries.find((e) => e.id === copy.entryId)).toBeUndefined()
     await apiFetch(`/api/plans/entries/${entryId}`, {
       method: 'PUT',
       body: { name: '2027 南京全面审计（改名）', auditedUnitId: unitIdNJ, auditType: 'FA', disciplineCodes: ['ORG'], plannedMonthFrom: '2027-03', plannedMonthUntil: '2027-04', proposedLeaderId: leaderId, background: '说明：年度全面审计。' },
     })
-    const renamed = await apiFetch<BatchDetail>(`/api/plans/batches/${batchId}`)
+    const renamed = await apiFetch<PlanBatchDetail>(`/api/plans/batches/${batchId}`)
     expect(renamed.entries[0]!.name).toBe('2027 南京全面审计（改名）')
   })
 
@@ -224,7 +224,7 @@ describe('工单 02：提交→退回→重提→通过→发布全链', () => {
       `/api/plans/batches/${batchId}/submit`, { method: 'POST' })
     expect(submitted.status).toBe('under_review')
     expect(submitted.workflow).toMatchObject({ revisionNo: 1, nodes: [{ permission: 'plan.approve' }] })
-    const detail = await apiFetch<BatchDetail>(`/api/plans/batches/${batchId}`)
+    const detail = await apiFetch<PlanBatchDetail>(`/api/plans/batches/${batchId}`)
     expect(detail.status).toBe('under_review')
     expect(detail.workflowSnapshot).toMatchObject({ revisionNo: 1 })
     expect(detail.events.find((e) => e.action === 'submitted')).toMatchObject({ state: 'pending', actorName: '演示管理员' })
@@ -259,7 +259,7 @@ describe('工单 02：提交→退回→重提→通过→发布全链', () => {
       method: 'POST', body: { decision: 'return', comment: '预算口径请再核对' },
     })
     expect(returned.status).toBe('returned')
-    let detail = await apiFetch<BatchDetail>(`/api/plans/batches/${batchId}`)
+    let detail = await apiFetch<PlanBatchDetail>(`/api/plans/batches/${batchId}`)
     expect(detail.status).toBe('returned')
     expect(detail.events.find((e) => e.action === 'returned')!.comment).toBe('预算口径请再核对')
     // 退回后条目仍可编辑（改了再整批重提）
@@ -273,7 +273,7 @@ describe('工单 02：提交→退回→重提→通过→发布全链', () => {
       method: 'POST', body: { decision: 'approve', comment: '同意' },
     })
     expect(approved.status).toBe('under_review') // 状态枚举里没有「已批准」值
-    detail = await apiFetch<BatchDetail>(`/api/plans/batches/${batchId}`)
+    detail = await apiFetch<PlanBatchDetail>(`/api/plans/batches/${batchId}`)
     expect(detail.status).toBe('under_review')
     expect(detail.events.find((e) => e.action === 'approved')).toBeDefined()
     expect(detail.events.find((e) => e.action === 'submitted')!.state).toBe('completed') // 待办办结
@@ -291,7 +291,7 @@ describe('工单 02：提交→退回→重提→通过→发布全链', () => {
       `/api/plans/batches/${batchId}/publish`, { method: 'POST' })
     expect(published.status).toBe('published')
     expect(published.entryCount).toBe(1)
-    const detail = await apiFetch<BatchDetail>(`/api/plans/batches/${batchId}`)
+    const detail = await apiFetch<PlanBatchDetail>(`/api/plans/batches/${batchId}`)
     expect(detail.status).toBe('published')
     expect(detail.publishedAt).not.toBeNull()
     publishedSnapshotBefore = JSON.stringify(detail.publishedSnapshot)
@@ -362,7 +362,7 @@ describe('工单 02：提交→退回→重提→通过→发布全链', () => {
     expect(await apiFetch(`/api/plans/batches/${batchId}/stale-references`)).toEqual([])
     const refreshPublished = await apiFetch(`/api/plans/batches/${batchId}/refresh-references`, { method: 'POST' }).catch((e: unknown) => e)
     expect((refreshPublished as FetchError<any>).statusCode).toBe(400)
-    const detail = await apiFetch<BatchDetail>(`/api/plans/batches/${batchId}`)
+    const detail = await apiFetch<PlanBatchDetail>(`/api/plans/batches/${batchId}`)
     expect(JSON.stringify(detail.publishedSnapshot)).toBe(publishedSnapshotBefore) // 快照不变
     expect(detail.entries[0]!.planChecklists[0]!.checklistVersionRevisionNo).toBe(1) // 钉版仍是第 1 版
 

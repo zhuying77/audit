@@ -1,6 +1,6 @@
 // 计划服务的服务层测试（M2（里程碑 2，计划与执行）工单 01 年度计划编制＋工单 02 审批与发布，组票打包实施）。
 // 覆盖票面验收里服务层能验的各条：
-// - 编号服务四类编号（PB/PE/AP/问题编号），问题编号按 numbering 配置按「年月＋类型＋单位」分组递增；唯一冲突重算一次；
+// - 编号服务四类编号（PB（计划批次）/PE（计划条目）/AP（审计项目）/问题编号），问题编号按 numbering 配置按「年月＋类型＋单位」分组递增；唯一冲突重算一次；
 // - 批次创建：编号 PB（计划批次）-年-三位序号系统生成不可改、同年递增、年份必填、草稿状态、记 created 业务事件；
 // - 条目校验（每条规则一个被拒用例）：在用组织、五枚举、FA（全面审计）联动七专业、SA（系统审计）限单专业、
 //   月份区间上不早于下、拟派组长须在用、专业非空且不含客舱（CAB）、专项条目独立立项不挂批次（来源互斥）；
@@ -45,7 +45,7 @@ import {
 } from '../server/utils/plan-derivation'
 import {
   createBatch, copyEntry, deleteBatch, deleteEntry, getBatchDetail,
-  listBatches, listSpecialEntries, listStaleReferences, PlanNotFound, PlanRejected, publishBatch,
+  listBatches, listSpecialEntries, listStaleReferences, PlanNotFound, PlanRejected, publishPlanBatch,
   refreshReferences, reviewBatch, reviewSpecialEntry, setPlanChecklists, submitBatch, submitSpecialEntry,
   upsertEntry,
 } from '../server/utils/plan-service'
@@ -218,7 +218,7 @@ beforeAll(async () => {
 // ———————————————— 编号服务（工单 01 验收第 10 条） ————————————————
 
 describe('编号服务：四类编号', () => {
-  it('批次 PB-<年>-<三位序号>、条目 PE-<年>-<四位序号>、任务 AP-<年>-<三位序号>（年按中国时区取）：空年各取 001', () => {
+  it('批次 PB（计划批次）-<年>-<三位序号>、条目 PE（计划条目）-<年>-<四位序号>、任务 AP（审计项目）-<年>-<三位序号>（年按中国时区取）：空年各取 001', () => {
     expect(nextBatchCode(db, 2099)).toBe('PB-2099-001')
     expect(nextEntryCode(db, 2099)).toBe('PE-2099-0001')
     expect(nextTaskCode(db, NOW)).toBe('AP-2026-001') // NOW 是零时区 11-26，中国时区仍 2026 年
@@ -226,7 +226,7 @@ describe('编号服务：四类编号', () => {
     expect(nextTaskCode(db, '2026-12-31T15:59:59.000Z')).toBe('AP-2026-001') // 中国时区 23:59，仍在 2026 年
   })
 
-  it('问题编号按 numbering 配置 {YYYYMM}-{TYPE}-{KIND}-{SITE}-{SEQ}：年月按中国时区、KIND=FO、分组前缀取 001', () => {
+  it('问题编号按 numbering 配置 {YYYYMM}-{TYPE}-{KIND}-{SITE}-{SEQ}：年月按中国时区、KIND=FO（问题编号种类）、分组前缀取 001', () => {
     expect(nextIssueNumber(db, { auditType: 'FA', siteCode: 'NJFGS' }, NOW)).toBe('202611-FA-FO-NJFGS-001')
     expect(nextIssueNumber(db, { auditType: 'FA', siteCode: 'NJFGS' }, '2026-11-30T17:00:00.000Z')).toBe('202612-FA-FO-NJFGS-001') // 中国时区已进 12 月
     expect(nextIssueNumber(db, { auditType: 'SA', siteCode: 'NJFGS' }, NOW)).toBe('202611-SA-FO-NJFGS-001')
@@ -537,7 +537,7 @@ describe('工单 01：覆盖预演与完成率（事实推导，不回写库）'
     setPlanChecklists(db, ACTOR, e0bId, [{ checklistId: fakeMnt.id }], NOW)
     submitBatch(db, ACTOR, b0Id, NOW)
     reviewBatch(db, ACTOR, b0Id, { decision: 'approve' }, NOW)
-    publishBatch(db, ACTOR, b0Id, NOW)
+    publishPlanBatch(db, ACTOR, b0Id, NOW)
 
     // 构造执行事实：南京 ORG（2025-03-10）、南京 MNT（2024-06-01）、运控 MNT（2025-05-20）——单位×专业聚合取最近
     const rowsA = planRowsOf(e0aId)
@@ -695,6 +695,13 @@ describe('工单 02：整批提交、审批与发布', () => {
     setPlanChecklists(db, ACTOR, eCfg.entryId, [{ checklistId: stdChecklist('ORG 1.1').id }], NOW)
     expect(() => submitBatch(db, ACTOR, bCfg.batchId, NOW)).toThrow(/还没有生效的计划审批流程配置/)
     db.update(appSetting).set({ status: 'active' }).where(eq(appSetting.code, 'plan_workflow')).run()
+    // 配置不是单节点（票面验收「配置不是单节点时拒绝提交并说明原因」）：把取值改成两个节点，提交被拒并给可读原因；恢复单节点
+    db.update(appSetting).set({ valueJson: JSON.stringify({ nodes: [
+      { code: 'approve', name: '审批', permission: 'plan.approve' },
+      { code: 'publish', name: '发布', permission: 'plan.write' },
+    ] }) }).where(eq(appSetting.code, 'plan_workflow')).run()
+    expect(() => submitBatch(db, ACTOR, bCfg.batchId, NOW)).toThrow(/不是单节点/)
+    db.update(appSetting).set({ valueJson: JSON.stringify({ nodes: [{ code: 'approve', name: '审批', permission: 'plan.approve' }] }) }).where(eq(appSetting.code, 'plan_workflow')).run()
     b3Id = createBatch(db, ACTOR, { planYear: 2033, name: '发布全链批次' }, NOW).batchId
     b3EntryId = upsertEntry(db, ACTOR, {
       sourceType: 'annual', batchId: b3Id, name: '发布全链条目', auditedUnitId: orgIdByCode(NJ), auditType: 'SA',
@@ -724,7 +731,7 @@ describe('工单 02：整批提交、审批与发布', () => {
   })
 
   it('发布须先审批通过：未审批的批次发布被拒（以审批事件判定）', () => {
-    expect(() => publishBatch(db, ACTOR, b3Id, NOW)).toThrow(/还没有审批通过的事实/)
+    expect(() => publishPlanBatch(db, ACTOR, b3Id, NOW)).toThrow(/还没有审批通过的事实/)
   })
 
   it('审批：通过后批次状态保持 under_review（以审批事件判定「审批已通过」）、提交待办办结、追加审批事件；重复审批被待办办结拦住', () => {
@@ -747,7 +754,7 @@ describe('工单 02：整批提交、审批与发布', () => {
 
   it('发布：一个事务内冻结整批快照与条目发布范围快照、original_selection_json 定格为发布时选择、条目转 active', () => {
     expect(batchRow(b3Id).publishedSnapshotJson).toBeNull()
-    const published = publishBatch(db, ACTOR, b3Id, NOW)
+    const published = publishPlanBatch(db, ACTOR, b3Id, NOW)
     expect(published.status).toBe('published')
     const row = batchRow(b3Id)
     expect(row.status).toBe('published')
@@ -773,7 +780,7 @@ describe('工单 02：整批提交、审批与发布', () => {
     // 发布事件
     expect(eventsOf('audit_plan_batch', b3Id).map((e) => e.action)).toContain('published')
     // 再发布被拒
-    expect(() => publishBatch(db, ACTOR, b3Id, NOW)).toThrow(/已发布/)
+    expect(() => publishPlanBatch(db, ACTOR, b3Id, NOW)).toThrow(/已发布/)
   })
 
   it('已发布批次不可编辑、不可删除、条目不可改不可删；审批中与退回的批次不可删', () => {

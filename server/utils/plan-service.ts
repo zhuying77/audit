@@ -242,7 +242,7 @@ export function normalizeEntryFields(db: Dbx, input: EntryFieldsInput): Normaliz
   // 审计类型：五枚举
   const auditType = input.auditType
   if (typeof auditType !== 'string' || !(AUDIT_TYPES as readonly string[]).includes(auditType))
-    reject(`审计类型不合法：${String(auditType)}（只认 ${AUDIT_TYPES.join(' / ')}——FA 全面审计、SA 系统审计、SP 专项审计、AO 航站外委审计、AI 驻站机构审计）`)
+    reject(`审计类型不合法：${String(auditType)}（只认 ${AUDIT_TYPES.join(' / ')}——FA（全面审计）、SA（系统审计）、SP（专项审计）、AO（航站外委审计）、AI（驻站机构审计））`)
   // 专业清单：非空、适用专业；FA 联动七专业、SA 限单专业
   const rawDisciplines = input.disciplineCodes
   if (!Array.isArray(rawDisciplines) || rawDisciplines.length === 0) reject('专业范围至少选一个专业')
@@ -503,7 +503,7 @@ export interface PlanEntryView {
 }
 
 /** 批次详情：批次行＋条目（带预挂行）＋批次事件＋流程快照与发布快照 */
-export interface BatchDetail {
+export interface PlanBatchDetail {
   id: number
   code: string
   planYear: number
@@ -589,7 +589,7 @@ function entryView(db: Dbx, row: typeof auditPlanEntry.$inferSelect): PlanEntryV
 }
 
 /** 取一个批次的详情（条目带预挂行、事件带流程快照）；不存在抛「找不到」 */
-export function getBatchDetail(db: Dbx, batchId: number): BatchDetail {
+export function getBatchDetail(db: Dbx, batchId: number): PlanBatchDetail {
   const row = loadBatchOrThrow(db, batchId)
   const creator = db.select({ displayName: appUser.displayName }).from(appUser)
     .where(eq(appUser.id, row.createdBy)).limit(1).all()[0]
@@ -1149,7 +1149,7 @@ function selectionAtPublish(db: Dbx, row: typeof planChecklist.$inferSelect): Re
  * 与状态 active（draft → active 条件更新）、各 plan_checklist.originalSelectionJson 定格为发布时选择
  * （预挂期初值被覆盖，此后不被自动更新覆盖）；中途出错全部回滚。发布事件记一条（快照写整批快照）。
  */
-export function publishBatch(db: Dbx, actor: PlanActor, batchId: number, now: string): {
+export function publishPlanBatch(db: Dbx, actor: PlanActor, batchId: number, now: string): {
   batchId: number; code: string; status: 'published'; publishedAt: string; entryCount: number
 } {
   const batch = loadBatchOrThrow(db, batchId)

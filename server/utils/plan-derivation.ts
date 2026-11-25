@@ -35,7 +35,7 @@ export interface AuditFrequencyConfig {
   auditOverdueEscalationDays?: number[]
 }
 
-/** 审计类型 → 频次档位编码（D13，2026-11-25 裁定同意）：FA→注册期档、SA→年度档、AO/AI→三年档、SP 不计（null） */
+/** 审计类型 → 频次档位编码（D13，2026-11-25 裁定同意）：FA（全面审计）→注册期档、SA（系统审计）→年度档、AO（航站外委审计）/AI（驻站机构审计）→三年档、SP（专项审计）不计（null） */
 export function tierCodeOfAuditType(auditType: string): 'annual' | 'registration_period' | 'triennial' | null {
   switch (auditType) {
     case 'FA': return 'registration_period'
@@ -86,7 +86,7 @@ export function addMonths(date: string, months: number): string {
 
 /**
  * 下次到期日（D13）：上次审计日期＋适用间隔；档位间隔从 audit_frequency 配置的 tiers 里按档位编码取，
- * 配置缺该档或类型不计周期（SP）时返回 null（页面显示「—」）。lastOn 是「年-月-日」。
+ * 配置缺该档或类型不计周期（SP（专项审计））时返回 null（页面显示「—」）。lastOn 是「年-月-日」。
  */
 export function nextDueDate(lastOn: string, auditType: string, config: AuditFrequencyConfig | null): string | null {
   const tierCode = tierCodeOfAuditType(auditType)
