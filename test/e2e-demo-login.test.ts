@@ -1,15 +1,17 @@
-// 演示登录与基础查询接口的端到端测试（M0 工单 03 验收）：登录 → 当前用户 → 退出；名册（组织树、按专业与单位筛选）；配置版本。
-// 期望值来自独立真值源：样例名册的独立抄录（姓名、职务、折算后的整专业，不引用种子常量自推）、规格登记的七个配置键名。
+// 演示登录、登录门与基础查询接口的端到端测试（M0（里程碑 0）工单 03 验收；登录门是 M1（里程碑 1，检查单）工单 01）：登录 → 当前用户 → 退出；名册（组织树、按专业与单位筛选）；配置版本；登录门。
+// 期望值来自独立真值源：样例名册的独立抄录（姓名、职务、折算后的整专业，不引用种子常量自推）、规格登记的七个配置键名、
+// 规格登记的公开接口清单与未登录文案。
 //
 // 隔离约定同既有端到端文件：只用 data/test-m0 前缀的专属库与存档目录（本文件不上传文件，存档目录只是占位）；
 // 专属库先跑完整条迁移链再执行种子；结束时比对真实存档目录 data/uploads 与开发库 data/audit.db 的快照，证明测试没有触碰它们。
-// 会话靠 Cookie（会话小甜饼）维持：测试里的 call() 记下响应设置的会话标识，之后每个请求像浏览器一样自动带上；
+// 会话靠 Cookie（会话小甜饼）维持，由 test/helpers/api-session.ts 保管：登录后记下响应设置的会话标识，之后每个请求像浏览器一样自动带上；
 // 另有一项把服务停掉再起，验证会话不依赖服务端内存。
-// 本切片没有登录门，也不做权限拦截：未登录访问页面地址与接口都照常放行，有两项断言守着这一点。
-// 末尾两项守着「库还没有迁移」的情形：出错翻译只认「库里没有这张表」；零张表的空库上页面地址照常返回、接口如实说明原因
-//（库是全新的空文件，也在隔离前缀内；用完删除，最后把服务切回种子库）。
+// M1（里程碑 1，检查单）工单 01 的登录门：未登录调受保护接口 401、访问页面地址 302 到登录页并带回跳地址；公开的只有登录、账号清单、当前用户、退出、健康检查五个接口。
+// 「演示登录」一节的用例各自管理会话（多数从清掉会话开始）；名册与配置两节的取数辅助函数都带着会话（服务起来后先以演示管理员登录一次）。
+// 末尾两项守着「库还没有迁移」的情形：出错翻译只认「库里没有这张表」；零张表的空库上登录门照常工作（页面地址 302、未登录 401，都不查库），
+// 需要查库的接口如实说明原因（库是全新的空文件，也在隔离前缀内；用完删除，最后把服务切回种子库）。
 // @nuxt/test-utils 的 setup 必须在文件顶层调用（内部挂 vitest 钩子），不能放进 beforeAll。
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import Database from 'better-sqlite3'
 import { setup, startServer, stopServer, $fetch, fetch } from '@nuxt/test-utils/e2e'
 import { eq, sql } from 'drizzle-orm'
@@ -21,6 +23,7 @@ import { badRequest, missingTableReason, withMissingTableReason } from '../serve
 import type { OrgNode, UserProfile } from '../server/utils/user-service'
 import type { SessionUser } from '../server/utils/session'
 import type { SettingVersion } from '../server/utils/setting-service'
+import { DEMO_ADMIN, apiFetch, apiRequest, clearSession, currentSession, loginAs, postJson, sessionCookies, setSession } from './helpers/api-session'
 import { createTestIsolation } from './helpers/test-isolation'
 
 const TEST_DB = 'data/test-m0-login.db'
@@ -29,6 +32,10 @@ const REAL_UPLOADS = 'data/uploads'
 const REAL_DB = 'data/audit.db'
 /** 种子写入时间固定：断言录入时间时有确定的期望值 */
 const SEEDED_AT = '2026-11-23T12:00:00.000Z'
+/** 规格登记的未登录文案：受保护接口未登录时响应体里的原因（独立抄录，不引用服务端常量） */
+const UNAUTHENTICATED = '未登录或登录已失效，请重新登录'
+/** 断言重定向的请求要带的选项：默认会跟着跳走，看到的是登录页的 200；带它才能看到 302 与跳转地址 */
+const MANUAL: RequestInit = { redirect: 'manual' }
 
 /** 样例名册的独立抄录（姓名、职务、折算后的整专业），出处同种子测试：符合性报告（CR）样例第 3 页 */
 const ROSTER: { name: string; jobTitle: string; disciplines: string[] }[] = [
@@ -86,55 +93,33 @@ migrate(testDb, { migrationsFolder: 'server/db/migrations' })
 seed(testDb, SEEDED_AT)
 
 await setup({ build: true, env: { DATABASE_URL: TEST_DB, UPLOAD_DIR: TEST_UPLOADS } })
-
-// —— 会话保管：模拟浏览器对 Cookie（会话小甜饼）的处理 ——
-const SESSION_COOKIE = 'audit_session'
-let session: string | null = null
-
-/** 响应里设置会话标识的 Set-Cookie 头；响应没有动它时返回空数组 */
-const sessionCookies = (res: Response) => res.headers.getSetCookie().filter((c) => c.startsWith(`${SESSION_COOKIE}=`))
-
-/** 响应设置的会话标识；被清除或没有设置时为空 */
-function sessionFrom(res: Response): string | null {
-  const [cookie] = sessionCookies(res)
-  if (!cookie) return null
-  const [head, ...attributes] = cookie.split(';')
-  const pair = head ?? ''
-  return attributes.some((a) => /^\s*max-age=0$/i.test(a)) ? null : pair.slice(SESSION_COOKIE.length + 1)
-}
-
-/** 像浏览器一样发请求：自动带上已有的会话标识，并记下响应新设的标识 */
-async function call(path: string, init: RequestInit = {}) {
-  const headers = new Headers(init.headers)
-  if (session) headers.set('cookie', `${SESSION_COOKIE}=${session}`)
-  const res = await fetch(path, { ...init, headers })
-  if (sessionCookies(res).length) session = sessionFrom(res)
-  return res
-}
-
-const postJson = (path: string, body?: unknown) => call(path, {
-  method: 'POST', headers: { 'content-type': 'application/json' }, body: body === undefined ? '' : JSON.stringify(body),
+// 登录门之后名册、配置等接口都要求登录：服务起来后先以演示管理员登录一次，取数辅助函数不带会话选项的调用都带着它。
+// 服务由 setup 登记的启动钩子拉起，那个钩子在本文件顶层代码跑完之后才执行，顶层代码里发不了请求——
+// 所以登录登记在它后面的启动钩子里（先登记的先执行）
+beforeAll(async () => {
+  await loginAs(DEMO_ADMIN)
 })
+
+const rejectReason = async (res: Response) => String(((await res.json()) as { message?: string }).message ?? '')
 /** 当前用户（带着会话标识） */
 const me = async (): Promise<SessionUser | null> => {
-  const body = (await (await call('/api/auth/me')).json()) as { user: SessionUser | null }
+  const body = (await (await apiRequest('/api/auth/me')).json()) as { user: SessionUser | null }
   return body.user
 }
-const rejectReason = async (res: Response) => String(((await res.json()) as { message?: string }).message ?? '')
 /** 名册接口返回的清单（接口不分页、一次给全，没有另给总数） */
 const auditorsOf = async (query = ''): Promise<UserProfile[]> => {
   const url: string = query ? `/api/roster/auditors?${query}` : '/api/roster/auditors'
-  const { items } = await $fetch<{ items: UserProfile[] }>(url)
+  const { items } = await apiFetch<{ items: UserProfile[] }>(url)
   return items
 }
 const namesOf = (rows: UserProfile[]) => rows.map((r) => r.displayName)
 /** 发一个应当被拒绝的名册请求，返回状态码与响应体里的原因 */
 async function rosterRejection(query: string): Promise<[number, string]> {
-  const res = await fetch(`/api/roster/auditors?${query}`)
+  const res = await apiRequest(`/api/roster/auditors?${query}`)
   return [res.status, await rejectReason(res)]
 }
-const tree = async () => (await $fetch<{ items: OrgNode[] }>('/api/roster/organizations')).items
-const settings = async () => (await $fetch<{ items: SettingVersion[] }>('/api/settings')).items
+const tree = async () => (await apiFetch<{ items: OrgNode[] }>('/api/roster/organizations')).items
+const settings = async () => (await apiFetch<{ items: SettingVersion[] }>('/api/settings')).items
 
 afterAll(() => {
   // 测试期间真实存档目录与开发库不应被创建、删除或改写。
@@ -145,8 +130,8 @@ afterAll(() => {
 
 describe('演示登录（M0 工单 03）', () => {
   it('未登录：当前用户接口正常回答「空用户」（200，不是报错也不是跳转）；账号清单列出种子账号（演示管理员加 22 名审计员，各带姓名与岗位）', async () => {
-    session = null
-    const res = await call('/api/auth/me')
+    clearSession()
+    const res = await apiRequest('/api/auth/me')
     // 没登录是一种正常状态：状态码 200、响应体里用户为空，不重定向
     expect([res.status, res.headers.get('location')]).toEqual([200, null])
     expect(await res.json()).toEqual({ user: null })
@@ -162,25 +147,70 @@ describe('演示登录（M0 工单 03）', () => {
     for (const a of items) expect(Object.keys(a).sort()).toEqual(['account', 'displayName', 'jobTitle'])
   })
 
-  it('没有登录门：未登录直接访问各页面地址，服务端照常返回页面壳、不重定向到登录页；既有接口也不要求登录', async () => {
-    session = null
-    // 单页应用形态：每个页面地址返回的都是同一份页面壳，由浏览器里的脚本渲染；服务端不做任何登录跳转
-    const shells = new Set<string>()
-    for (const path of ['/', '/login', '/auditors', '/settings', '/items', '/items/import', '/items/import-review']) {
-      const res = await call(path)
-      expect([res.status, res.headers.get('location')], path).toEqual([200, null])
-      expect(res.headers.get('content-type') ?? '', path).toContain('text/html')
-      shells.add(await res.text())
+  it('登录门（页面地址）：未登录访问各页面地址，服务端 302 到登录页并带回跳地址（路径加查询串）；登录页与框架内部路径（/_nuxt/…）不受限', async () => {
+    clearSession()
+    // 单页应用形态：每个页面地址原本返回的都是同一份页面壳。登录门之后，未登录的请求在服务端就被重定向到登录页，
+    // 回跳地址是原地址（路径加查询串）编码后的值
+    for (const path of ['/', '/auditors', '/settings', '/items', '/items/import', '/items/import-review', '/items/import?batch=3&step=publish']) {
+      const res = await apiRequest(path, MANUAL)
+      expect([res.status, res.headers.get('location')], path).toEqual([302, `/login?redirect=${encodeURIComponent(path)}`])
     }
-    expect(shells.size).toBe(1)
-    expect([...shells][0]).toContain('id="__nuxt"')
-    // 既有接口同样不要求登录：不带会话标识照常得到接口自己的回答（批次不存在 → 404），而不是被挡在登录上
-    expect(await $fetch<{ ok: boolean }>('/api/health')).toEqual({ ok: true })
-    await expect($fetch('/api/import/batches/999999')).rejects.toMatchObject({ statusCode: 404 })
+    // 对照：不带 redirect: 'manual' 时请求跟着跳到登录页，看到的是 200——所以断言重定向必须带 redirect: 'manual'
+    const followed = await apiRequest('/auditors')
+    const final = new URL(followed.url)
+    expect([followed.status, `${final.pathname}${final.search}`]).toEqual([200, '/login?redirect=%2Fauditors'])
+
+    // 登录页本身不受限：照常返回页面壳
+    const login = await apiRequest('/login', MANUAL)
+    expect([login.status, login.headers.get('location'), login.headers.get('content-type')]).toEqual([200, null, expect.stringContaining('text/html')])
+    const shell = await login.text()
+    expect(shell).toContain('id="__nuxt"')
+    // 框架内部路径与静态资源不受限：页面壳引用的构建产物（/_nuxt/…）未登录也照常取到，否则登录页的脚本与样式都加载不了
+    const assets = [...new Set([...shell.matchAll(/(?:src|href)="(\/_nuxt\/[^"]+)"/g)].map((m) => m[1]))]
+    expect(assets.length).toBeGreaterThan(0)
+    for (const asset of assets) {
+      const res = await apiRequest(asset, MANUAL)
+      expect([res.status, res.headers.get('location')], asset).toEqual([200, null])
+    }
+  })
+
+  it('登录门（接口）：未登录调用受保护接口一律 401，响应体 message 是可读原因；五个公开接口不要求登录，行为与加登录门之前一致', async () => {
+    clearSession()
+    // 受保护接口：读、写、上传、原件下载都一样，而且先于接口自己的判断（批次不存在不再得到 404）
+    const protectedCalls: [string, RequestInit][] = [
+      ['/api/roster/auditors', {}], ['/api/roster/organizations', {}], ['/api/disciplines', {}], ['/api/settings', {}],
+      ['/api/standard/items', {}], ['/api/standard/versions', {}], ['/api/standard/checklists', {}],
+      ['/api/import/batches/999999', {}], ['/api/import/batches/999999/archive', {}], ['/api/import/batches/999999/review', {}],
+      ['/api/import/upload', { method: 'POST' }], ['/api/import/batches/999999/publish', { method: 'POST' }],
+      ['/api/standard/pdf-check', { method: 'POST' }],
+    ]
+    for (const [path, init] of protectedCalls) {
+      const res = await apiRequest(path, init)
+      expect([res.status, await rejectReason(res)], path).toEqual([401, UNAUTHENTICATED])
+    }
+    // 报错形态：状态码 401、标准状态短语、原因放响应体 message（页面上的提示取的就是它）
+    expect(await (await apiRequest('/api/roster/auditors')).json()).toMatchObject({
+      statusCode: 401, statusMessage: 'Unauthorized', message: UNAUTHENTICATED,
+    })
+
+    // 五个公开接口：不带会话标识，照常得到接口自己的回答
+    const health = await fetch('/api/health')
+    expect([health.status, await health.json()]).toEqual([200, { ok: true }])
+    const meRes = await fetch('/api/auth/me')
+    expect([meRes.status, await meRes.json()]).toEqual([200, { user: null }])
+    const accounts = await fetch('/api/auth/accounts')
+    expect([accounts.status, ((await accounts.json()) as { items: unknown[] }).items.length]).toEqual([200, ROSTER.length + 1])
+    // 登录接口自己的校验照常：被拒绝的登录是 400 并说明原因，不是 401
+    const rejected = await fetch('/api/auth/login', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ account: 'nobody-here' }),
+    })
+    expect([rejected.status, await rejectReason(rejected)]).toEqual([400, '账号不存在'])
+    const signedOut = await fetch('/api/auth/logout', { method: 'POST' })
+    expect([signedOut.status, await signedOut.json()]).toEqual([200, { ok: true }])
   })
 
   it('选中账号即登录：返回当前用户，并把账号名写进仅 HTTP（超文本传输协议）可读的 Cookie（会话小甜饼）', async () => {
-    session = null
+    clearSession()
     const res = await postJson('/api/auth/login', { account: 'zhangzhiming' })
     expect(res.status).toBe(200)
 
@@ -200,18 +230,18 @@ describe('演示登录（M0 工单 03）', () => {
     const [cookie] = sessionCookies(res)
     if (!cookie) throw new Error('登录响应没有设置会话标识')
     const attributes = cookie.split(';').map((a) => a.trim().toLowerCase())
-    expect(cookie.startsWith(`${SESSION_COOKIE}=zhangzhiming`)).toBe(true)
+    expect(cookie.startsWith('audit_session=zhangzhiming')).toBe(true)
     expect(attributes).toContain('httponly')
     expect(attributes).toContain('samesite=lax')
     expect(attributes).toContain('path=/')
     expect(attributes).toContain('max-age=604800')
-    expect(session).toBe('zhangzhiming')
+    expect(currentSession()).toBe('zhangzhiming')
   })
 
   it('会话保持有效：之后的请求只带着会话标识，查到的仍是这位用户；换一个账号登录后才换成另一个人', async () => {
-    session = null
+    clearSession()
     const first = (await (await postJson('/api/auth/login', { account: 'guohua' })).json()) as SessionUser
-    expect(session).toBe('guohua')
+    expect(currentSession()).toBe('guohua')
     expect(first).toMatchObject({ account: 'guohua', displayName: '郭华', jobTitle: '内审员' })
     expect(first.disciplines).toEqual([{ code: 'SEC', name: '安保', validUntil: '2027-12-31' }])
     // 之后的请求不再提供账号，只带会话标识——查到的仍是同一个人、内容不变
@@ -220,7 +250,7 @@ describe('演示登录（M0 工单 03）', () => {
 
     // 换人登录：会话标识随之更换，当前用户变成新账号
     const second = (await (await postJson('/api/auth/login', { account: 'liguozhen' })).json()) as SessionUser
-    expect(session).toBe('liguozhen')
+    expect(currentSession()).toBe('liguozhen')
     expect(await me()).toEqual(second)
     expect(await me()).toMatchObject({ account: 'liguozhen', displayName: '李国珍' })
     // 不带标识的请求仍是未登录
@@ -230,13 +260,13 @@ describe('演示登录（M0 工单 03）', () => {
   it('登录校验：账号缺失、类型不对、格式不对、不存在都被拒绝，且不建立会话', async () => {
     const bad = [undefined, {}, { account: 42 }, { account: '' }, { account: '   ' }, { account: 'not an account!' }, { account: 'nobody-here' }]
     for (const body of bad) {
-      session = 'sentinel' // 已有登录不变：被拒绝的登录既不建立新会话，也不改写已有标识
+      setSession('sentinel') // 已有登录不变：被拒绝的登录既不建立新会话，也不改写已有标识
       const res = await postJson('/api/auth/login', body)
-      expect([res.status, sessionCookies(res).length, session], JSON.stringify(body)).toEqual([400, 0, 'sentinel'])
+      expect([res.status, sessionCookies(res).length, currentSession()], JSON.stringify(body)).toEqual([400, 0, 'sentinel'])
     }
     expect(await rejectReason(await postJson('/api/auth/login', { account: 'nobody-here' }))).toBe('账号不存在')
     expect(await rejectReason(await postJson('/api/auth/login', { account: 'not an account!' }))).toBe('账号格式不正确')
-    session = null
+    clearSession()
   })
 
   it('已停用的账号不能登录、不出现在账号清单，带着它的旧会话标识也不算已登录；恢复在用后一切照旧', async () => {
@@ -268,6 +298,43 @@ describe('演示登录（M0 工单 03）', () => {
     }
   })
 
+  it('登录门只认有效会话：伪造、过期、指向已停用账号的会话标识，接口 401、页面 302，和没带标识一样；有效会话不受影响', async () => {
+    const PROTECTED = '/api/roster/auditors'
+    /** 登录门对这一次请求的判定：受保护接口的状态码与原因、页面地址的状态码与跳转地址。
+     *  给了请求选项就原样发（伪造的标识）；不带就带着现有的会话标识 */
+    const verdict = async (forged?: RequestInit) => {
+      const send = forged ? fetch : apiRequest
+      const api = await send(PROTECTED, forged)
+      const page = await send('/auditors', { ...forged, ...MANUAL })
+      return [[api.status, await rejectReason(api)], [page.status, page.headers.get('location')]]
+    }
+    const SIGNED_OUT = [[401, UNAUTHENTICATED], [302, '/login?redirect=%2Fauditors']]
+    const SIGNED_IN = [[200, ''], [200, null]]
+
+    // 没带标识：会话过期（七天）后浏览器不再带它，等同这一种
+    clearSession()
+    expect(await verdict()).toEqual(SIGNED_OUT)
+    // 伪造：不存在的账号、空值、形态不对、超长
+    for (const value of ['nobody-here', '', '%3Cscript%3E', 'a'.repeat(40)]) {
+      expect(await verdict({ headers: { cookie: `audit_session=${value}` } }), `audit_session=${value}`).toEqual(SIGNED_OUT)
+    }
+    // 有效会话：接口照常回答，页面地址不跳转
+    await loginAs('wanglu')
+    expect(await verdict()).toEqual(SIGNED_IN)
+    // 登录之后账号被停用：同一个标识立刻不算已登录；恢复在用后同一枚标识重新有效
+    const setStatus = (status: 'active' | 'inactive') =>
+      testDb.run(sql`update app_user set status = ${status} where account = 'wanglu'`)
+    try {
+      setStatus('inactive')
+      expect(await verdict()).toEqual(SIGNED_OUT)
+      expect(await me()).toBeNull()
+    } finally {
+      setStatus('active')
+    }
+    expect(await verdict()).toEqual(SIGNED_IN)
+    clearSession()
+  })
+
   it('退出登录：服务端让浏览器清除会话标识，之后查当前用户为空；没有会话时退出也照常成功', async () => {
     await postJson('/api/auth/login', { account: 'chenwenxuan' })
     expect(await me()).toMatchObject({ account: 'chenwenxuan', displayName: '陈文轩' })
@@ -278,7 +345,7 @@ describe('演示登录（M0 工单 03）', () => {
     const [cookie] = sessionCookies(res)
     if (!cookie) throw new Error('退出响应没有清除会话标识')
     expect(cookie.split(';').map((a) => a.trim().toLowerCase())).toContain('max-age=0')
-    expect(session).toBeNull() // 浏览器据此丢弃标识
+    expect(currentSession()).toBeNull() // 浏览器据此丢弃标识
     expect(await me()).toBeNull()
 
     expect((await postJson('/api/auth/logout')).status).toBe(200)
@@ -294,7 +361,7 @@ describe('演示登录（M0 工单 03）', () => {
     await startServer()
 
     expect(await me()).toEqual(before)
-    expect(session).toBe('shiguoxiang')
+    expect(currentSession()).toBe('shiguoxiang')
   })
 })
 
@@ -316,7 +383,7 @@ describe('审计员名册（M0 工单 03）', () => {
   })
 
   it('专业字典：八个专业、中文名齐全，客舱标记不适用', async () => {
-    const { items } = await $fetch<{ items: { code: string; name: string; notApplicable: boolean }[] }>('/api/disciplines')
+    const { items } = await apiFetch<{ items: { code: string; name: string; notApplicable: boolean }[] }>('/api/disciplines')
     expect(items.map((d) => d.code)).toEqual(['ORG', 'FLT', 'DSP', 'CAB', 'MNT', 'GRH', 'CGO', 'SEC'])
     for (const d of items) expect([d.code, d.name]).toEqual([d.code, DISCIPLINE_NAMES[d.code]])
     expect(items.filter((d) => d.notApplicable).map((d) => d.code)).toEqual(['CAB'])
@@ -442,10 +509,16 @@ describe('审计员名册（M0 工单 03）', () => {
     expect(await auditorsOf('discipline=&organizationId=')).toHaveLength(ROSTER.length)
   })
 
-  it('本切片不做权限拦截：名册、组织树、专业字典与配置版本不要求登录就能查看（权限校验随 M1 落实）', async () => {
-    session = null
-    for (const path of ['/api/roster/auditors', '/api/roster/organizations', '/api/disciplines', '/api/settings']) {
-      expect((await call(path)).status, path).toBe(200)
+  it('登录门：名册、组织树、专业字典与配置版本未登录 401，登录后照常查看（按角色与授权的拦截随后续工单落实）', async () => {
+    const paths = ['/api/roster/auditors', '/api/roster/organizations', '/api/disciplines', '/api/settings']
+    clearSession()
+    for (const path of paths) {
+      const res = await apiRequest(path)
+      expect([res.status, await rejectReason(res)], path).toEqual([401, UNAUTHENTICATED])
+    }
+    await loginAs(DEMO_ADMIN)
+    for (const path of paths) {
+      expect((await apiRequest(path)).status, path).toBe(200)
     }
   })
 })
@@ -496,7 +569,8 @@ describe('配置版本（M0 工单 03）', () => {
   it('只读：配置接口没有写入口，写请求进不了任何处理器，版本列表不变', async () => {
     const before = await settings()
     for (const method of ['POST', 'PUT', 'PATCH', 'DELETE'] as const) {
-      const res = await fetch('/api/settings', {
+      // 带着会话发：不带会话会先被登录门挡成 401，测不到接口自己有没有写入口
+      const res = await apiRequest('/api/settings', {
         method, headers: { 'content-type': 'application/json' },
         body: method === 'DELETE' ? undefined : JSON.stringify({ code: 'numbering', revisionNo: 1, value: { pattern: 'tampered' } }),
       })
@@ -530,42 +604,49 @@ describe('库还没有迁移时（M0 工单 03）', () => {
     expect(missing).toMatchObject({ statusCode: 500, message: MISSING('app_setting') })
   })
 
-  it('零张表的空库：页面地址照常返回；「当前用户」未登录时照常回答；其余接口如实说明「库里没有这张表」；回到种子库后一切照旧', async () => {
+  it('零张表的空库：未登录访问业务页 302 到登录页、登录页照常返回、受保护接口未登录 401（都不查库）；要查库的接口如实说明「库里没有这张表」；回到种子库后一切照旧', async () => {
     const EMPTY_DB = 'data/test-m0-empty.db'
     const emptyFiles = [EMPTY_DB, `${EMPTY_DB}-wal`, `${EMPTY_DB}-shm`]
     for (const f of emptyFiles) removeTestPath(f)
     new Database(EMPTY_DB).close() // 全新的空库：零张表（只在隔离前缀内）
-    session = null
+    clearSession()
     await stopServer()
     await startServer({ env: { DATABASE_URL: EMPTY_DB } })
     try {
       // 没登录：「当前用户」不查库，照常回答空用户
-      const meRes = await call('/api/auth/me')
+      const meRes = await apiRequest('/api/auth/me')
       expect([meRes.status, await meRes.json()]).toEqual([200, { user: null }])
-      // 页面地址照常返回页面壳：库是空的，既有页面也不会被挡在外面
-      for (const path of ['/', '/items/import', '/auditors', '/login']) {
-        const res = await call(path)
-        expect([res.status, res.headers.get('location')], path).toEqual([200, null])
-        expect(res.headers.get('content-type') ?? '', path).toContain('text/html')
+      // 登录门不查库，空库上照常工作：业务页 302 到登录页，登录页照常返回页面壳
+      for (const path of ['/', '/items/import', '/auditors']) {
+        const res = await apiRequest(path, MANUAL)
+        expect([res.status, res.headers.get('location')], path).toEqual([302, `/login?redirect=${encodeURIComponent(path)}`])
+      }
+      const login = await apiRequest('/login', MANUAL)
+      expect([login.status, login.headers.get('location'), login.headers.get('content-type')]).toEqual([200, null, expect.stringContaining('text/html')])
+      // 受保护接口未登录：401（先于接口自己的判断，所以碰不到缺表）
+      for (const path of ['/api/roster/auditors', '/api/roster/organizations', '/api/disciplines', '/api/settings']) {
+        const res = await fetch(path)
+        expect([res.status, await rejectReason(res)], path).toEqual([401, UNAUTHENTICATED])
       }
       // 账号清单：如实说明为什么列不出账号（未处理的服务端错误会被框架统一成「Server Error」，所以接口要自己给出原因）
-      const accounts = await call('/api/auth/accounts')
+      const accounts = await apiRequest('/api/auth/accounts')
       expect([accounts.status, await rejectReason(accounts)]).toEqual([500, MISSING('app_user')])
-      // 带着旧的会话标识来问当前用户：同样如实说明（页面那边静默按未登录处理）
-      const stale = await fetch('/api/auth/me', { headers: { cookie: 'audit_session=zhangzhiming' } })
-      expect([stale.status, await rejectReason(stale)]).toEqual([500, MISSING('app_user')])
-      // 其余读基础表的接口也一样：先碰到的缺表各异，原因里写明是哪张表
-      for (const [path, table] of [
-        ['/api/roster/organizations', 'organization'], ['/api/disciplines', 'standard_discipline'], ['/api/settings', 'app_setting'],
-      ] as const) {
-        const res = await fetch(path)
-        expect([res.status, await rejectReason(res)], path).toEqual([500, MISSING(table)])
+      // 带着旧的会话标识来问当前用户：同样如实说明
+      const stale = { headers: { cookie: 'audit_session=zhangzhiming' } }
+      const staleMe = await fetch('/api/auth/me', stale)
+      expect([staleMe.status, await rejectReason(staleMe)]).toEqual([500, MISSING('app_user')])
+      // 带着旧的会话标识调受保护接口：登录门查用户时撞上缺表，如实说明是哪张表（仍按服务端故障 500 返回）
+      for (const path of ['/api/roster/organizations', '/api/disciplines', '/api/settings', '/api/roster/auditors']) {
+        const res = await fetch(path, stale)
+        expect([res.status, await rejectReason(res)], path).toEqual([500, MISSING('app_user')])
       }
-      expect(await rejectReason(await fetch('/api/roster/auditors'))).toMatch(/^数据库里没有数据表「[a-z_]+」：/)
+      // 带着旧的会话标识访问业务页：查不出有效账号，同样按未登录送到登录页（原因由登录页的账号清单说明），不报 500
+      const stalePage = await fetch('/auditors', { ...stale, ...MANUAL })
+      expect([stalePage.status, stalePage.headers.get('location')]).toEqual([302, '/login?redirect=%2Fauditors'])
     } finally {
       await stopServer()
       await startServer()
-      session = null
+      clearSession()
       for (let attempt = 0; attempt < 5; attempt++) {
         try {
           for (const f of emptyFiles) removeTestPath(f)

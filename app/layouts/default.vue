@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // 框架壳：蓝色顶栏 + 深色窄侧栏 + 内容区（邮航蓝界面规范：设计交接第 5 节；取值对齐原型共享框架 sms-frame.css）。
-// 登录页不套这个壳。顶栏右侧：已登录显示当前用户（姓名与岗位）与退出入口，未登录显示「登录」入口。
-// 这里没有登录门：没登录照样立刻渲染页面，不等「当前是谁」的确认结果。侧栏按真实功能组织，只列已经有的页面。
+// 登录页不套这个壳。顶栏右侧显示当前用户（姓名与岗位）与退出入口；没有当前用户时显示「登录」入口（兜底，见模板里的说明）。
+// M1（里程碑 1，检查单）工单 01 的登录门不在这个壳里：未登录的请求在服务端就被送到登录页，应用内跳转由路由中间件 app/middleware/auth.global.ts 改道，
+// 所以套着这个壳的页面都是已登录之后才渲染的。侧栏按真实功能组织，只列已经有的页面。
 import { storeToRefs } from 'pinia'
 import { authorizedDisciplineText, todayInChina } from '~/utils/china-time'
 import { errorReason } from '~/utils/error-reason'
@@ -32,7 +33,7 @@ async function onCommand(command: string | number | object) {
   loggingOut.value = true
   try {
     await auth.logout()
-    // 退出后主动去登录页。没有登录门，系统里只有这一处和「已登录访问登录页 → 回首页」会主动跳转
+    // 退出后主动去登录页（不带回跳地址：下一次登录从首页开始）
     await navigateTo('/login')
   } catch (err) {
     ElMessage.error(errorReason(err, '退出失败，请重试'))
@@ -69,7 +70,7 @@ async function onCommand(command: string | number | object) {
             </el-dropdown-menu>
           </template>
         </el-dropdown>
-        <!-- 没登录时的入口：只是一条链接，不挡任何页面 -->
+        <!-- 没有当前用户时的入口：登录门之后套着框架壳的页面只在已登录时渲染，这一分支平时走不到，留作兜底 -->
         <NuxtLink v-else to="/login" class="top-login">登录</NuxtLink>
       </div>
     </el-header>

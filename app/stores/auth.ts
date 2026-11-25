@@ -1,7 +1,7 @@
-// 当前登录用户的全局状态（M0 工单 03）：框架壳、登录页与首页共用。
+// 当前登录用户的全局状态（M0（里程碑 0）工单 03）：框架壳、登录页与首页共用；M1（里程碑 1，检查单）工单 01 起，登录门的客户端路由中间件（app/middleware/auth.global.ts）也靠它。
 // 状态管理按 ADR（架构决策记录）第 1 号用 Pinia——「当前用户」是项目里第一个跨页面共享的状态，采用 setup store 写法。
-// 这里只回答「当前是谁」：不做登录门，也不做权限拦截——没登录照样能打开任何页面、调用任何接口
-// （规格：权限拦截本切片不做，按角色与授权的校验随 M1 起逐模块落实）。
+// 这里只回答「当前是谁」：登录门在服务端中间件 server/middleware/auth-gate.ts 与客户端路由中间件里，
+// 按角色与授权的拦截随后续工单落实。
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import type { SessionUser } from '~~/server/utils/session'
@@ -23,6 +23,14 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
+  /** 登录状态确认完成的承诺：第一次用到时向服务端问一次「当前是谁」，之后复用同一个结果，不重复发请求。
+   *  路由中间件每次跳转前都等它；应用启动时确认登录状态的那一次请求也由它发出（只发一次） */
+  let checked: Promise<void> | null = null
+  function ensureChecked(): Promise<void> {
+    checked ??= refresh()
+    return checked
+  }
+
   /** 选中账号即登录：服务端写入会话标识后，当前用户随之更新（跳转由 app.vue 统一处理） */
   async function login(account: string) {
     const me = await $fetch<SessionUser>('/api/auth/login', { method: 'POST', body: { account } })
@@ -35,5 +43,5 @@ export const useAuthStore = defineStore('auth', () => {
     user.value = null
   }
 
-  return { user, refresh, login, logout }
+  return { user, refresh, ensureChecked, login, logout }
 })

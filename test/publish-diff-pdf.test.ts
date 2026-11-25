@@ -3,19 +3,23 @@
 //
 // 用例顺序敏感（发布动作改变库内容），按文件内顺序执行：首发 → 重发拒绝 → 知悉勾选拦截 → 碰撞拦截与覆盖 → 差异报告 → 事务回滚 → PDF 校验。
 // 隔离约定同既有端到端文件：只用 data/test-t4 前缀的专属库与存档目录，结束时比对真实存档与开发库快照。
+// M1（里程碑 1，检查单）工单 01 的登录门之后，这些接口都要求登录：专属库先装种子，服务起来后以演示管理员真实登录取得会话标识，
+// 之后的请求经 test/helpers/api-session.ts 的包装自动带上它；用例的断言不变。
 // @nuxt/test-utils 的 setup 必须在文件顶层调用（内部挂 vitest 钩子），不能放进 beforeAll。
 import { readFileSync } from 'node:fs'
-import { afterAll, describe, expect, it } from 'vitest'
-import { setup, $fetch } from '@nuxt/test-utils/e2e'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { setup } from '@nuxt/test-utils/e2e'
 import { FetchError } from 'ofetch'
 import { and, eq } from 'drizzle-orm'
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator'
 import { useDb } from '../server/db'
 import { auditItem, importBatch, maturityCriteria, standardDiscipline, standardSubsection, standardVersion } from '../server/db/schema'
+import { seed } from '../server/db/seed'
 import { publishBatch } from '../server/utils/publish-service'
 import { createTestIsolation } from './helpers/test-isolation'
 import type { DiffReport, PublishOutcome, PublishPreview } from '../server/utils/publish-service'
 import type { PdfCheckReport } from '../server/utils/pdf-check-service'
+import { DEMO_ADMIN, SEEDED_AT, apiFetch, loginAs } from './helpers/api-session'
 import { buildDocx, headRows, main, p, subsectionHeading, tc, tr, FIVE } from './helpers/docx-fixture'
 
 const TEST_DB = 'data/test-t4.db'
@@ -48,27 +52,36 @@ for (const f of [TEST_DB, `${TEST_DB}-wal`, `${TEST_DB}-shm`]) removeTestPath(f)
 removeTestPath(TEST_UPLOADS)
 process.env.DATABASE_URL = TEST_DB
 process.env.UPLOAD_DIR = TEST_UPLOADS
-migrate(useDb(TEST_DB), { migrationsFolder: 'server/db/migrations' })
+// 专属库：跑完整条迁移链，再装入种子（登录要有账号可登）
+const testDb = useDb(TEST_DB)
+migrate(testDb, { migrationsFolder: 'server/db/migrations' })
+seed(testDb, SEEDED_AT)
 
 await setup({ build: true, env: { DATABASE_URL: TEST_DB, UPLOAD_DIR: TEST_UPLOADS } })
+// 登录门之后受保护接口都要会话标识：之后不带会话选项的调用都带着它。
+// 服务由 setup 登记的启动钩子拉起，那个钩子在本文件顶层代码跑完之后才执行，顶层代码里发不了请求——
+// 所以登录登记在它后面的启动钩子里（先登记的先执行）
+beforeAll(async () => {
+  await loginAs(DEMO_ADMIN)
+})
 
 const uploadFile = async (name: string, data: Buffer) => {
   const fd = new FormData()
   fd.append('file', new Blob([data]), name)
-  return $fetch<{ status: string; batchId?: number; existing?: { id: number } }>('/api/import/upload', { method: 'POST', body: fd })
+  return apiFetch<{ status: string; batchId?: number; existing?: { id: number } }>('/api/import/upload', { method: 'POST', body: fd })
 }
 const reviewUrl = (id: number) => `/api/import/batches/${id}/review`
 const rejectReason = (e: unknown) => JSON.stringify((e as FetchError<any>).data)
 /** 把一个批次的全部条款推进到「已校核」：逐条处置残余（忽略+原因）并确认 */
 async function reviewAll(batchId: number) {
-  const ov = await $fetch<{ items: { id: number }[] }>(reviewUrl(batchId))
+  const ov = await apiFetch<{ items: { id: number }[] }>(reviewUrl(batchId))
   for (const it of ov.items) {
-    const d = await $fetch<{ residuals: { index: number; disposition: unknown }[] }>(`${reviewUrl(batchId)}/${it.id}`)
+    const d = await apiFetch<{ residuals: { index: number; disposition: unknown }[] }>(`${reviewUrl(batchId)}/${it.id}`)
     for (const r of d.residuals) {
       if (!r.disposition)
-        await $fetch(`${reviewUrl(batchId)}/${it.id}/residuals`, { method: 'POST', body: { index: r.index, action: 'ignored', note: '测试处置：已对照原件核对' } })
+        await apiFetch(`${reviewUrl(batchId)}/${it.id}/residuals`, { method: 'POST', body: { index: r.index, action: 'ignored', note: '测试处置：已对照原件核对' } })
     }
-    await $fetch(`${reviewUrl(batchId)}/${it.id}/confirm`, { method: 'POST', body: {} })
+    await apiFetch(`${reviewUrl(batchId)}/${it.id}/confirm`, { method: 'POST', body: {} })
   }
 }
 /** 上传一份构造样本：若干条款（默认挂在子部分 9.1 下），可选正文残缺与自定子部分标题 */
@@ -98,7 +111,7 @@ describe('T4 发布入库：首发、事务与留痕', () => {
     goldenBatchId = res.batchId!
     await reviewAll(goldenBatchId)
 
-    const outcome = await $fetch<PublishOutcome>(`/api/import/batches/${goldenBatchId}/publish`, { method: 'POST', body: {} })
+    const outcome = await apiFetch<PublishOutcome>(`/api/import/batches/${goldenBatchId}/publish`, { method: 'POST', body: {} })
     expect(outcome.status).toBe('published')
     expect(outcome.summary).toMatchObject({
       batchId: goldenBatchId, versionCode: 'Ed18R1', disciplineCode: 'ORG',
@@ -127,7 +140,7 @@ describe('T4 发布入库：首发、事务与留痕', () => {
 
   it('未校核完成的批次不能发布（服务端拦截，不以页面状态为准）', async () => {
     const id = await uploadFixture('not-reviewed', [{ code: 'ORG 9.2.1', text: 'The Operator shall test publish gating.' }])
-    const err = await $fetch(`/api/import/batches/${id}/publish`, { method: 'POST', body: {} }).catch((e: unknown) => e)
+    const err = await apiFetch(`/api/import/batches/${id}/publish`, { method: 'POST', body: {} }).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(FetchError)
     expect((err as FetchError<any>).statusCode).toBe(400)
     expect(rejectReason(err)).toContain('待校核')
@@ -135,14 +148,14 @@ describe('T4 发布入库：首发、事务与留痕', () => {
   })
 
   it('已发布批次不能再次发布；重复导入同一文件被散列查重拦下，差异报告可用且不覆盖（验收 1、3）', async () => {
-    const err = await $fetch(`/api/import/batches/${goldenBatchId}/publish`, { method: 'POST', body: {} }).catch((e: unknown) => e)
+    const err = await apiFetch(`/api/import/batches/${goldenBatchId}/publish`, { method: 'POST', body: {} }).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(FetchError)
     expect((err as FetchError<any>).statusCode).toBe(400)
     expect(rejectReason(err)).toContain('已发布过')
 
     const again = await uploadFile('ism-org-en.docx', readFileSync(GOLDEN_DOCX))
     expect(again).toMatchObject({ status: 'duplicate', existing: { id: goldenBatchId } })
-    const diff = await $fetch<DiffReport>(`/api/import/batches/${goldenBatchId}/diff`)
+    const diff = await apiFetch<DiffReport>(`/api/import/batches/${goldenBatchId}/diff`)
     expect(diff).toMatchObject({ versionCode: 'Ed18R1', disciplineCode: 'ORG', added: [], conflicts: 77 })
     expect(useDb().select().from(auditItem).where(eq(auditItem.versionCode, 'Ed18R1')).all()).toHaveLength(77)
   })
@@ -157,16 +170,16 @@ describe('T4 发布入库：知悉勾选（D4）与碰撞拦截（ITEM-07/08）'
     ])
     await reviewAll(id) // 处置残余（忽略+原因）并确认
 
-    const preview = await $fetch<PublishPreview>(`/api/import/batches/${id}/publish`)
+    const preview = await apiFetch<PublishPreview>(`/api/import/batches/${id}/publish`)
     // 五选一残缺（2 段）被解析器逐行报残余：1 条条款带 2 行残余
     expect(preview).toMatchObject({ ready: true, residualRows: 2, openResidualRows: 0, residualIgnored: 2, libraryCount: 77, collisionCount: 0 })
 
-    const err = await $fetch(`/api/import/batches/${id}/publish`, { method: 'POST', body: {} }).catch((e: unknown) => e)
+    const err = await apiFetch(`/api/import/batches/${id}/publish`, { method: 'POST', body: {} }).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(FetchError)
     expect((err as FetchError<any>).statusCode).toBe(400)
     expect(rejectReason(err)).toContain('已知悉未识别残余')
 
-    const outcome = await $fetch<PublishOutcome>(`/api/import/batches/${id}/publish`, {
+    const outcome = await apiFetch<PublishOutcome>(`/api/import/batches/${id}/publish`, {
       method: 'POST', body: { residualAcknowledged: true },
     })
     expect(outcome.status).toBe('published')
@@ -182,7 +195,7 @@ describe('T4 发布入库：知悉勾选（D4）与碰撞拦截（ITEM-07/08）'
     ])
     await reviewAll(id)
 
-    const outcome = await $fetch<PublishOutcome>(`/api/import/batches/${id}/publish`, { method: 'POST', body: {} })
+    const outcome = await apiFetch<PublishOutcome>(`/api/import/batches/${id}/publish`, { method: 'POST', body: {} })
     expect(outcome.status).toBe('collision')
     const diff = outcome.diff!
     expect(diff.conflicts).toBe(1)
@@ -200,7 +213,7 @@ describe('T4 发布入库：知悉勾选（D4）与碰撞拦截（ITEM-07/08）'
       .not.toBe(revisedText)
     expect(db.select().from(importBatch).where(eq(importBatch.id, id)).all()[0].status).toBe('parsed')
 
-    const ok = await $fetch<PublishOutcome>(`/api/import/batches/${id}/publish`, {
+    const ok = await apiFetch<PublishOutcome>(`/api/import/batches/${id}/publish`, {
       method: 'POST', body: { overwrite: true },
     })
     expect(ok.status).toBe('published')
@@ -219,7 +232,7 @@ describe('T4 差异报告与事务回滚', () => {
       { code: 'ORG 9.1.7', text: 'The Operator shall be a diff-report-only clause.' }, // 现行没有 → 新增
     ])
     await reviewAll(id)
-    const diff = await $fetch<DiffReport>(`/api/import/batches/${id}/diff`)
+    const diff = await apiFetch<DiffReport>(`/api/import/batches/${id}/diff`)
     expect(diff.added).toContain('ORG 9.1.7')
     expect(diff.removed).toContain('ORG 1.1.1') // 现行独有（真实分册条款不在本批次）
     expect(diff.removed).toContain('ORG 9.9.9')
@@ -237,7 +250,7 @@ describe('T4 差异报告与事务回滚', () => {
       { code: 'ORG 8.8.8', text: 'The Operator shall survive a rollback test (second).' },
     ])
     await reviewAll(id)
-    const err = await $fetch(`/api/import/batches/${id}/publish`, { method: 'POST', body: {} }).catch((e: unknown) => e)
+    const err = await apiFetch(`/api/import/batches/${id}/publish`, { method: 'POST', body: {} }).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(FetchError)
     expect((err as FetchError<any>).statusCode).toBe(400)
     expect(rejectReason(err)).toContain('批次内存在重复条款编号')
@@ -250,7 +263,7 @@ describe('T4 差异报告与事务回滚', () => {
     // 重传修复路径不被残留记录挡住：修正后（去掉重复）重新发布成功
     const fixed = await uploadFixture('rollback-fixed', [{ code: 'ORG 8.8.8', text: 'The Operator shall survive a rollback test (fixed).' }])
     await reviewAll(fixed)
-    const outcome = await $fetch<PublishOutcome>(`/api/import/batches/${fixed}/publish`, { method: 'POST', body: {} })
+    const outcome = await apiFetch<PublishOutcome>(`/api/import/batches/${fixed}/publish`, { method: 'POST', body: {} })
     expect(outcome.status).toBe('published')
   })
 
@@ -282,7 +295,7 @@ describe('T4 差异报告与事务回滚', () => {
     expect(db.select().from(importBatch).where(eq(importBatch.id, id)).all()[0].status).toBe('parsed')
 
     // 不注入失败时同一批次正常发布成功（注入点不干扰正常路径）
-    const fixed = await $fetch<PublishOutcome>(`/api/import/batches/${id}/publish`, { method: 'POST', body: {} })
+    const fixed = await apiFetch<PublishOutcome>(`/api/import/batches/${id}/publish`, { method: 'POST', body: {} })
     expect(fixed.status).toBe('published')
   })
 })
@@ -292,7 +305,7 @@ describe('T4 PDF（便携文档格式）交叉校验（漏条款验证器，真�
     const fd = new FormData()
     fd.append('files', new Blob([readFileSync(ED17_MAIN)]), 'ISM-17-EN.pdf')
     fd.append('files', new Blob([readFileSync(ED17_MATURITY)]), 'ISM-Ed.17-Maturity-Assessment-Ed-03.1.pdf')
-    const report = await $fetch<PdfCheckReport>('/api/standard/pdf-check', { method: 'POST', body: fd })
+    const report = await apiFetch<PdfCheckReport>('/api/standard/pdf-check', { method: 'POST', body: fd })
 
     expect(report.versionCode).toBe('Ed18R1')
     expect(report.files).toHaveLength(2)
@@ -311,14 +324,14 @@ describe('T4 PDF（便携文档格式）交叉校验（漏条款验证器，真�
   })
 
   it('没带文件或非 PDF（便携文档格式）内容 → 明确的 400 提示', async () => {
-    const empty = await $fetch('/api/standard/pdf-check', { method: 'POST', body: new FormData() }).catch((e: unknown) => e)
+    const empty = await apiFetch('/api/standard/pdf-check', { method: 'POST', body: new FormData() }).catch((e: unknown) => e)
     expect(empty).toBeInstanceOf(FetchError)
     expect((empty as FetchError<any>).statusCode).toBe(400)
     expect(rejectReason(empty)).toContain('缺少 PDF')
 
     const bad = new FormData()
     bad.append('files', new Blob([Buffer.from('not a pdf')]), 'broken.pdf')
-    const err = await $fetch('/api/standard/pdf-check', { method: 'POST', body: bad }).catch((e: unknown) => e)
+    const err = await apiFetch('/api/standard/pdf-check', { method: 'POST', body: bad }).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(FetchError)
     expect((err as FetchError<any>).statusCode).toBe(400)
     expect(rejectReason(err)).toContain('无法读取')

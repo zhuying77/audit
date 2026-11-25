@@ -1,7 +1,7 @@
 <script setup lang="ts">
-// 首页（工作台占位，M0 工单 03）：当前用户的档案摘要与各查询页入口；没登录时也照常打开。
+// 首页（工作台占位，M0（里程碑 0）工单 03）：当前用户的档案摘要与各查询页入口。
 // 用户故事 8：审计员登录后能看到自己的岗位、等级与专业授权——等级与授权仅作档案展示，不绑定操作权限。
-// 这里没有登录门：没登录时档案卡给出「去登录」的入口。
+// M1（里程碑 1，检查单）工单 01 的登录门之后，未登录到不了这一页（服务端把请求重定向到登录页，应用内跳转由路由中间件改道），所以不再有「未登录」的提示。
 import { storeToRefs } from 'pinia'
 import { authorizedDisciplineText, todayInChina } from '~/utils/china-time'
 import { useAuthStore } from '~/stores/auth'
@@ -29,10 +29,6 @@ const disciplineText = computed(() => authorizedDisciplineText(user.value?.disci
         </el-descriptions>
         <p class="muted profile-note">资质等级与专业授权仅作档案展示，不绑定操作权限。</p>
       </template>
-      <p v-else class="signed-out">
-        还没有登录。<NuxtLink to="/login">去登录</NuxtLink>
-        <span class="muted">（演示登录：选一个账号即可进入，无需密码。登录后这里显示你的岗位、资质等级与专业授权；不登录也能浏览各页面。）</span>
-      </p>
     </el-card>
 
     <p class="entries">
@@ -46,7 +42,6 @@ const disciplineText = computed(() => authorizedDisciplineText(user.value?.disci
 
 <style scoped>
 .profile-note { margin: 10px 0 0; }
-.signed-out { margin: 0; }
 .muted { color: #909399; font-size: 12px; }
 .entries { margin-top: 16px; }
 </style>
