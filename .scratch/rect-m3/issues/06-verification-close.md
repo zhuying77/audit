@@ -13,7 +13,7 @@ Status: ready-for-agent
 
 - [ ] 验证单一对一（domain-001 第 5 条、义务②）：`problem_verification.issue_id` 唯一，一问题一份；编号创建时按 VR（整改验证单）分配——规则以规格「数据约定（跨工单）」编号条为准（唯一全列处，票面不复述，义务⑨）；`confirmation_id` 走复合外键——验证单引用的确认单必须属于同一问题（`uq_confirmation_id_pair`＋复合外键生效用例钉住）；确认单生效是建验证单的前提（证据：服务层测试——重复建单被拒、跨问题确认单被外键拒绝）
 - [ ] 材料提交：整改责任人持 `rectify.execute` 提交——复用工单 05 的 `validateReadyForVerification`（缺项逐条报出，D9）；`materials_snapshot_json` 存本次采用的根因/措施/证据/期限快照；可另附材料（`file_link` 对象类型 `problem_verification`、用途 evidence（证据）——义务⑩使用侧）；首提建验证单与第 1 条验证记录（`attempt_no`=1）、验证单转 `awaiting_verification`（待验证）、`issue.status` 转 `awaiting_verification`（办理状态以规格「办理状态映射」表为准——唯一全列处，票面不复述）；**同一验证单同时只有一条待验证记录**（`uq_verification_pending` 兜底——上一次有结论才能再提）（证据：服务层测试——前提缺项被拒、重复提交被兜底）
-- [ ] 验证办理（VERIFY-01、VERIFY-04、需求 13 节、确认记录第 9 项、D5）：验证人默认带出原发现审计员（`issue.discovered_by`——M2（里程碑 2，计划与执行）落点）；办理须持 `rectify.verify`（不提供系统内改派动作，持码者可办理、记录记实际办理人）；方式限 onsite（现场验证）/document（文件审核）；结论 pass/fail 针对问题整体（不逐措施——domain-002 第 8 条，义务③）；fail 意见必填（`ck_verification_fail_comment` 兜底）；结论与处理结果配对（`ck_verification_result_pair`：pass→close（关闭）、fail→return（退回））（证据：服务层测试——配对约束的拒绝形态、方式枚举外被拒）
+- [ ] 验证办理（VERIFY-01、VERIFY-04、2.3 节「整改验证」行、确认记录第 9 项、D5）：验证人默认带出原发现审计员（`issue.discovered_by`——M2（里程碑 2，计划与执行）落点）；办理须持 `rectify.verify`（不提供系统内改派动作，持码者可办理、记录记实际办理人）；方式限 onsite（现场验证）/document（文件审核）；结论 pass/fail 针对问题整体（不逐措施——domain-002 第 8 条，义务③）；fail 意见必填（`ck_verification_fail_comment` 兜底）；结论与处理结果配对（`ck_verification_result_pair`：pass→close（关闭）、fail→return（退回））（证据：服务层测试——配对约束的拒绝形态、方式枚举外被拒）
 - [ ] 通过：验证单转 `passed`，问题在**同一事务**关闭并归档（复用工单 04 的 `closeAndArchive`）——不加独立验证审批（VERIFY-04、确认记录第 9 项）；关闭只改问题状态，不改原评估、不改实际评估日期、不影响检查完成数（VERIFY-05、RULE-04——用例断言）（证据：服务层测试＋查库断言评估行与实例完成口径不变）
 - [ ] 失败：验证单转 `returned`（退回）、问题回 `rectifying`；当次记录与材料冻结（只读——VERIFY-03「不能清空失败历史」）；重新整改后追加下一条记录（`attempt_no` 递增、`uq_verification_attempt` 唯一索引兜底），在同一验证单下保留各次结论、材料与人员（domain-001 第 5 条「验证业务对象与当次验证记录分别表达」；「字段撑不住」清单第 3 条：有效性评价由 `conclusion`＋`comment` 承载）（证据：服务层测试——两次失败一次成功的全链回溯、失败后改当次记录被拒）
 - [ ] 材料下载（义务⑦）：验证材料的下载与预览需 `evidence.download` 并记操作日志（动作沿用 `evidence.download`，对象类型 `problem_verification`）（证据：服务层测试＋操作日志断言）
@@ -29,7 +29,7 @@ Status: ready-for-agent
 
 - `AGENTS.md`、`docs/agents/project-context.md`、`docs/agents/multi-agent.md`、`docs/adr/`（两份架构决策记录，连同文末的修订记录）——开工前必读，是入口文件的硬性要求。
 - 规格的「整改验证与关闭（工单 06）」节、「办理状态映射」表、「权限与菜单」、「操作日志」、「数据约定（跨工单）」、必列义务②③⑥⑦⑨⑩、待用户裁定 D5、D9、「字段撑不住、本切片不加列的九处」第 3 条、「每张票的共同约定」（Further Notes）。
-- 用户确认记录第 2 节第 6、9、21 项（一对一验证单、验证默认原发现审计员、措施记录＋验证单承接）与第 21 项（不另设整改报告单/验收单）——规格「用户裁定」行有摘录；需求 13 节（验证授权现状）。
+- 用户确认记录第 2 节第 6、9、21 项（一对一验证单、验证默认原发现审计员、措施记录＋验证单承接）与第 21 项（不另设整改报告单/验收单）——规格「用户裁定」行有摘录；需求 2.3 节「整改验证」行与 10.7 节 VERIFY-01、VERIFY-04（默认由原发现问题的审计员验证——13 节资质条目无此内容，锚点经 R01 更正）。
 - `.scratch/plan-m2/spec.md` 的「提交复核与完成口径（工单 07）」节（`discovered_by` 落点与 RULE-04 检查完成与整改脱钩的 M2（里程碑 2，计划与执行）侧口径）、「评估证据附件（工单 06）」节（材料附件先例）。
 - `docs/agents/decision-log.md` 的 domain-001 第 5 条（一对一验证单、验证记录归属）、domain-002 第 8 条（问题整体验证）。
 - `server/db/schema.ts` 的 `problem_verification`（`uq_confirmation_id_pair` 复合外键引用、`ck_verification_status`）、`verification_record`（`ck_verification_fail_comment`、`ck_verification_result_pair`、`uq_verification_pending`、`uq_verification_attempt` 全列）、`issue`；工单 01—05 的产物（工单 04 的 `closeAndArchive`、工单 05 的 `validateReadyForVerification`）。

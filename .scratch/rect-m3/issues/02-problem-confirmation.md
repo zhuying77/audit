@@ -16,6 +16,7 @@ Status: ready-for-agent
 - [ ] 配置驱动（义务⑪）：按 `confirmation_workflow`（节点 check（核对）与 sign（签认），权限均 `confirmation.sign`）办理；首次提交把配置标识、修订号、节点写进 `workflow_snapshot_json`，此后按快照办理（依据 ADR-0001（架构决策记录第 1 号）裁剪 2 与 M1（里程碑 1，检查单）/M2（里程碑 2，计划与执行）流程快照先例）（证据：服务层测试——提交后改配置，旧单仍按快照办理）
 - [ ] 内容组装与受控补充（CONFIRM-01、设计 7.1）：`content_snapshot_json` 由服务端从 issue 现值组装（事实、依据＝来源快照引用、类别、风险三值、责任部门与责任人）；编制人可受控补充事实与责任信息（每次记业务事件带 `content_revision`）；类别与来源性质不可改（RULE-05、RISK-04）（证据：服务层测试——改类别被拒）
 - [ ] 风险调整仅签认前（D3、RISK-02）：改严重度/可能性则乘积与自动等级按当时矩阵重算并更新矩阵快照（旧值留业务事件快照），或设人工调整等级（理由/人员/时间三列同写，`ck_issue_risk_adjust_triple` 兜底）——复用 M2（里程碑 2，计划与执行）派生所用矩阵函数（domain-003：本切片只提供入口不新增列）；签认后不提供调整入口；新矩阵不重算历史（RISK-03 同理）（证据：服务层测试——两条调整路径各一组＋签认后被拒）
+- [ ] 同步来源（ISSUE-04「未确认内容可受控同步」的落点——R01 缺失项补位）：源评估变化时，未生效确认单（`draft`/`checking`/`returned`）可由编制人执行「同步来源」——按 issue 现值重新组装 `content_snapshot_json`（`content_revision` 递增、旧内容留事件快照）；`signing`（已进入签认）与 `effective`（已生效）不可同步、走台账差异标记（工单 01）（证据：服务层测试——两态被拒各一用例、同步后内容与 issue 现值一致、版本递增与旧内容留痕）
 - [ ] 退回重提内容版本（设计 7.2）：每次退回重提 `content_revision` 加一，历次内容在业务事件快照（「退回重提沿用单据并保留内容版本」）（证据：服务层测试——两轮退回后三个版本可回溯）
 - [ ] 签认绑定与冻结（CONFIRM-03、COMMON-02）：`signer_snapshot_json` 存签认时姓名、单位、持码角色与所签内容版本；签认后确认单内容与问题的事实/风险冻结——源问题后续变化不改写已签认内容，差异走台账标记（工单 01）；核对人与签认人可同一人也可不同人，均须持 `confirmation.sign` 且与问题责任单位同树（D2）；不设回避（M1（里程碑 1，检查单）D6 先例）（证据：服务层测试——签认后改 issue 事实/风险被拒、确认单快照不变；非同树办理被拒）
 - [ ] 待办与事件：提交核对记 pending（待办）业务事件（`assignedTo` 留待办落点），办结或问题撤销时置完成/取消（沿 M1（里程碑 1，检查单）/M2（里程碑 2，计划与执行）先例）；核对、签认、每次内容修订各记业务事件（对象类型 `problem_confirmation`，快照带 `content_revision` 与意见——「字段撑不住」清单第 1 条：核对/签认意见记事件不落列）（证据：服务层测试）
@@ -39,7 +40,7 @@ Status: ready-for-agent
 
 ### 做法
 
-1. 确认单服务 `server/utils/confirmation-service.ts`（新建）：`createConfirmation`（组装初始内容、分配 CF（现场问题确认单）编号）、`updateContent`（受控补充与风险调整——矩阵重算复用 M2（里程碑 2，计划与执行）的函数）、`submit`（写流程快照、转 `checking`、pending（待办）事件）、`check`（通过/退回，意见必填）、`sign`（生效事务：签认四列＋`issue.status` 翻转＋期限调用位）、附件挂接沿 M2（里程碑 2，计划与执行）`file_link` 先例。
+1. 确认单服务 `server/utils/confirmation-service.ts`（新建）：`createConfirmation`（组装初始内容、分配 CF（现场问题确认单）编号）、`updateContent`（受控补充与风险调整——矩阵重算复用 M2（里程碑 2，计划与执行）的函数；含「同步来源」——未生效态按 issue 现值重新组装，ISSUE-04 落点）、`submit`（写流程快照、转 `checking`、pending（待办）事件）、`check`（通过/退回，意见必填）、`sign`（生效事务：签认四列＋`issue.status` 翻转＋期限调用位）、附件挂接沿 M2（里程碑 2，计划与执行）`file_link` 先例。
 2. 接口：`POST /api/issues/[id]/confirmation`（创建/更新内容）、`POST /api/issues/[id]/confirmation/submit`、`POST /api/issues/[id]/confirmation/check`、`POST /api/issues/[id]/confirmation/sign`；附件端点沿 M2（里程碑 2，计划与执行）评估证据的通用端点风格（对象类型换 `problem_confirmation`、用途 attachment（附件））。写接口开头 `requirePermission`；报错走共用映射。
 3. 页面：台账详情抽屉「确认单」区块（编制表单、核对/签认动作、版本历史、附件）。
 4. 测试：`test/confirmation-service.test.ts`（新建，服务层，专属库 `data/test-m3-confirmation.db`：跑完整迁移链再装种子，从已入账问题起步——数据准备照工单 01 测试的写法；覆盖点＝签认冻结、状态全路径、一对一兜底、内容版本回溯、风险调整两路径、附件操作日志）。
