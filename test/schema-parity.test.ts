@@ -1,4 +1,4 @@
-// 结构对拍测试（M0 工单 01）：迁移链产物 vs 建表参考脚本（docs/design/database-schema.sql）
+// 结构对拍测试（M0（里程碑 0）工单 01）：迁移链产物 vs 建表参考脚本（docs/design/database-schema.sql）
 // 三维比对：列（PRAGMA table_info）、唯一索引（含部分索引条件）、外键（PRAGMA foreign_key_list）。
 // check 约束文本两边必然不同形，不逐字对拍——参考脚本的行为由 tools/verify_database_design.py
 // 的 33 项覆盖；本文件在迁移库上另抽查 8 条关键 check 行为作双保险。

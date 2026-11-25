@@ -1,4 +1,4 @@
-// 配置版本的只读查询（M0 工单 03）：全部配置编码的全部版本（草稿、当前生效、历史版本），按编码与修订号排序。
+// 配置版本的只读查询（M0（里程碑 0）工单 03）：全部配置编码的全部版本（草稿、当前生效、历史版本），按编码与修订号排序。
 // 只读：新增、修改、启停与完整的参数管理界面不在本切片（规格「Out of Scope（不在本切片范围）」一节）。
 import { asc, desc, eq } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'

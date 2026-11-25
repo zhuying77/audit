@@ -126,7 +126,7 @@ describe('导入服务：原件存档归位失败后的恢复', () => {
     removeTestPath(`${UPLOADS}/${leftover[0]}`)
   })
 
-  it('直接调用服务函数、不传操作人（M1 工单 03）：留痕保持演示期现状——姓名「演示账号」、身份列为空', async () => {
+  it('直接调用服务函数、不传操作人（M1（里程碑 1）工单 03）：留痕保持演示期现状——姓名「演示账号」、身份列为空', async () => {
     // importDocx 不传 importer/importerUserId：批次行保持演示期现状（接口层一律传当前用户，只有这种直接调用走默认）
     const res = await importDocx('no-actor.docx', await sample('noactor'))
     expect(res.status).toBe('created')

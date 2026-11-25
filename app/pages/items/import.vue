@@ -9,9 +9,9 @@ import { errorReason } from '~/utils/error-reason'
 
 const route = useRoute()
 useHead({ title: '标准导入' })
-/** 批次原件下载的按人授权（M1 工单 02）：两页共用一份，见 app/composables/archive-download-permission.ts */
+/** 批次原件下载的按人授权（M1（里程碑 1）工单 02）：两页共用一份，见 app/composables/archive-download-permission.ts */
 const { canDownloadArchive, hint: archiveHint } = useArchiveDownloadPermission()
-/** 标准导入写操作的按人授权（M1 工单 03）：上传、发布、交叉校验的入口只对有权限的人显示，见 app/composables/standard-import-permission.ts */
+/** 标准导入写操作的按人授权（M1（里程碑 1）工单 03）：上传、发布、交叉校验的入口只对有权限的人显示，见 app/composables/standard-import-permission.ts */
 const { canImportStandard, hint: importHint } = useStandardImportPermission()
 const step = ref<1 | 2 | 4>(1)
 const uploading = ref(false)
@@ -213,7 +213,7 @@ const criterionCount = (m: BatchItemRow['provision']['maturity']) =>
     <h2>标准导入</h2>
     <ImportSteps :step="step" />
 
-    <!-- M1 工单 03：没有标准导入写权限的人仍可进本页看批次与条款（只读接口只要登录），页面顶部说明一句；受控按钮按权限显示 -->
+    <!-- M1（里程碑 1）工单 03：没有标准导入写权限的人仍可进本页看批次与条款（只读接口只要登录），页面顶部说明一句；受控按钮按权限显示 -->
     <el-alert v-if="!canImportStandard" type="info" :closable="false" class="import-perm-hint" :title="importHint" />
 
     <div v-if="step === 1">
@@ -404,7 +404,7 @@ const criterionCount = (m: BatchItemRow['provision']['maturity']) =>
         title="该批次的原件存档缺失：记录中没有存档路径，或存档文件已不在。引用原件前请重新导入。" />
       <p v-else class="muted archive-ok">
         原件存档在位。
-        <!-- M1 工单 02：下载按人授权——链接只对持有「下载标准导入批次原件」权限的人显示，没有权限的看到一句说明 -->
+        <!-- M1（里程碑 1）工单 02：下载按人授权——链接只对持有「下载标准导入批次原件」权限的人显示，没有权限的看到一句说明 -->
         <a v-if="canDownloadArchive" :href="`/api/import/batches/${detail.batch.id}/archive`" download>下载批次原件</a>
         <span v-else>{{ archiveHint }}</span>
       </p>

@@ -1,9 +1,9 @@
-// 幂等种子数据（M0 工单 02；角色权限与绑定、checklist_workflow 配置、配置键改名随 M1 工单 02）：
+// 幂等种子数据（M0（里程碑 0）工单 02；角色权限与绑定、checklist_workflow 配置、配置键改名随 M1（里程碑 1）工单 02）：
 // 组织树、审计员名册、业务角色与权限、用户角色绑定、专业字典与整专业授权、八类配置、2026 年工作日历。
 // 来源与边界：
 // - 审计员名册逐行取自符合性报告（CR）样例 `materials/sample/IOSAConformanceReport (2025年).pdf` 第 3 页
 //   （姓名去掉排版空格）。样例没有「等级」与所属部门：等级留空、全部挂公司根节点，不替真人编造。
-// - 业务角色取自需求说明书 4.1 节；权限集合按 M1（里程碑 1，检查单）规格「按人授权」的矩阵随工单 02 一次装齐
+// - 业务角色取自需求说明书 4.1 节；权限集合按 M1（里程碑 1）规格「按人授权」的矩阵随工单 02 一次装齐
 //   （八个权限码，中文名定义在 server/utils/permission-service.ts 一处）；用户角色绑定也随工单 02 装入
 //   （演示管理员绑三个角色、22 名审计员各绑审计员，其余六个角色不绑人）。
 // - 配置取值是演示默认值（需求说明书 1.5 节：演示默认值不作为正式制度），正式值由公司维护。
@@ -80,7 +80,7 @@ export const SEED_AUDITORS = [
 const DEMO_ADMIN = { account: 'admin', name: '演示管理员', jobTitle: '系统管理员' } as const
 
 /** 业务角色（需求说明书 4.1 节十类）。permissions 是规格「按人授权」矩阵里该角色持有的权限码
- *  （M1 工单 02；中文名与判定口径在 server/utils/permission-service.ts 定义一处，写错编码这里类型检查会拦） */
+ *  （M1（里程碑 1）工单 02；中文名与判定口径在 server/utils/permission-service.ts 定义一处，写错编码这里类型检查会拦） */
 export const SEED_ROLES = [
   { code: 'qa_manager', name: '质量审计管理人员', permissions: ['standard.import.write', 'standard.archive.download', 'standard.checklist.sync', 'checklist.custom.write', 'checklist.custom.disable', 'checklist.template.manage'] },
   { code: 'planner', name: '计划编制人员', permissions: [] },
@@ -128,7 +128,7 @@ const SEED_SETTINGS = [
     // 三档间隔：年度十二个月、注册期二十四个月、三年三十六个月；
     // 审计的临期、逾期提醒阈值随频次配置存放（设计文档 8.4 节）：临期提醒的提前天数（由近及远）、
     // 逾期后第几天升级提醒；天数为演示值。
-    // 键名采长风格（用户 2026-11-24 裁定；M1 工单 02）：auditDueRemindDays、auditOverdueEscalationDays——
+    // 键名采长风格（用户 2026-11-24 裁定；M1（里程碑 1）工单 02）：auditDueRemindDays、auditOverdueEscalationDays——
     // 带旧键（dueWarnDays、overdueEscalationDays）的库重跑种子时会在原修订号上就地改名，见 seed() 内的改名步骤
     value: {
       tiers: [
@@ -180,7 +180,7 @@ const SEED_SETTINGS = [
   },
   {
     code: 'checklist_workflow', name: '自制检查单审批流程',
-    // M1 工单 02 新增（配置编码从此八个）。自制检查单的审批流程用配置驱动（架构决策记录第 1 号裁剪 2）：
+    // M1（里程碑 1）工单 02 新增（配置编码从此八个）。自制检查单的审批流程用配置驱动（架构决策记录第 1 号裁剪 2）：
     // 本切片是单节点——提交 → 审批人通过或退回（规格待用户裁定 D15，2026-11-25 裁定同意），
     // 审批权限由本配置指定（审批人员持有的 checklist.custom.approve），提交审批时把流程写进快照
     value: { nodes: [{ code: 'approve', name: '审批', permission: 'checklist.custom.approve' }] },
@@ -305,7 +305,7 @@ export function seed(db: Db, now: string = new Date().toISOString()): SeedSummar
     const companyId = orgIds.get(SEED_ORGANIZATIONS[0].code)
     if (companyId === undefined) throw new Error('公司根节点缺失')
 
-    // 2. 业务角色：权限集合按 M1 规格的矩阵写进 roles（工单 02）。本切片没有角色编辑界面，权限以种子为准——
+    // 2. 业务角色：权限集合按 M1（里程碑 1）规格的矩阵写进 roles（工单 02）。本切片没有角色编辑界面，权限以种子为准——
     //    重跑会把权限写进已有角色；状态列照旧不动，已停用的角色不复活
     const roleIds = new Map<string, number>()
     for (const r of SEED_ROLES) {
@@ -372,7 +372,7 @@ export function seed(db: Db, now: string = new Date().toISOString()): SeedSummar
       }),
     }))
 
-    // 5. 用户角色绑定（M1 工单 02）：演示管理员绑质量审计管理人员、审批人员、系统管理员三个角色；
+    // 5. 用户角色绑定（M1（里程碑 1）工单 02）：演示管理员绑质量审计管理人员、审批人员、系统管理员三个角色；
     //    档案里带种子审计员标记的用户各绑「审计员」；其余六个角色不绑人（规格待用户裁定 D4，2026-11-25 裁定同意）。
     //    数据范围一律记「全部」，本切片不生效（D7）；生效日 2026-01-01、不设到期；授权人记演示管理员。
     //    user_role 没有唯一键：按（用户, 角色）先查后插，已有记录（含已撤销的）不动——重跑不重复建、已撤销的绑定不重建
@@ -427,7 +427,7 @@ export function seed(db: Db, now: string = new Date().toISOString()): SeedSummar
       settingIds.set(s.code, row.id)
     }
 
-    // 6b. 配置键改名（M1 工单 02，规格待用户裁定 D9：在原修订号上就地改，不出新修订号）：
+    // 6b. 配置键改名（M1（里程碑 1）工单 02，规格待用户裁定 D9：在原修订号上就地改，不出新修订号）：
     //     audit_frequency 各个修订的取值里，两个短风格键改成长风格——dueWarnDays → auditDueRemindDays、
     //     overdueEscalationDays → auditOverdueEscalationDays。同一行、同一修订号，其余键不动；
     //     新旧键都在时以新键为准（旧键丢弃）；没有旧键的修订不动——重复执行不再改写。

@@ -33,7 +33,7 @@ export class ReviewRejected extends Error {}
 export class ReviewNotFound extends Error {}
 
 type Row = typeof importItemResult.$inferSelect
-/** 校核操作人（M1 工单 03）：姓名与身份标识，由接口层从当前登录用户转来，服务端不取客户端请求体。
+/** 校核操作人（M1（里程碑 1）工单 03）：姓名与身份标识，由接口层从当前登录用户转来，服务端不取客户端请求体。
  *  不传时保持演示期现状（姓名「演示账号」、身份列为空）——直接调用服务函数的测试走这条路 */
 export interface ReviewActor {
   /** 姓名列 reviewer 与残余处置记录的经手人写的名字 */
@@ -43,7 +43,7 @@ export interface ReviewActor {
 }
 const DEMO_REVIEWER: ReviewActor = { name: DEMO_ACTOR, userId: null }
 const actorOf = (actor?: ReviewActor): ReviewActor => actor ?? DEMO_REVIEWER
-/** 把当前登录用户转成校核操作人（M1 工单 03；四个校核接口共用，收敛各自一行的重复） */
+/** 把当前登录用户转成校核操作人（M1（里程碑 1）工单 03；四个校核接口共用，收敛各自一行的重复） */
 export function reviewActorOf(user: { displayName: string; id: number }): ReviewActor {
   return { name: user.displayName, userId: user.id }
 }
@@ -116,7 +116,7 @@ function readView(batchId: number, itemId: number): ReviewItemView {
   return toView(loadRow(batchId, itemId))
 }
 type Writer = ReturnType<typeof useDb> | Parameters<Parameters<ReturnType<typeof useDb>['transaction']>[0]>[0]
-/** 写入一条校核结果，并记下校核人与时间（姓名列取操作人，身份列一并写上；M1 工单 03 起不再取常量）。
+/** 写入一条校核结果，并记下校核人与时间（姓名列取操作人，身份列一并写上；M1（里程碑 1）工单 03 起不再取常量）。
  *  Drizzle 的同步驱动里 update 是惰性查询，必须 .run() 才执行 */
 function recordReview(db: Writer, batchId: number, itemId: number, patch: Partial<Row>, actor: ReviewActor, reviewedAt = new Date().toISOString()): void {
   db.update(importItemResult)

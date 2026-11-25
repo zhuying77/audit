@@ -1,4 +1,4 @@
-// 种子数据测试（M0 工单 02；角色权限、用户角色绑定、checklist_workflow 配置、配置键改名随 M1 工单 02）：
+// 种子数据测试（M0（里程碑 0）工单 02；角色权限、用户角色绑定、checklist_workflow 配置、配置键改名随 M1（里程碑 1）工单 02）：
 // 内存库跑完整条迁移链后执行种子，验证幂等与内容。
 // 全程只用内存库，不触碰开发库 data/audit.db 与真实存档 data/uploads。
 import { join } from 'node:path'
@@ -80,7 +80,7 @@ const isWeekend = (date: string) => {
   return day === 0 || day === 6
 }
 
-describe('种子数据（M0 工单 02）', () => {
+describe('种子数据（M0（里程碑 0）工单 02）', () => {
   it('连续执行两遍：不报错、无重复行、逐行一致（第二遍换了时间也不改写已有行）', () => {
     const { sqlite, db, summary } = buildSeededDb()
     const afterFirst = snapshot(sqlite)
@@ -188,7 +188,7 @@ describe('种子数据（M0 工单 02）', () => {
     expect(roles.every((r) => r.status === 'active')).toBe(true)
   })
 
-  it('角色权限（M1 工单 02）：八个权限码按规格「按人授权」的矩阵写进角色（矩阵独立抄录，不引用种子常量自推）', () => {
+  it('角色权限（M1（里程碑 1）工单 02）：八个权限码按规格「按人授权」的矩阵写进角色（矩阵独立抄录，不引用种子常量自推）', () => {
     const { sqlite } = buildSeededDb()
     // 规格「按人授权」矩阵的独立抄录（角色编码 → 该角色持有的权限码；「—」= 空）
     const MATRIX: Record<string, string[]> = {
@@ -214,7 +214,7 @@ describe('种子数据（M0 工单 02）', () => {
     expect([...codes].sort()).toEqual(Object.keys(PERMISSIONS).sort())
   })
 
-  it('用户角色绑定（M1 工单 02）：演示管理员绑三个角色、22 名审计员各绑审计员，其余角色不绑人；数据范围「全部」、生效日 2026-01-01、不设到期', () => {
+  it('用户角色绑定（M1（里程碑 1）工单 02）：演示管理员绑三个角色、22 名审计员各绑审计员，其余角色不绑人；数据范围「全部」、生效日 2026-01-01、不设到期', () => {
     const { sqlite, summary } = buildSeededDb()
     const users = rows(sqlite, 'app_user')
     const idByAccount = new Map(users.map((u) => [String(u.account), Number(u.id)]))
@@ -273,7 +273,7 @@ describe('种子数据（M0 工单 02）', () => {
     expect(deadline.startRule).toBe('next_workday_after_confirmation_effective')
     const frequency = valueOf('audit_frequency')
     expect(frequency.tiers.map((t: { intervalMonths: number }) => t.intervalMonths)).toEqual([12, 24, 36])
-    // M1 工单 02（D9）：键名采长风格；新装的库里没有短风格旧键
+    // M1（里程碑 1）工单 02（D9）：键名采长风格；新装的库里没有短风格旧键
     expect(frequency.auditDueRemindDays).toEqual([60])
     expect(frequency.auditOverdueEscalationDays).toEqual([3, 7])
     expect(frequency.dueWarnDays).toBeUndefined()
@@ -287,13 +287,13 @@ describe('种子数据（M0 工单 02）', () => {
     })
     expect(valueOf('calendar').year).toBe(2026)
     expect(valueOf('company_profile').nameZh).toBe('中国邮政航空有限责任公司')
-    // M1 工单 02 新增：自制检查单审批流程（单节点，审批权限 = 审批人员持有的 checklist.custom.approve）
+    // M1（里程碑 1）工单 02 新增：自制检查单审批流程（单节点，审批权限 = 审批人员持有的 checklist.custom.approve）
     expect(valueOf('checklist_workflow')).toEqual({
       nodes: [{ code: 'approve', name: '审批', permission: 'checklist.custom.approve' }],
     })
   })
 
-  it('配置键改名（M1 工单 02 / D9）：带旧键的库重跑种子后被就地改名——同一行、同一修订号，其余键不动；新旧键都在时以新键为准；再跑不变', () => {
+  it('配置键改名（M1（里程碑 1）工单 02 / D9）：带旧键的库重跑种子后被就地改名——同一行、同一修订号，其余键不动；新旧键都在时以新键为准；再跑不变', () => {
     const { sqlite, db } = buildSeededDb()
     // 把现行修订号 1 的取值改回旧键（模拟键名统一之前的旧库），并另加一个带旧键的修订号 2（草稿）——改名要管到各个修订
     sqlite.prepare(`update app_setting set value_json = replace(replace(value_json,

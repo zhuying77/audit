@@ -119,7 +119,7 @@ const createRichDb = (path: string): Database.Database => {
 
 /** 停在迁移 0006、旧表与新建的表都有行的库：在上面的库上用迁移器本体应用 0006，再往 0006 新建的表里写行。
  *  用真实的种子脚本写组织、用户、角色、权限、角色绑定、配置、日历、授权（它们之间有外键关系：用户指向组织、配置指向用户、
- *  日历指向配置、授权与绑定指向用户与角色；M1 工单 02 起种子还装入 25 条用户角色绑定），另加两条用户角色
+ *  日历指向配置、授权与绑定指向用户与角色；M1（里程碑 1）工单 02 起种子还装入 25 条用户角色绑定），另加两条用户角色
  *  （全局范围一条、限定单位范围一条）；调用方负责关闭 */
 function createSeededSixthStepDb(path: string): Database.Database {
   const sqlite = createRichDb(path)
@@ -221,7 +221,7 @@ describe('带数据的库经迁移器本体走完整条迁移链（外键保持�
         // 这些表都会在 0007 里被重建（删旧表、改名新表）——外键开着时，它们之间的引用正是会出事的情形
         expect(must(chain[sixthStep]).sql.join('\n')).toContain(`DROP TABLE \`${table}\`;`)
       }
-      // 种子装入 25 条绑定（演示管理员 3 条 + 审计员 22 条，M1 工单 02）+ 本夹具另加的 2 条 = 27
+      // 种子装入 25 条绑定（演示管理员 3 条 + 审计员 22 条，M1（里程碑 1）工单 02）+ 本夹具另加的 2 条 = 27
       expect(rows['user_role']).toBe(27)
       expect(rows['auditor_authorization']).toBe(27)
       expect(sqlite.pragma('foreign_key_check')).toEqual([])

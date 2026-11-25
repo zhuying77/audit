@@ -1,9 +1,9 @@
-// 中国时区显示辅助的回归测试（M0 工单 03）：设计文档第 5 节要求「界面按中国时区展示」。
+// 中国时区显示辅助的回归测试（M0（里程碑 0）工单 03）：设计文档第 5 节要求「界面按中国时区展示」。
 // 期望值按「零时区加八小时」手工推算，不调用被测函数。纯函数，不碰任何库
 import { describe, expect, it } from 'vitest'
 import { authorizedDisciplineText, formatChinaTime, isExpiredOn, todayInChina } from '../app/utils/china-time'
 
-describe('中国时区的显示辅助（M0 工单 03）', () => {
+describe('中国时区的显示辅助（M0（里程碑 0）工单 03）', () => {
   it('「今天」按中国时区算：零时区 16:00 起就算次日，不受浏览器所在时区影响', () => {
     expect(todayInChina(new Date('2026-11-23T15:59:59.000Z'))).toBe('2026-11-23') // 北京时间 23 日 23:59:59
     expect(todayInChina(new Date('2026-11-23T16:00:00.000Z'))).toBe('2026-11-24') // 北京时间 24 日 0 点

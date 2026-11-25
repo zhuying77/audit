@@ -1,4 +1,4 @@
-// Drizzle schema：全量 48 表（M0 工单 01，一次建全——用户裁定 domain-004）
+// Drizzle schema：全量 48 表（M0（里程碑 0）工单 01，一次建全——用户裁定 domain-004）
 // 权威结构：docs/design/database-schema.sql（隔离校验 tools/verify_database_design.py 33 项通过）
 // 约定：内部关联用整型稳定标识；时间零时区 ISO（国际标准组织）8601 串；状态小写编码；布尔 0/1；空值不冒充事实（设计文档 §5）
 import { sql } from 'drizzle-orm'
@@ -168,7 +168,7 @@ export const standardSubsection = sqliteTable('standard_subsection', {
   uniqueIndex('uq_subsection_scope').on(t.versionCode, t.disciplineCode, t.code),
 ])
 
-/** 导入批次（T2 建、T4 补发布留痕；M0 补强：身份列与交叉校验存档，存量不回填） */
+/** 导入批次（T2 建、T4 补发布留痕；M0（里程碑 0）补强：身份列与交叉校验存档，存量不回填） */
 export const importBatch = sqliteTable('import_batch', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   fileName: text('file_name').notNull(),
@@ -182,14 +182,14 @@ export const importBatch = sqliteTable('import_batch', {
   // 发布留痕（T4，D4）
   publishTime: text('publish_time'),
   publishResidualAck: integer('publish_residual_ack', { mode: 'boolean' }),
-  // M0 补强（设计文档 §11）：身份体系接入后补充；发布时间以 T4 落地的 publish_time 为准（原设计名 published_at 弃用）
+  // M0（里程碑 0）补强（设计文档 §11）：身份体系接入后补充；发布时间以 T4 落地的 publish_time 为准（原设计名 published_at 弃用）
   importerUserId: integer('importer_user_id').references(() => appUser.id),
   crossCheckJson: text('cross_check_json'), // PDF（便携文档格式）条款号交叉校验的文件引用、结果及版本差异
 }, (t) => [
   check('ck_import_batch_status', sql`status in ('parsed','published')`),
 ])
 
-/** 逐条解析结果（T2 建、T3/T4 消费；M0 补强：批次外键与校核人身份列，存量不回填） */
+/** 逐条解析结果（T2 建、T3/T4 消费；M0（里程碑 0）补强：批次外键与校核人身份列，存量不回填） */
 export const importItemResult = sqliteTable('import_item_result', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   batchId: integer('batch_id').notNull().references(() => importBatch.id),
@@ -204,14 +204,14 @@ export const importItemResult = sqliteTable('import_item_result', {
   reviewStatus: text('review_status').notNull().default('pending'), // pending/confirmed/corrected
   reviewer: text('reviewer'),
   reviewedAt: text('reviewed_at'),
-  reviewerUserId: integer('reviewer_user_id').references(() => appUser.id), // M0 补强
+  reviewerUserId: integer('reviewer_user_id').references(() => appUser.id), // M0（里程碑 0）补强
 }, (t) => [
   check('ck_import_result_review_status', sql`review_status in ('pending','confirmed','corrected')`),
   check('ck_import_result_has_annex', sql`has_annex in (0,1)`),
   index('ix_import_result_batch').on(t.batchId, t.reviewStatus),
 ])
 
-/** 条款（audit_item）：(显示编号, 版本) 唯一——重复导入比对依据；M0 补强外键与追溯列 */
+/** 条款（audit_item）：(显示编号, 版本) 唯一——重复导入比对依据；M0（里程碑 0）补强外键与追溯列 */
 export const auditItem = sqliteTable('audit_item', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   code: text('code').notNull(), // 如 ORG（组织）1.1.1
@@ -227,7 +227,7 @@ export const auditItem = sqliteTable('audit_item', {
   guidance: text('guidance'),
   maturityDesired: text('maturity_desired'),
   maturitySuitability: text('maturity_suitability'),
-  sourceResultId: integer('source_result_id'), // M0 补强：追溯校核结果及批次原件
+  sourceResultId: integer('source_result_id'), // M0（里程碑 0）补强：追溯校核结果及批次原件
 }, (t) => [
   uniqueIndex('uq_audit_item_code_version').on(t.code, t.versionCode),
   index('ix_item_scope').on(t.versionCode, t.disciplineCode, t.subsectionCode),
@@ -236,7 +236,7 @@ export const auditItem = sqliteTable('audit_item', {
   uniqueIndex('uq_audit_item_source_result').on(t.sourceResultId),
 ])
 
-/** 成熟度判据：一行一条 C 判据，三级分组；M0 补强外键与唯一键 */
+/** 成熟度判据：一行一条 C 判据，三级分组；M0（里程碑 0）补强外键与唯一键 */
 export const maturityCriteria = sqliteTable('maturity_criteria', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   itemCode: text('item_code').notNull(),
@@ -325,7 +325,7 @@ export const checklistTemplate = sqliteTable('checklist_template', {
   uniqueIndex('uq_checklist_template_published').on(t.code).where(sql`status = 'published'`),
 ])
 
-/** 业务检查单持续身份（auto_group_key：按专业+子部分自动组标准单的稳定分组键——发布组单产物） */
+/** 业务检查单持续身份（auto_group_key：按专业＋子部分生成标准检查单的稳定分组键——到标准检查单页显式生成（M1（里程碑 1）工单 06 起受控）） */
 export const checklist = sqliteTable('checklist', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   code: text('code').notNull().unique(),

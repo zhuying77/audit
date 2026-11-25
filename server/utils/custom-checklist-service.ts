@@ -8,7 +8,7 @@
 // - 校验失败抛 ChecklistRejected（接口转 400），不存在抛 ChecklistNotFound（接口转 404），
 //   由 http-errors.ts 的共用映射 domainResult 统一转响应（工单 07 抽出的共用函数）；
 // - 「校验一份检查项」抽成独立函数 validateChecklistItems，工单 09（提交前再校验一次）与工单 10（模板）复用。
-import { and, asc, desc, eq, inArray, like } from 'drizzle-orm'
+import { and, asc, eq, inArray, like } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import {
   appSetting, auditItem, businessEvent, checklist, checklistItem, checklistVersion,
@@ -197,7 +197,8 @@ export function validateChecklistItems(db: Dbx, checklistId: number, raw: unknow
 
 // ---------- 事件 ----------
 
-/** 记一条挂在检查单上的业务事件（对象类型 checklist；快照按动作给） */
+/** 记一条挂在检查单上的业务事件（对象类型 checklist；快照按动作给）；意见（comment）可选随行直接写入——
+ *  审批意见、停用原因由本参数落列，不再「插入后按 desc(id) 回查补写」（R18 规范轴建议 3，里程碑末专项清理） */
 function recordChecklistEvent(db: Dbx, event: {
   checklistId: number
   action: string
@@ -206,6 +207,7 @@ function recordChecklistEvent(db: Dbx, event: {
   now: string
   snapshot?: unknown
   state?: 'pending' | 'completed'
+  comment?: string | null
 }): void {
   db.insert(businessEvent).values({
     objectType: 'checklist',
@@ -216,6 +218,7 @@ function recordChecklistEvent(db: Dbx, event: {
     actorSnapshotJson: JSON.stringify({ account: event.actor.account, displayName: event.actor.displayName ?? event.actor.account }),
     occurredAt: event.now,
     state: event.state ?? 'completed',
+    comment: event.comment ?? null,
     contentSnapshotJson: event.snapshot === undefined ? null : JSON.stringify(event.snapshot),
   }).run()
 }
@@ -642,18 +645,9 @@ export function reviewVersion(db: Dbx, actor: ChecklistActor, checklistId: numbe
       now,
       snapshot: { decision: decision.decision },
       state: 'completed',
+      // 意见随事件直接写入（版本表没有审批意见列——按设计由业务事件承载）；为空时写空列
+      comment,
     })
-    // 意见记在事件上（版本表没有审批意见列——按设计由业务事件承载）
-    if (comment) {
-      const [approval] = d.select({ id: businessEvent.id }).from(businessEvent)
-        .where(and(
-          eq(businessEvent.objectType, 'checklist'),
-          eq(businessEvent.objectId, checklistId),
-          eq(businessEvent.action, action),
-          eq(businessEvent.contentRevision, revisionNo),
-        )).orderBy(desc(businessEvent.id)).limit(1).all()
-      if (approval) d.update(businessEvent).set({ comment }).where(eq(businessEvent.id, approval.id)).run()
-    }
     return {
       checklistId,
       revisionNo,
@@ -766,15 +760,9 @@ export function setChecklistStatus(db: Dbx, actor: ChecklistActor, checklistId: 
       actor,
       now,
       snapshot: { reason },
+      // 原因也记在事件的 comment 列（事件清单里直接可看），随事件直接写入
+      comment: reason,
     })
-    // 原因也记在事件的 comment 列（事件清单里直接可看）
-    const [event] = d.select({ id: businessEvent.id }).from(businessEvent)
-      .where(and(
-        eq(businessEvent.objectType, 'checklist'),
-        eq(businessEvent.objectId, checklistId),
-        eq(businessEvent.action, disabling ? 'disabled' : 'enabled'),
-      )).orderBy(desc(businessEvent.id)).limit(1).all()
-    if (event) d.update(businessEvent).set({ comment: reason }).where(eq(businessEvent.id, event.id)).run()
     return { checklistId, status: (disabling ? 'inactive' : 'active') as 'inactive' | 'active' }
   })
 }

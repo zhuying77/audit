@@ -10,7 +10,7 @@ html:root {
   --el-color-primary-light-9: #e6f0ff;
   --el-color-primary-dark-2: #005785;
 
-  /* 邮航蓝界面规范的共用取值（M0 工单 03）：取值对齐原型共享框架 prototype/assets/sms-frame.css
+  /* 邮航蓝界面规范的共用取值（M0（里程碑 0）工单 03）：取值对齐原型共享框架 prototype/assets/sms-frame.css
      （侧栏底色、菜单项的悬停与当前项、表头的底色与文字、卡片边框） */
   --audit-nav: #001824;          /* 深色窄侧栏的底色 */
   --audit-nav-hover: #174766;    /* 侧栏菜单项悬停 */
@@ -20,7 +20,7 @@ html:root {
   --audit-line: #dce5ec;         /* 白色卡片的边框 */
 }
 
-/* —— 各页共用的骨架类：页面标题、紧凑筛选条、白色卡片（M0 工单 03）—— */
+/* —— 各页共用的骨架类：页面标题、紧凑筛选条、白色卡片（M0（里程碑 0）工单 03）—— */
 /* 页面标题：内容区里的一级标题统一成紧凑样式（各页都在开头放一个 h2） */
 .content h2 {
   margin: 0 0 12px; font-size: 16px; font-weight: 600; color: #23516f;

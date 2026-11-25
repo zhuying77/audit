@@ -319,7 +319,7 @@ export function publishBatch(batchId: number, opts: { residualAcknowledged?: boo
         actionsJson: JSON.stringify(p.actions), guidance: p.guidance,
         maturityDesired: p.maturity?.desired ?? null,
         maturitySuitability: p.maturity?.suitability ?? null,
-        // 追溯到本次发布的校核结果（附件引用、批次原件由此取；schema 的 M0 补强列，T5 起回填）
+        // 追溯到本次发布的校核结果（附件引用、批次原件由此取；schema 的 M0（里程碑 0）补强列，T5 起回填）
         sourceResultId: item.id,
       }
       const [existing] = tx.select().from(auditItem)

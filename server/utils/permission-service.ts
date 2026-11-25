@@ -84,6 +84,16 @@ export interface PermissionTarget {
   objectId: number
 }
 
+/** 受控接口的登录闸：只确认已登录（未登录 401，原因与登录门同一句），不做权限判定。
+ *  给「要先确认登录、再按对象自身的规则判权」的接口用——如审批接口（R18 规格轴存疑 1）：
+ *  流程快照里的权限码要先看过登录再看，未登录者不因坏快照码得到 403；
+ *  判权（403 与拒绝日志）仍走 requirePermission，它内部也用本函数做这一步 */
+export function requireLogin(event: H3Event): SessionUser {
+  const user = currentUser(event)
+  if (!user) throw createError({ statusCode: 401, statusMessage: 'Unauthorized', message: UNAUTHENTICATED_MESSAGE })
+  return user
+}
+
 /** 受控接口的权限闸：未登录 401；无权 403——原因写「没有「某权限的中文名」权限」，库里还没有任何在用的角色绑定时
  *  追加「这个库还没有装入角色数据，请重跑种子后再试」（开发库尚未重跑种子的情形，见规格待用户裁定 D8）。
  *  判无权时先记一行 permission.denied 操作日志（M1（里程碑 1，检查单）工单 05，详情带被拒的权限码，
@@ -91,8 +101,7 @@ export interface PermissionTarget {
  *  通过时返回当前用户：接口要记操作人或再写操作日志时直接接住返回值。
  *  第三个参数（对象信息）是可选的：既有调用不传时行为不变（只是拒绝日志不带对象） */
 export function requirePermission(event: H3Event, code: PermissionCode, target?: PermissionTarget): SessionUser {
-  const user = currentUser(event)
-  if (!user) throw createError({ statusCode: 401, statusMessage: 'Unauthorized', message: UNAUTHENTICATED_MESSAGE })
+  const user = requireLogin(event)
   const { permissions, activeBindings } = permissionsOf(useDb(), user.id, todayInChina())
   if (!permissions.includes(code)) {
     recordOperation(useDb(), {

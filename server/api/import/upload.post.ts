@@ -1,7 +1,7 @@
 // 受控导入：multipart 上传（T2 第①步）
-// 导入人与目标版本属审计留痕字段，不读取客户端表单——姓名与身份列由服务端按当前登录用户写入（M1 工单 03）
+// 导入人与目标版本属审计留痕字段，不读取客户端表单——姓名与身份列由服务端按当前登录用户写入（M1（里程碑 1）工单 03）
 // 拒绝理由放 message（响应体，用户可读）；statusMessage 只用标准 HTTP（超文本传输协议）状态短语
-// 按人授权（M1 工单 03）：需 standard.import.write——未登录 401（登录门先拦），无权 403 并带可读原因
+// 按人授权（M1（里程碑 1）工单 03）：需 standard.import.write——未登录 401（登录门先拦），无权 403 并带可读原因
 import { ArchiveFailed, ImportRejected, importDocx } from '../../utils/import-service'
 import { requirePermission } from '../../utils/permission-service'
 

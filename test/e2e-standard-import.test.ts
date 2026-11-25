@@ -4,11 +4,11 @@
 // 用例自包含：改状态的用例各自上传一份专用样本（正文里带用例标签，保证是新批次）；真实分册的批次只做只读断言。
 // 隔离约定（重要）：测试只使用 data/test-e2e 前缀的专属库与存档目录，清理函数带路径白名单；
 // 并在结束时比对真实存档目录 data/uploads 与开发库 data/audit.db 的快照，证明测试没有触碰它们。
-// M1（里程碑 1，检查单）工单 01 的登录门之后，这些接口都要求登录：专属库先装种子，服务起来后以演示管理员真实登录取得会话标识，
+// M1（里程碑 1）工单 01 的登录门之后，这些接口都要求登录：专属库先装种子，服务起来后以演示管理员真实登录取得会话标识，
 // 之后的请求经 test/helpers/api-session.ts 的包装自动带上它；用例的断言不变。
-// M1 工单 02：批次原件下载加按人授权——审计员会话 403 并带可读原因、库里没有在用绑定时提示重跑种子、未登录 401；
+// M1（里程碑 1）工单 02：批次原件下载加按人授权——审计员会话 403 并带可读原因、库里没有在用绑定时提示重跑种子、未登录 401；
 // 用例沿用工单 01 的会话辅助换账号登录，结束时恢复演示管理员会话与种子绑定。
-// M1 工单 03：标准导入的七个写接口加按人授权（审计员 403、未登录 401、演示管理员照常），只读接口只要登录；
+// M1（里程碑 1）工单 03：标准导入的七个写接口加按人授权（审计员 403、未登录 401、演示管理员照常），只读接口只要登录；
 // 上传与四类校核写入把当前登录用户记进身份列与姓名列（直接查测试库核对），批量确认只改它确认的那些行。
 // 库、种子、服务与登录的引导收在 test/helpers/api-session.ts 的 setupSeededServer 里，在文件顶层 await 它
 //（@nuxt/test-utils 的 setup 内部挂 vitest 钩子，必须在文件顶层求值期间调用，不能放进 beforeAll）。
@@ -37,7 +37,7 @@ const GOLDEN_SHA256 = '0f43ebc01157e711a4141cf29825c00129e5484bbc4b88b1113a57d26
 const SUBSECTION_COUNT = 22
 /** 已知正确值：首次读文件时 Python 脚本独立抽取到 ORG（组织）1.1.1 一条条款占 48 个非空段落 */
 const ORG_1_1_1_SOURCE_LINES = 48
-/** 演示管理员的姓名：M1 工单 03 起登录账号的姓名被服务端记为导入人与校核人（此前是固定的「演示账号」） */
+/** 演示管理员的姓名：M1（里程碑 1）工单 03 起登录账号的姓名被服务端记为导入人与校核人（此前是固定的「演示账号」） */
 const ADMIN_DISPLAY = '演示管理员'
 
 // 测试隔离辅助（清理白名单、真实数据快照与指纹）从 test/helpers/test-isolation.ts 引入，三个测试文件共用一份实现
@@ -57,7 +57,7 @@ const realDbBefore = fileStamp(REAL_DB)
 // 引导（收在 test/helpers/api-session.ts 的 setupSeededServer 里）：清掉上一次留下的专属库与存档目录，
 // 专属库跑完整条迁移链、装入种子（登录要有账号可登），起真实构建的服务，
 // 服务起来后以演示管理员真实登录——登录门之后受保护接口都要会话标识，之后不带会话选项的调用都带着它。
-// testDb：按人授权用例要在库里删除并重装角色绑定（M1 工单 02）
+// testDb：按人授权用例要在库里删除并重装角色绑定（M1（里程碑 1）工单 02）
 const { db: testDb } = await setupSeededServer({ dbPath: TEST_DB, uploadsPath: TEST_UPLOADS, isolationPrefix: 'data/test-e2e' })
 
 async function uploadFile(name: string, data: Buffer, extra: Record<string, string> = {}) {
@@ -116,7 +116,7 @@ describe('T2 受控导入 API（应用程序接口）端到端', () => {
     expect(res.stats).toMatchObject({ provisionCount: 77, fillRate: 1, residualCount: 0, annexCount: 0 })
 
     const detail = await apiFetch<any>(`/api/import/batches/${res.batchId}`)
-    // 留痕字段由服务端按当前登录用户写入（M1 工单 03），客户端表单里的伪造值不生效
+    // 留痕字段由服务端按当前登录用户写入（M1（里程碑 1）工单 03），客户端表单里的伪造值不生效
     expect(detail.batch).toMatchObject({ fileName: 'ism-org-en.docx', versionCode: 'Ed18R1', importer: ADMIN_DISPLAY })
     // 存档：路径已入库、文件确实存在
     expect(detail.batch.uploadPath).toContain('test-e2e-uploads')
@@ -198,7 +198,7 @@ describe('T2 受控导入 API（应用程序接口）端到端', () => {
     await expect(apiFetch(archiveUrl)).rejects.toMatchObject({ statusCode: 404 })
   })
 
-  it('批次原件下载的按人授权（M1 工单 02）：审计员会话 403 并带可读原因；库里没有在用绑定时提示重跑种子；未登录 401；管理员放行', async () => {
+  it('批次原件下载的按人授权（M1（里程碑 1）工单 02）：审计员会话 403 并带可读原因；库里没有在用绑定时提示重跑种子；未登录 401；管理员放行', async () => {
     const id = await ensureGoldenBatch()
     const archiveUrl = `/api/import/batches/${id}/archive`
 
@@ -333,7 +333,7 @@ describe('T3 人工校核 API（应用程序接口）端到端', () => {
     expect(saved.revised).toBe(true)
     expect(saved.provision.text).toBe(newText)
     expect(saved.parsed.text).toBe(before.parsed.text) // 解析原值留痕不动
-    expect(saved.reviewer).toBe(ADMIN_DISPLAY) // 校核人＝当前登录用户（M1 工单 03）
+    expect(saved.reviewer).toBe(ADMIN_DISPLAY) // 校核人＝当前登录用户（M1（里程碑 1）工单 03）
     expect(saved.reviewedAt).toEqual(expect.any(String))
 
     const again = await detailOf(id, itemId)
@@ -481,7 +481,7 @@ describe('T3 人工校核 API（应用程序接口）端到端', () => {
   })
 })
 
-describe('M1 工单 03：标准导入写接口的按人授权与操作人留痕', () => {
+describe('M1（里程碑 1）工单 03：标准导入写接口的按人授权与操作人留痕', () => {
   /** 期望值按规格「按人授权」矩阵独立抄录（standard.import.write 的中文名）；测试库在用绑定非零，不提示重跑种子 */
   const DENY_MESSAGE = '没有「标准导入的上传、校核、发布与交叉校验」权限'
   const itemRowOf = (itemId: number) =>

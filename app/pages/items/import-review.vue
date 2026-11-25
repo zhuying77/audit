@@ -18,9 +18,9 @@ const batchId = computed(() => Number(route.query.batch))
 const reviewUrl = computed(() => `/api/import/batches/${batchId.value}/review`)
 /** 批次原件存档的下载地址：只带批次号，存档路径由服务端从库里取 */
 const archiveUrl = computed(() => `/api/import/batches/${batchId.value}/archive`)
-/** 批次原件下载的按人授权（M1 工单 02）：两页共用一份，见 app/composables/archive-download-permission.ts */
+/** 批次原件下载的按人授权（M1（里程碑 1）工单 02）：两页共用一份，见 app/composables/archive-download-permission.ts */
 const { canDownloadArchive, hint: archiveHint } = useArchiveDownloadPermission()
-/** 标准导入写操作的按人授权（M1 工单 03）：保存修正、处置残余、确认、批量确认、发布的入口只对有权限的人显示，
+/** 标准导入写操作的按人授权（M1（里程碑 1）工单 03）：保存修正、处置残余、确认、批量确认、发布的入口只对有权限的人显示，
  *  见 app/composables/standard-import-permission.ts；条款与残余的只读对照不受影响 */
 const { canImportStandard, hint: importHint } = useStandardImportPermission()
 
@@ -315,7 +315,7 @@ onMounted(async () => {
     <h2>标准导入 · 人工校核</h2>
     <ImportSteps :step="3" />
 
-    <!-- M1 工单 03：没有标准导入写权限的人仍可进本台对照条款与原文（读取接口只要登录），页面顶部说明一句；受控按钮按权限显示 -->
+    <!-- M1（里程碑 1）工单 03：没有标准导入写权限的人仍可进本台对照条款与原文（读取接口只要登录），页面顶部说明一句；受控按钮按权限显示 -->
     <el-alert v-if="!canImportStandard" type="info" :closable="false" class="import-perm-hint" :title="importHint" />
 
     <el-result v-if="loadError" icon="warning" title="无法打开校核工作台" :sub-title="loadError">
@@ -329,7 +329,7 @@ onMounted(async () => {
           <div>
             <b>批次 {{ batchInfo.batch.id }}</b> · {{ batchInfo.batch.fileName }} · 导入人 {{ batchInfo.batch.importer }} · {{ fmtTime(batchInfo.batch.importTime) }}
             <el-tag v-if="!batchInfo.archiveExists" type="danger" size="small">原件存档缺失</el-tag>
-            <!-- M1 工单 02：下载按人授权——链接只对持有「下载标准导入批次原件」权限的人显示，没有权限的看到一句说明 -->
+            <!-- M1（里程碑 1）工单 02：下载按人授权——链接只对持有「下载标准导入批次原件」权限的人显示，没有权限的看到一句说明 -->
             <template v-else-if="batchId">
               <a v-if="canDownloadArchive" class="archive-link" :href="archiveUrl" download>下载批次原件</a>
               <span v-else class="muted">{{ archiveHint }}</span>

@@ -15,6 +15,7 @@ import type { ChecklistEventRow, VersionsDiff } from '~~/server/utils/custom-che
 import { useAuthStore } from '~/stores/auth'
 import { errorReason } from '~/utils/error-reason'
 import { formatChinaTime } from '~/utils/china-time'
+import { revisionStatusLabel } from '~/utils/checklist-labels'
 
 useHead({ title: '自制检查单详情' })
 
@@ -37,11 +38,7 @@ const nameInput = ref('')
 /** 编辑器持有的那份检查项数组（从读接口的行映射而来；保存时映射回写入形状） */
 const editorItems = ref<ChecklistEditorItem[]>([])
 
-/** 版本状态的中文标签（schema 的状态词表） */
-const revisionStatusLabel: Record<string, string> = {
-  effective: '生效', historical: '历史', draft: '草稿',
-  under_review: '审批中', returned: '已退回', inactive: '已停用',
-}
+// 版本状态的中文标签（revisionStatusLabel）从 app/utils/checklist-labels.ts 引入——与列表页共用一份
 const revisionStatusTag = (status: string): 'success' | 'info' | 'warning' | 'danger' =>
   status === 'effective' ? 'success' : status === 'under_review' ? 'warning' : 'info'
 /** 检查单状态的中文标签（在用 / 已停用） */

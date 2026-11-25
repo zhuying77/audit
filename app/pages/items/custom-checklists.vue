@@ -9,6 +9,7 @@ import type { DisciplineOption } from '~~/server/utils/user-service'
 import { useAuthStore } from '~/stores/auth'
 import { errorReason } from '~/utils/error-reason'
 import { formatChinaTime } from '~/utils/china-time'
+import { revisionStatusLabel } from '~/utils/checklist-labels'
 
 useHead({ title: '自制检查单' })
 
@@ -30,11 +31,7 @@ const statusFilter = ref('')
 const searchInput = ref('')
 const appliedQuery = ref('')
 
-/** 版本状态的中文标签（schema 的状态词表；状态筛选与「最新版本及状态」列共用） */
-const revisionStatusLabel: Record<string, string> = {
-  effective: '生效', historical: '历史', draft: '草稿',
-  under_review: '审批中', returned: '已退回', inactive: '已停用',
-}
+// 版本状态的中文标签（revisionStatusLabel）从 app/utils/checklist-labels.ts 引入——与详情页共用一份
 const STATUS_OPTIONS = Object.entries(revisionStatusLabel).map(([value, label]) => ({ value, label }))
 
 function buildQuery(): string {

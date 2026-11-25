@@ -3,16 +3,16 @@
 // 操作人与发生时间由服务端取当前用户与当前时刻，不从客户端接收。
 // 报错映射走共用函数 domainResult（工单 07 抽出）：被拒 400、找不到 404，原因放响应体 message。
 import { useDb } from '../../db'
-import { requirePermission } from '../../utils/permission-service'
+import { requireChecklistActor } from '../../utils/checklist-http'
 import { ChecklistNotFound, ChecklistRejected, createChecklist } from '../../utils/custom-checklist-service'
 import { domainResult } from '../../utils/http-errors'
 
 export default defineEventHandler(async (event) => {
-  const user = requirePermission(event, 'checklist.custom.write')
+  const actor = requireChecklistActor(event, 'checklist.custom.write')
   const body = await readBody<Record<string, unknown>>(event).catch(() => null) ?? {}
   return domainResult(() => createChecklist(
     useDb(),
-    { id: user.id, account: user.account, displayName: user.displayName },
+    actor,
     body,
     new Date().toISOString(),
   ), {

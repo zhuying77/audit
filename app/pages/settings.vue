@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 参数配置·配置版本（M0 工单 03）：各类配置的全部版本只读列表，标明各编码当前生效的版本。
+// 参数配置·配置版本（M0（里程碑 0）工单 03）：各类配置的全部版本只读列表，标明各编码当前生效的版本。
 // 只读：没有新增、修改、启停入口（规格「Out of Scope（不在本切片范围）」）。取值照库里的内容原样展示，不解释、不换算。
 import type { SettingVersion } from '~~/server/utils/setting-service'
 import { formatChinaTime } from '~/utils/china-time'

@@ -554,6 +554,48 @@ describe('M1（里程碑 1）工单 09：审批、修订、停用与版本差异
     expect((doubleSubmit as FetchError<any>).statusCode).toBe(400)
     expect(rejectReason(doubleSubmit)).toContain('只有草稿或已退回的版本可以提交')
   })
+
+  it('提交接口的直接 403（R18 规格轴存疑 2 补）：无 checklist.custom.write 的会话调提交得 403', async () => {
+    // 一张现成的草稿单作落点（403 在判权层先抛、不到服务层，用草稿单只为路径真实）；用完即删
+    const target = await apiFetch<{ checklistId: number }>('/api/checklists', {
+      method: 'POST', body: { name: '端到端提交权用例单' },
+    })
+    // 摘除审计员角色的全部权限（测试库内临时改，finally 还原）：审计员随即不持 checklist.custom.write
+    const [auditorRole] = db.select().from(role).where(eq(role.code, 'auditor')).limit(1).all()
+    const originalPermissions = auditorRole!.permissionsJson
+    db.update(role).set({ permissionsJson: '[]' }).where(eq(role.id, auditorRole!.id)).run()
+    try {
+      await loginAs('zhangzhiming')
+      const forbidden = await apiFetch(`/api/checklists/${target.checklistId}/versions/1/submit`, { method: 'POST' }).catch((e: unknown) => e)
+      expect((forbidden as FetchError<any>).statusCode).toBe(403)
+      expect(rejectReason(forbidden)).toContain('新建、编制、提交自制检查单')
+    } finally {
+      db.update(role).set({ permissionsJson: originalPermissions }).where(eq(role.id, auditorRole!.id)).run()
+      await loginAs('admin')
+    }
+    // 提交被 403 挡下、从未进服务层：版本仍是草稿且从未提交过，可整单删除（清理）
+    expect(await apiFetch(`/api/checklists/${target.checklistId}`, { method: 'DELETE' })).toEqual({ deleted: true })
+  })
+
+  it('新建修订接口的直接 403（R18 规格轴存疑 2 补）：无 checklist.custom.write 的会话调修订得 403', async () => {
+    const target = await apiFetch<{ checklistId: number }>('/api/checklists', {
+      method: 'POST', body: { name: '端到端修订权用例单' },
+    })
+    const [auditorRole] = db.select().from(role).where(eq(role.code, 'auditor')).limit(1).all()
+    const originalPermissions = auditorRole!.permissionsJson
+    db.update(role).set({ permissionsJson: '[]' }).where(eq(role.id, auditorRole!.id)).run()
+    try {
+      await loginAs('zhangzhiming')
+      const forbidden = await apiFetch(`/api/checklists/${target.checklistId}/revisions`, { method: 'POST' }).catch((e: unknown) => e)
+      expect((forbidden as FetchError<any>).statusCode).toBe(403)
+      expect(rejectReason(forbidden)).toContain('新建、编制、提交自制检查单')
+    } finally {
+      db.update(role).set({ permissionsJson: originalPermissions }).where(eq(role.id, auditorRole!.id)).run()
+      await loginAs('admin')
+    }
+    // 修订被 403 挡下、没有新建版本：仍是单草稿版本，可整单删除（清理）
+    expect(await apiFetch(`/api/checklists/${target.checklistId}`, { method: 'DELETE' })).toEqual({ deleted: true })
+  })
 })
 
 afterAll(() => {

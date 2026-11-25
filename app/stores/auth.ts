@@ -1,7 +1,7 @@
-// 当前登录用户的全局状态（M0（里程碑 0）工单 03）：框架壳、登录页与首页共用；M1（里程碑 1，检查单）工单 01 起，登录门的客户端路由中间件（app/middleware/auth.global.ts）也靠它。
+// 当前登录用户的全局状态（M0（里程碑 0）工单 03）：框架壳、登录页与首页共用；M1（里程碑 1）工单 01 起，登录门的客户端路由中间件（app/middleware/auth.global.ts）也靠它。
 // 状态管理按 ADR（架构决策记录）第 1 号用 Pinia——「当前用户」是项目里第一个跨页面共享的状态，采用 setup store 写法。
 // 这里回答「当前是谁、持有什么」：登录门在服务端中间件 server/middleware/auth-gate.ts 与客户端路由中间件里；
-// 权限判定在服务端 permission-service.ts（M1 工单 02）——页面里的 can() 只用来显示或隐藏受控入口，
+// 权限判定在服务端 permission-service.ts（M1（里程碑 1）工单 02）——页面里的 can() 只用来显示或隐藏受控入口，
 // 服务端校验不依赖它，直接调接口仍会被判权。
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
@@ -37,7 +37,7 @@ export const useAuthStore = defineStore('auth', () => {
     return checked
   }
 
-  /** 当前用户是否持有某权限码（M1 工单 02）：页面据此显示或隐藏受控入口；服务端校验不依赖链接是否显示。
+  /** 当前用户是否持有某权限码（M1（里程碑 1）工单 02）：页面据此显示或隐藏受控入口；服务端校验不依赖链接是否显示。
    *  权限码的口径在 server/utils/permission-service.ts 的 PERMISSIONS（八个）——参数收成 PermissionCode
    *  联合类型（R08 规范轴建议 3），页面写错权限码类型检查会拦 */
   function can(code: PermissionCode): boolean {
