@@ -6,13 +6,13 @@
 // 这里只看状态仓库里的当前用户；会话在服务端已失效而页面还不知道的情形（例如登录之后账号被停用），
 // 由接口返回的 401 与页面上的提示照实说明，刷新页面后回到登录页。
 import { useAuthStore } from '~/stores/auth'
-import { loginRedirectTarget } from '~/utils/login-redirect'
+import { LOGIN_ROUTE_NAME, loginRedirectTarget } from '~/utils/login-redirect'
 
 export default defineNuxtRouteMiddleware(async (to) => {
   const auth = useAuthStore()
   await auth.ensureChecked()
-  // 登录页的路由名（app/pages/login.vue）；带结尾斜杠的写法（/login/）也匹配到它
-  if (to.name === 'login') {
+  // 登录页：已登录 → 去回跳地址（校验后）或首页；未登录 → 放行
+  if (to.name === LOGIN_ROUTE_NAME) {
     if (!auth.user) return
     return navigateTo(loginRedirectTarget(to.query.redirect), { replace: true })
   }

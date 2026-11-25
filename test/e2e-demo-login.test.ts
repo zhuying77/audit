@@ -10,28 +10,24 @@
 // 「演示登录」一节的用例各自管理会话（多数从清掉会话开始）；名册与配置两节的取数辅助函数都带着会话（服务起来后先以演示管理员登录一次）。
 // 末尾两项守着「库还没有迁移」的情形：出错翻译只认「库里没有这张表」；零张表的空库上登录门照常工作（页面地址 302、未登录 401，都不查库），
 // 需要查库的接口如实说明原因（库是全新的空文件，也在隔离前缀内；用完删除，最后把服务切回种子库）。
-// @nuxt/test-utils 的 setup 必须在文件顶层调用（内部挂 vitest 钩子），不能放进 beforeAll。
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+// 库、种子、服务与登录的引导收在 test/helpers/api-session.ts 的 setupSeededServer 里，在文件顶层 await 它
+//（@nuxt/test-utils 的 setup 内部挂 vitest 钩子，必须在文件顶层求值期间调用，不能放进 beforeAll）。
+import { afterAll, describe, expect, it } from 'vitest'
 import Database from 'better-sqlite3'
-import { setup, startServer, stopServer, $fetch, fetch } from '@nuxt/test-utils/e2e'
+import { startServer, stopServer, $fetch, fetch } from '@nuxt/test-utils/e2e'
 import { eq, sql } from 'drizzle-orm'
-import { migrate } from 'drizzle-orm/better-sqlite3/migrator'
-import { useDb } from '../server/db'
 import { appUser, auditorAuthorization } from '../server/db/schema'
-import { seed } from '../server/db/seed'
 import { badRequest, missingTableReason, withMissingTableReason } from '../server/utils/http-errors'
 import type { OrgNode, UserProfile } from '../server/utils/user-service'
 import type { SessionUser } from '../server/utils/session'
 import type { SettingVersion } from '../server/utils/setting-service'
-import { DEMO_ADMIN, apiFetch, apiRequest, clearSession, currentSession, loginAs, postJson, sessionCookies, setSession } from './helpers/api-session'
+import { DEMO_ADMIN, SEEDED_AT, apiFetch, apiRequest, clearSession, currentSession, loginAs, postJson, sessionCookies, setSession, setupSeededServer } from './helpers/api-session'
 import { createTestIsolation } from './helpers/test-isolation'
 
 const TEST_DB = 'data/test-m0-login.db'
 const TEST_UPLOADS = 'data/test-m0-login-uploads'
 const REAL_UPLOADS = 'data/uploads'
 const REAL_DB = 'data/audit.db'
-/** 种子写入时间固定：断言录入时间时有确定的期望值 */
-const SEEDED_AT = '2026-11-23T12:00:00.000Z'
 /** 规格登记的未登录文案：受保护接口未登录时响应体里的原因（独立抄录，不引用服务端常量） */
 const UNAUTHENTICATED = '未登录或登录已失效，请重新登录'
 /** 断言重定向的请求要带的选项：默认会跟着跳走，看到的是登录页的 200；带它才能看到 302 与跳转地址 */
@@ -83,21 +79,14 @@ const realUploadsBefore = snapshot(REAL_UPLOADS)
 const REAL_DB_FILES = [REAL_DB, `${REAL_DB}-wal`, `${REAL_DB}-shm`]
 const realDbBefore = REAL_DB_FILES.map(fileStamp)
 
-for (const f of [TEST_DB, `${TEST_DB}-wal`, `${TEST_DB}-shm`, 'data/test-m0-empty.db', 'data/test-m0-empty.db-wal', 'data/test-m0-empty.db-shm']) removeTestPath(f)
-removeTestPath(TEST_UPLOADS)
-process.env.DATABASE_URL = TEST_DB
-process.env.UPLOAD_DIR = TEST_UPLOADS
-// 专属库：跑完整条迁移链并开启外键（与种子测试同一做法），再写入种子
-const testDb = useDb(TEST_DB)
-migrate(testDb, { migrationsFolder: 'server/db/migrations' })
-seed(testDb, SEEDED_AT)
-
-await setup({ build: true, env: { DATABASE_URL: TEST_DB, UPLOAD_DIR: TEST_UPLOADS } })
-// 登录门之后名册、配置等接口都要求登录：服务起来后先以演示管理员登录一次，取数辅助函数不带会话选项的调用都带着它。
-// 服务由 setup 登记的启动钩子拉起，那个钩子在本文件顶层代码跑完之后才执行，顶层代码里发不了请求——
-// 所以登录登记在它后面的启动钩子里（先登记的先执行）
-beforeAll(async () => {
-  await loginAs(DEMO_ADMIN)
+// 引导（收在 test/helpers/api-session.ts 的 setupSeededServer 里）：清掉上一次留下的专属库、存档目录与空库一族（末尾的空库用例用），
+// 专属库跑完整条迁移链并开启外键（与种子测试同一做法）、装入种子，起真实构建的服务，
+// 服务起来后先以演示管理员登录一次——登录门之后名册、配置等接口都要求登录，取数辅助函数不带会话选项的调用都带着它
+const { db: testDb } = await setupSeededServer({
+  dbPath: TEST_DB,
+  uploadsPath: TEST_UPLOADS,
+  isolationPrefix: 'data/test-m0',
+  alsoRemove: ['data/test-m0-empty.db', 'data/test-m0-empty.db-wal', 'data/test-m0-empty.db-shm'],
 })
 
 const rejectReason = async (res: Response) => String(((await res.json()) as { message?: string }).message ?? '')
@@ -207,6 +196,20 @@ describe('演示登录（M0 工单 03）', () => {
     expect([rejected.status, await rejectReason(rejected)]).toEqual([400, '账号不存在'])
     const signedOut = await fetch('/api/auth/logout', { method: 'POST' })
     expect([signedOut.status, await signedOut.json()]).toEqual([200, { ok: true }])
+  })
+
+  it('登录门（路径变体）：大小写、结尾斜杠、连续斜杠、百分号编码、尾随空格、路径穿越写法，要么 401、要么 302 到登录页，没有一个能拿到 200 的数据', async () => {
+    clearSession()
+    // 六种写法都到不了数据：/API/… 大小写不同、不在公开接口清单里，落进页面分支；其余的路径部分经框架解码或前缀比对后
+    // 仍以 /api/ 开头，落进接口分支（/%61pi/… 解码一次后就是 /api/…，与明文写法同一判定，见 server/middleware/auth-gate.ts 的注释）。
+    // 两类落点都安全，所以只断言「不是 200 带数据」，不把用例拴在某一种解码行为上
+    for (const variant of ['/API/roster/auditors', '/api/roster/auditors/', '/api//roster/auditors', '/%61pi/roster/auditors', '/api/roster/auditors%20', '/api/roster/auditors/..;/x']) {
+      const res = await apiRequest(variant, MANUAL)
+      const location = res.headers.get('location') ?? ''
+      expect(res.status === 401 || (res.status === 302 && location.startsWith('/login?redirect=')), variant).toBe(true)
+      // 响应体里没有名册数据：两类落点的正文分别是拒绝原因与跳转提示
+      expect(await res.text(), variant).not.toContain('于晓晨')
+    }
   })
 
   it('选中账号即登录：返回当前用户，并把账号名写进仅 HTTP（超文本传输协议）可读的 Cookie（会话小甜饼）', async () => {

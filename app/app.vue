@@ -9,15 +9,15 @@
 // 单页应用形态下没有服务端生成的页面标题，由各页面声明、这里统一加系统名
 import { storeToRefs } from 'pinia'
 import { useAuthStore } from '~/stores/auth'
-import { loginRedirectTarget } from '~/utils/login-redirect'
+import { LOGIN_ROUTE_NAME, loginRedirectTarget } from '~/utils/login-redirect'
 
 useHead({ titleTemplate: (title) => (title ? `${title} · 运行质量审计管理系统` : '运行质量审计管理系统') })
 
 const route = useRoute()
 const auth = useAuthStore()
 const { user } = storeToRefs(auth) // 要在监听里用的用户对象：从 store 里取出来仍是响应式的
-// 登录页的路由名（app/pages/login.vue）；带结尾斜杠的写法（/login/）也匹配到它
-const isLoginPage = computed(() => route.name === 'login')
+// 登录页的路由名（带结尾斜杠的写法（/login/）也匹配到它）与回跳地址的判断都收在 app/utils/login-redirect.ts，与路由中间件共用
+const isLoginPage = computed(() => route.name === LOGIN_ROUTE_NAME)
 
 // 在登录页且已登录 → 去回跳地址（校验后）或首页。回跳地址只接受站内相对路径，判断与路由中间件是同一个函数
 watch([user, isLoginPage], () => {

@@ -7,3 +7,7 @@ export function loginRedirectTarget(value: unknown): string {
   if (typeof value !== 'string' || !value.startsWith('/') || value[1] === '/' || value[1] === '\\') return '/'
   return /[\s\p{Cc}\\]/u.test(value) ? '/' : value
 }
+
+/** 登录页的路由名（app/pages/login.vue 的文件名）。客户端路由中间件（app/middleware/auth.global.ts）与 app.vue 靠它认出登录页；
+ *  带结尾斜杠的写法（/login/）也匹配到它。服务端那一半按路径放行登录页（/login 与 /login/，见 server/middleware/auth-gate.ts） */
+export const LOGIN_ROUTE_NAME = 'login'

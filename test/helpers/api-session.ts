@@ -5,8 +5,14 @@
 // - apiFetch：带类型的 $fetch 包装。出错时照旧抛出错误（FetchError，带 statusCode 与响应体 data），用法与 $fetch 相同；
 // - apiRequest：原生 fetch 包装。返回响应对象，供断言状态码与响应头（重定向、下载等）；登录、退出也走它。
 // 会话原先由 test/e2e-demo-login.test.ts 自己保管，本工单迁到这里。
-import { $fetch, fetch } from '@nuxt/test-utils/e2e'
+// 另有 setupSeededServer：端到端文件顶层 await 的一次性引导（清理专属路径、装种子、起服务、真实登录），四个端到端文件共用。
+import { beforeAll } from 'vitest'
+import { $fetch, fetch, setup } from '@nuxt/test-utils/e2e'
+import { migrate } from 'drizzle-orm/better-sqlite3/migrator'
+import { useDb } from '../../server/db'
+import { seed } from '../../server/db/seed'
 import type { SessionUser } from '../../server/utils/session'
+import { createTestIsolation } from './test-isolation'
 
 /** 会话标识所在的 Cookie（会话小甜饼）名：独立抄录，不引用服务端常量（服务端改名时这里的断言会失败，提醒核对） */
 const SESSION_COOKIE = 'audit_session'
@@ -73,4 +79,43 @@ export function apiFetch<T = any>(path: string, options?: Parameters<typeof $fet
   const headers = new Headers(options?.headers)
   headers.set('cookie', `${SESSION_COOKIE}=${session}`)
   return $fetch<T>(path, { ...options, headers })
+}
+
+// —————————————————— 端到端测试的引导：专属库装种子、起服务、真实登录 ——————————————————
+
+/** 端到端测试文件顶层 await 的一次性引导：清掉上一次留下的专属库与存档目录，给专属库跑完整条迁移链并装入种子
+ *  （登录要有账号可登；useDb 自带开启外键），起真实构建的服务（@nuxt/test-utils 的 setup），
+ *  并登记启动钩子在服务起来后以演示管理员真实登录——登录门之后受保护接口都要会话标识，
+ *  之后不带会话选项的调用都带着它。
+ *  服务由 setup 登记的启动钩子拉起，那个钩子在本函数返回之后才执行，文件顶层代码里发不了请求——
+ *  所以登录登记在它后面的启动钩子里（先登记的先执行）。
+ *  返回装好种子的专属库句柄：用例要直接改库时用（如演示登录文件的停用账号用例） */
+export async function setupSeededServer(options: {
+  /** 专属库文件（如 data/test-e2e.db） */
+  dbPath: string
+  /** 专属存档目录（如 data/test-e2e-uploads） */
+  uploadsPath: string
+  /** 清理共用的隔离前缀（必须以 data/test- 开头，见 test/helpers/test-isolation.ts） */
+  isolationPrefix: string
+  /** 除专属库与存档目录外还要一并清理的路径（如演示登录文件的空库一族），同样必须在隔离前缀内 */
+  alsoRemove?: string[]
+}) {
+  for (const path of [options.dbPath, options.uploadsPath]) {
+    if (!path.startsWith('data/test-')) throw new Error(`端到端的专属库与存档目录必须以 data/test- 开头：${path}`)
+  }
+  const { removeTestPath } = createTestIsolation(options.isolationPrefix)
+  for (const f of [options.dbPath, `${options.dbPath}-wal`, `${options.dbPath}-shm`]) removeTestPath(f)
+  removeTestPath(options.uploadsPath)
+  for (const f of options.alsoRemove ?? []) removeTestPath(f)
+  // 目标库与存档目录经环境变量显式给到服务端：不设的话服务端会缺省连开发库 data/audit.db
+  process.env.DATABASE_URL = options.dbPath
+  process.env.UPLOAD_DIR = options.uploadsPath
+  const db = useDb(options.dbPath)
+  migrate(db, { migrationsFolder: 'server/db/migrations' })
+  seed(db, SEEDED_AT)
+  await setup({ build: true, env: { DATABASE_URL: options.dbPath, UPLOAD_DIR: options.uploadsPath } })
+  beforeAll(async () => {
+    await loginAs(DEMO_ADMIN)
+  })
+  return { db }
 }

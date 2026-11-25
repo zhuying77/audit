@@ -6,18 +6,16 @@
 // 并在结束时比对真实存档目录 data/uploads 与开发库 data/audit.db 的快照，证明测试没有触碰它们。
 // M1（里程碑 1，检查单）工单 01 的登录门之后，这些接口都要求登录：专属库先装种子，服务起来后以演示管理员真实登录取得会话标识，
 // 之后的请求经 test/helpers/api-session.ts 的包装自动带上它；用例的断言不变。
-// @nuxt/test-utils 的 setup 必须在文件顶层调用（内部挂 vitest 钩子），不能放进 beforeAll。
+// 库、种子、服务与登录的引导收在 test/helpers/api-session.ts 的 setupSeededServer 里，在文件顶层 await 它
+//（@nuxt/test-utils 的 setup 内部挂 vitest 钩子，必须在文件顶层求值期间调用，不能放进 beforeAll）。
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, readdirSync } from 'node:fs'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { setup } from '@nuxt/test-utils/e2e'
+import { afterAll, describe, expect, it } from 'vitest'
 import { FetchError } from 'ofetch'
 import { sql } from 'drizzle-orm'
-import { migrate } from 'drizzle-orm/better-sqlite3/migrator'
 import { useDb } from '../server/db'
-import { seed } from '../server/db/seed'
 import type { ConfirmManyResult } from '../server/utils/review-service'
-import { DEMO_ADMIN, SEEDED_AT, apiFetch, apiRequest, loginAs } from './helpers/api-session'
+import { apiFetch, apiRequest, setupSeededServer } from './helpers/api-session'
 import { FIVE, buildDocx, drawing, headRows, main, p, subsectionHeading, tc, tr } from './helpers/docx-fixture'
 import { createTestIsolation } from './helpers/test-isolation'
 
@@ -50,22 +48,10 @@ function listFiles(dir: string): string[] {
 const realUploadsBefore = snapshot(REAL_UPLOADS)
 const realDbBefore = fileStamp(REAL_DB)
 
-for (const f of [TEST_DB, `${TEST_DB}-wal`, `${TEST_DB}-shm`]) removeTestPath(f)
-removeTestPath(TEST_UPLOADS)
-process.env.DATABASE_URL = TEST_DB
-process.env.UPLOAD_DIR = TEST_UPLOADS
-// 专属库：跑完整条迁移链，再装入种子（登录要有账号可登）
-const testDb = useDb(TEST_DB)
-migrate(testDb, { migrationsFolder: 'server/db/migrations' })
-seed(testDb, SEEDED_AT)
-
-await setup({ build: true, env: { DATABASE_URL: TEST_DB, UPLOAD_DIR: TEST_UPLOADS } })
-// 登录门之后受保护接口都要会话标识：之后不带会话选项的调用都带着它。
-// 服务由 setup 登记的启动钩子拉起，那个钩子在本文件顶层代码跑完之后才执行，顶层代码里发不了请求——
-// 所以登录登记在它后面的启动钩子里（先登记的先执行）
-beforeAll(async () => {
-  await loginAs(DEMO_ADMIN)
-})
+// 引导（收在 test/helpers/api-session.ts 的 setupSeededServer 里）：清掉上一次留下的专属库与存档目录，
+// 专属库跑完整条迁移链、装入种子（登录要有账号可登），起真实构建的服务，
+// 服务起来后以演示管理员真实登录——登录门之后受保护接口都要会话标识，之后不带会话选项的调用都带着它
+await setupSeededServer({ dbPath: TEST_DB, uploadsPath: TEST_UPLOADS, isolationPrefix: 'data/test-e2e' })
 
 async function uploadFile(name: string, data: Buffer, extra: Record<string, string> = {}) {
   const fd = new FormData()

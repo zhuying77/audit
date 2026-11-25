@@ -36,7 +36,10 @@ function isSignedInForPage(event: H3Event): boolean {
 }
 
 export default defineEventHandler((event: H3Event) => {
-  // 请求路径（不含查询串）。event.path 的路径部分已解码，服务端路由匹配用的也是它，所以这里的判断与实际分派一致
+  // 请求路径（不含查询串）。event.path 的路径部分是框架解码一次之后的（2026-11-25 用本机安装的 h3 1.15.11 实测：
+  // /%61pi/x 到达中间件时已是 /api/x，服务端路由匹配用的也是这份路径，所以这里的判断与实际分派一致）；查询串保持原样不解码。
+  // 编码变体的落点：/%61pi/… 解码后与明文写法同样落进接口分支；/%25%61pi/…（双重编码）解码一次后是 /%25api/…、不再以 /api/
+  // 开头，落进页面分支；%2F（编码的斜杠）不解码——两个方向都到不了数据（端到端的路径变体用例守着）
   const queryAt = event.path.indexOf('?')
   const path = queryAt === -1 ? event.path : event.path.slice(0, queryAt)
 
