@@ -1,13 +1,18 @@
-# 评审请求 R04：M2（里程碑 2，计划与执行）规格与工单（复轮——第二个通过位确认）
+# 评审请求 R05：M2（里程碑 2，计划与执行）规格演示增补（低风险·一轮）
 
-- 评审范围：git diff a4db7e5...7d1396c（R03 增量：issues/02 做法节括号一处修改＋评审工件〔评审请求 R03 版、`reviews/R03-review.md`〕）
+- 评审范围：git diff 7da3c04...8af0d85（演示增补增量：`spec.md` 演示增补节与调减节各一段、头部起草行、issues/03 与 issues/05 各一至两条；共 3 文件、+12/−2）
 - 规格来源：`.scratch/plan-m2/spec.md`
-- 规范来源：同 R01（`docs/adr/`、`GLOSSARY.md`、`AGENTS.md` 写作规范、`docs/agents/issue-tracker.md` 与 `triage-labels.md`、`docs/agents/decision-log.md`、`docs/agents/multi-agent.md`）
-- 上一轮报告：`.scratch/plan-m2/reviews/R03-review.md`（复轮必读）
-- 输出：按协议第 5 节格式落盘 `.scratch/plan-m2/reviews/R04-review.md`，每轴 400 字以内
+- 规范来源：同前四轮（`docs/adr/`、`AGENTS.md` 写作规范、`docs/agents/decision-log.md`〔含 process-001〕、`docs/agents/multi-agent.md` v0.4）
+- 上一轮报告：`reviews/R04-review.md`
+- 输出：按协议第 5 节格式落盘 `.scratch/plan-m2/reviews/R05-review.md`，每轴 400 字以内
 
-## 复轮重点
+## 背景
 
-1. R03 报告 Comments 里窗口直接修改的一处（issues/02 做法节括号：防重复提交、防重复发布、防草稿/退回状态发布；「审批已通过」的判定不靠状态列、由发布校验以审批事件判定）核实语义正确、与验收项一致。
-2. 增量（79 行）未引入新问题。
-3. 本轮目标：确认第二个通过位（R03 已通过；连续两轮通过即达合并门槛，合并仍须用户确认且排在 M1（里程碑 1，检查单）合并之后）。
+用户 2026-11-25 演示目标指示：交付以投标现场演示得分为第一要务（五模块×5 项、真机、约 15 分钟），流程走通优先、验证从简。增补内容：实施顺序重排（原 M1 工单 10—11 模板为首单元——依据 decision-log process-001；五个落点接口中四个随模板单元自建）；变更历史追溯（模块①得分点）；自动保存可靠性验收（模块③得分点）；三色优先级与组票评审许可。
+
+## 核对点
+
+1. 增补与既有规格口径无矛盾（尤其必列义务⑥的落点消费表述、D7「执行层调整不走变更审批但留痕」、D15/D19 等已裁定项）。
+2. 与 process-001（M1 收口 01—09、10—11 移 M2、评审分级）的表述一致。
+3. 增量本身无缩写漏注、计数错误、引用断链。
+4. 低风险一轮：两轴均无必改即通过（v0.4 分级）。
