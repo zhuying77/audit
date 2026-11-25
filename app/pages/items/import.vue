@@ -11,6 +11,8 @@ const route = useRoute()
 useHead({ title: '标准导入' })
 /** 批次原件下载的按人授权（M1 工单 02）：两页共用一份，见 app/composables/archive-download-permission.ts */
 const { canDownloadArchive, hint: archiveHint } = useArchiveDownloadPermission()
+/** 标准导入写操作的按人授权（M1 工单 03）：上传、发布、交叉校验的入口只对有权限的人显示，见 app/composables/standard-import-permission.ts */
+const { canImportStandard, hint: importHint } = useStandardImportPermission()
 const step = ref<1 | 2 | 4>(1)
 const uploading = ref(false)
 const batchId = ref<number | null>(null)
@@ -211,12 +213,15 @@ const criterionCount = (m: BatchItemRow['provision']['maturity']) =>
     <h2>标准导入</h2>
     <ImportSteps :step="step" />
 
+    <!-- M1 工单 03：没有标准导入写权限的人仍可进本页看批次与条款（只读接口只要登录），页面顶部说明一句；受控按钮按权限显示 -->
+    <el-alert v-if="!canImportStandard" type="info" :closable="false" class="import-perm-hint" :title="importHint" />
+
     <div v-if="step === 1">
       <div class="form-row">
         <div class="field"><label>目标标准版本</label><el-input model-value="ISM（IOSA 标准手册）Ed 18 Rev 1" readonly /></div>
         <div class="field"><label>导入方式</label><el-input model-value="新版本导入" readonly /></div>
       </div>
-      <div class="upload-zone" :class="{ busy: uploading }" @click="fileInput?.click()">
+      <div v-if="canImportStandard" class="upload-zone" :class="{ busy: uploading }" @click="fileInput?.click()">
         <p><strong>{{ uploading ? '正在解析…' : '点击选择标准分册文件' }}</strong></p>
         <p class="muted">
           仅支持 .docx（Office 开放 XML（可扩展标记语言）格式）。.doc（Word 97-2003 二进制）格式请先在 Word（微软文字格式）中另存为 .docx 再上传；
@@ -271,15 +276,16 @@ const criterionCount = (m: BatchItemRow['provision']['maturity']) =>
           </p>
           <el-alert v-if="pub.collisionCount" type="warning" :closable="false" class="residual"
             :title="`现行标准中已有 ${pub.collisionCount} 条同编号条款（${pub.batch.versionCode}）：发布会先被拦截并出差异报告，由人工决定是否覆盖，绝不静默覆盖`" />
-          <el-checkbox v-if="pub.residualRows > 0" v-model="residualAck" class="ack">
+          <el-checkbox v-if="canImportStandard && pub.residualRows > 0" v-model="residualAck" class="ack">
             已知悉未识别残余（{{ pub.residualRows }} 条）——残余行已逐条人工处置，随本批次一并入库留痕
           </el-checkbox>
+          <p v-else-if="pub.residualRows > 0" class="muted">{{ importHint }}</p>
           <p v-else class="muted">本批次没有未识别残余，无需勾选。</p>
           <div class="next-step">
-            <el-button type="primary" :loading="pubBusy" :disabled="pub.residualRows > 0 && !residualAck" @click="doPublish(false)">
+            <el-button v-if="canImportStandard" type="primary" :loading="pubBusy" :disabled="pub.residualRows > 0 && !residualAck" @click="doPublish(false)">
               发布入库
             </el-button>
-            <span v-if="pub.residualRows > 0 && !residualAck" class="muted">请先勾选「已知悉未识别残余」（D4），勾选后才能发布。</span>
+            <span v-if="canImportStandard && pub.residualRows > 0 && !residualAck" class="muted">请先勾选「已知悉未识别残余」（D4），勾选后才能发布。</span>
           </div>
         </el-card>
 
@@ -322,7 +328,7 @@ const criterionCount = (m: BatchItemRow['provision']['maturity']) =>
             两边清单与内容一致，没有差异（{{ shownDiff.unchanged }} 条）。
           </p>
           <div v-if="collision" class="next-step">
-            <el-button type="warning" :loading="pubBusy" @click="overwritePublish">
+            <el-button v-if="canImportStandard" type="warning" :loading="pubBusy" @click="overwritePublish">
               确认覆盖发布（重叠 {{ shownDiff.conflicts }} 条）
             </el-button>
             <el-button @click="collision = null">取消，不发布</el-button>
@@ -350,7 +356,7 @@ const criterionCount = (m: BatchItemRow['provision']['maturity']) =>
             版本内容差异与正文交叉引用会进入清单，报告如实呈现、供人工核对，不做「缺了即漏」的自动判定。
           </p>
           <div class="next-step">
-            <el-button :loading="pdfChecking" @click="pdfInput?.click()">选择 PDF（便携文档格式）文件</el-button>
+            <el-button v-if="canImportStandard" :loading="pdfChecking" @click="pdfInput?.click()">选择 PDF（便携文档格式）文件</el-button>
             <span v-if="pdfChecking" class="muted">正在抽取（700 页主册约需 20 秒）…</span>
             <input ref="pdfInput" type="file" accept=".pdf" multiple hidden @change="onPdfFiles" />
           </div>
@@ -490,6 +496,7 @@ const criterionCount = (m: BatchItemRow['provision']['maturity']) =>
 </template>
 
 <style scoped>
+.import-perm-hint { margin-bottom: 12px; }
 .next-step { display: flex; align-items: center; gap: 12px; margin: 10px 0 4px; }
 .form-row { display: flex; gap: 16px; margin-bottom: 16px; }
 .field { flex: 1; max-width: 320px; }

@@ -8,6 +8,8 @@
 // 之后的请求经 test/helpers/api-session.ts 的包装自动带上它；用例的断言不变。
 // M1 工单 02：批次原件下载加按人授权——审计员会话 403 并带可读原因、库里没有在用绑定时提示重跑种子、未登录 401；
 // 用例沿用工单 01 的会话辅助换账号登录，结束时恢复演示管理员会话与种子绑定。
+// M1 工单 03：标准导入的七个写接口加按人授权（审计员 403、未登录 401、演示管理员照常），只读接口只要登录；
+// 上传与四类校核写入把当前登录用户记进身份列与姓名列（直接查测试库核对），批量确认只改它确认的那些行。
 // 库、种子、服务与登录的引导收在 test/helpers/api-session.ts 的 setupSeededServer 里，在文件顶层 await 它
 //（@nuxt/test-utils 的 setup 内部挂 vitest 钩子，必须在文件顶层求值期间调用，不能放进 beforeAll）。
 import { createHash } from 'node:crypto'
@@ -35,8 +37,8 @@ const GOLDEN_SHA256 = '0f43ebc01157e711a4141cf29825c00129e5484bbc4b88b1113a57d26
 const SUBSECTION_COUNT = 22
 /** 已知正确值：首次读文件时 Python 脚本独立抽取到 ORG（组织）1.1.1 一条条款占 48 个非空段落 */
 const ORG_1_1_1_SOURCE_LINES = 48
-/** 演示版的操作人由服务端给定（规格：导入/校核/发布为同一演示账号） */
-const DEMO_ACTOR = '演示账号'
+/** 演示管理员的姓名：M1 工单 03 起登录账号的姓名被服务端记为导入人与校核人（此前是固定的「演示账号」） */
+const ADMIN_DISPLAY = '演示管理员'
 
 // 测试隔离辅助（清理白名单、真实数据快照与指纹）从 test/helpers/test-isolation.ts 引入，三个测试文件共用一份实现
 const { removeTestPath, snapshot, fileStamp } = createTestIsolation('data/test-e2e')
@@ -114,8 +116,8 @@ describe('T2 受控导入 API（应用程序接口）端到端', () => {
     expect(res.stats).toMatchObject({ provisionCount: 77, fillRate: 1, residualCount: 0, annexCount: 0 })
 
     const detail = await apiFetch<any>(`/api/import/batches/${res.batchId}`)
-    // 留痕字段由服务端给定，客户端表单里的伪造值不生效
-    expect(detail.batch).toMatchObject({ fileName: 'ism-org-en.docx', versionCode: 'Ed18R1', importer: DEMO_ACTOR })
+    // 留痕字段由服务端按当前登录用户写入（M1 工单 03），客户端表单里的伪造值不生效
+    expect(detail.batch).toMatchObject({ fileName: 'ism-org-en.docx', versionCode: 'Ed18R1', importer: ADMIN_DISPLAY })
     // 存档：路径已入库、文件确实存在
     expect(detail.batch.uploadPath).toContain('test-e2e-uploads')
     expect(detail.archiveExists).toBe(true)
@@ -150,7 +152,7 @@ describe('T2 受控导入 API（应用程序接口）端到端', () => {
     const again = await uploadFile('改名再传.docx', readFileSync(GOLDEN_DOCX))
     expect(again).toEqual({
       status: 'duplicate',
-      existing: { id, fileName: 'ism-org-en.docx', importTime: expect.any(String), importer: DEMO_ACTOR },
+      existing: { id, fileName: 'ism-org-en.docx', importTime: expect.any(String), importer: ADMIN_DISPLAY },
     })
   })
 
@@ -331,7 +333,7 @@ describe('T3 人工校核 API（应用程序接口）端到端', () => {
     expect(saved.revised).toBe(true)
     expect(saved.provision.text).toBe(newText)
     expect(saved.parsed.text).toBe(before.parsed.text) // 解析原值留痕不动
-    expect(saved.reviewer).toBe(DEMO_ACTOR)
+    expect(saved.reviewer).toBe(ADMIN_DISPLAY) // 校核人＝当前登录用户（M1 工单 03）
     expect(saved.reviewedAt).toEqual(expect.any(String))
 
     const again = await detailOf(id, itemId)
@@ -348,7 +350,7 @@ describe('T3 人工校核 API（应用程序接口）端到端', () => {
   it('确认：记录校核人与时间；已修正的确认后仍是「已修正」；已确认的条款还能再修正，状态随之回到「已修正」（验收 3）', async () => {
     const id = await uploadFixture('confirm')
     const plain = await confirm(id, (await itemOf(id, 'ORG 9.1.3')).id)
-    expect(plain).toMatchObject({ code: 'ORG 9.1.3', reviewStatus: 'confirmed', reviewer: DEMO_ACTOR, revised: false })
+    expect(plain).toMatchObject({ code: 'ORG 9.1.3', reviewStatus: 'confirmed', reviewer: ADMIN_DISPLAY, revised: false })
     expect(plain.reviewedAt).toEqual(expect.any(String))
 
     const fixedId = (await itemOf(id, 'ORG 9.1.2')).id
@@ -359,7 +361,7 @@ describe('T3 人工校核 API（应用程序接口）端到端', () => {
     // 已确认后仍可修正（校核员发现已确认的有错时还能改），状态回到「已修正」并更新校核人时间
     const plainId = plain.id
     const reFixed = await apiFetch<any>(`${reviewUrl(id)}/${plainId}`, { method: 'PATCH', body: { provision: { ...plain.provision, text: `${plain.provision.text} （确认后补充）` } } })
-    expect(reFixed).toMatchObject({ reviewStatus: 'corrected', revised: true, reviewer: DEMO_ACTOR })
+    expect(reFixed).toMatchObject({ reviewStatus: 'corrected', revised: true, reviewer: ADMIN_DISPLAY })
     expect(await statusOf(id)).toEqual({ pending: 1, confirmed: 0, corrected: 2 })
   })
 
@@ -476,5 +478,117 @@ describe('T3 人工校核 API（应用程序接口）端到端', () => {
     await expect(apiFetch(`${reviewUrl(id)}/999999`)).rejects.toMatchObject({ statusCode: 404 })
     await expect(apiFetch(`${reviewUrl(id)}/999999/confirm`, { method: 'POST', body: {} })).rejects.toMatchObject({ statusCode: 404 })
     await expect(apiFetch(reviewUrl(999999))).rejects.toMatchObject({ statusCode: 404 })
+  })
+})
+
+describe('M1 工单 03：标准导入写接口的按人授权与操作人留痕', () => {
+  /** 期望值按规格「按人授权」矩阵独立抄录（standard.import.write 的中文名）；测试库在用绑定非零，不提示重跑种子 */
+  const DENY_MESSAGE = '没有「标准导入的上传、校核、发布与交叉校验」权限'
+  const itemRowOf = (itemId: number) =>
+    testDb.all(sql`select code, review_status, reviewer, reviewer_user_id from import_item_result where id = ${itemId}`) as {
+      code: string; review_status: string; reviewer: string | null; reviewer_user_id: number | null
+    }[]
+  const adminId = () => (testDb.all(sql`select id from app_user where account = ${DEMO_ADMIN}`) as { id: number }[])[0]!.id
+
+  it('操作人留痕：上传记导入人、保存修正/处置残余/确认/批量确认记校核人（姓名列与身份列直接查测试库核对）；批量确认只改它确认的那些行', async () => {
+    await loginAs(DEMO_ADMIN)
+    const id = await uploadFixture('actor-single', { brokenFive: 4 })
+    // 上传：姓名列是当前用户的姓名，身份列是他的标识（存量行不回填——没有任何回填逻辑）
+    const batch = testDb.all(sql`select importer, importer_user_id from import_batch where id = ${id}`) as {
+      importer: string; importer_user_id: number | null
+    }[]
+    expect(batch).toEqual([{ importer: ADMIN_DISPLAY, importer_user_id: adminId() }])
+
+    const find = async (code: string) => {
+      const ov = await apiFetch<any>(reviewUrl(id))
+      return ov.items.find((i: any) => i.code === code) as { id: number }
+    }
+
+    // 保存修正：ORG 9.1.1
+    const fixId = (await find('ORG 9.1.1')).id
+    const before = await apiFetch<any>(`${reviewUrl(id)}/${fixId}`)
+    await apiFetch(`${reviewUrl(id)}/${fixId}`, { method: 'PATCH', body: { provision: { ...before.provision, guidance: '人工补充的指导材料。' } } })
+    expect(itemRowOf(fixId)).toEqual([{ code: 'ORG 9.1.1', review_status: 'corrected', reviewer: ADMIN_DISPLAY, reviewer_user_id: adminId() }])
+
+    // 处置残余（补录）：ORG 9.1.4 的第 0 行——处置记录的「经手人」同样取当前用户
+    const residId = (await find('ORG 9.1.4')).id
+    const absorbed = await apiFetch<any>(`${reviewUrl(id)}/${residId}/residuals`, {
+      method: 'POST', body: { index: 0, action: 'absorbed', target: 'actions', note: '模板行误判' },
+    })
+    expect(absorbed.residuals[0].disposition.by).toBe(ADMIN_DISPLAY)
+    expect(itemRowOf(residId)).toEqual([{ code: 'ORG 9.1.4', review_status: 'corrected', reviewer: ADMIN_DISPLAY, reviewer_user_id: adminId() }])
+
+    // 确认一条：ORG 9.1.2
+    const plainId = (await find('ORG 9.1.2')).id
+    await apiFetch(`${reviewUrl(id)}/${plainId}/confirm`, { method: 'POST', body: {} })
+    expect(itemRowOf(plainId)).toEqual([{ code: 'ORG 9.1.2', review_status: 'confirmed', reviewer: ADMIN_DISPLAY, reviewer_user_id: adminId() }])
+
+    // 批量确认（另一个批次）：只确认「待校核且可确认」的三条；被残余拦住的 ORG 9.1.4 保持待校核、两列都为空
+    const other = await uploadFixture('actor-many', { brokenFive: 4 })
+    const r = await apiFetch<ConfirmManyResult>(`${reviewUrl(other)}/confirm-batch`, { method: 'POST' })
+    expect(r.confirmed).toBe(3)
+    const rows = testDb.all(sql`select code, review_status, reviewer, reviewer_user_id from import_item_result where batch_id = ${other} order by code`) as {
+      code: string; review_status: string; reviewer: string | null; reviewer_user_id: number | null
+    }[]
+    expect(rows).toHaveLength(4)
+    for (const row of rows.filter((x) => x.code !== 'ORG 9.1.4'))
+      expect(row, row.code).toEqual({ code: row.code, review_status: 'confirmed', reviewer: ADMIN_DISPLAY, reviewer_user_id: adminId() })
+    expect(rows.find((x) => x.code === 'ORG 9.1.4')).toEqual({ code: 'ORG 9.1.4', review_status: 'pending', reviewer: null, reviewer_user_id: null })
+  })
+
+  it('七个写接口：审计员会话一律 403 并带可读原因；只读接口照常 200；未登录 401；换回演示管理员照常', async () => {
+    await loginAs(DEMO_ADMIN)
+    const id = await uploadFixture('perm-gate', { brokenFive: 4 })
+    const ov = await apiFetch<any>(reviewUrl(id))
+    const fixId = (ov.items.find((i: any) => i.code === 'ORG 9.1.1') as { id: number }).id
+    const residId = (ov.items.find((i: any) => i.code === 'ORG 9.1.4') as { id: number }).id
+
+    // 未登录（裸请求不带会话标识）：登录门先拦，与登录门同一句原因
+    const anon = await fetch('/api/import/upload', { method: 'POST' })
+    expect([anon.status, ((await anon.json()) as { message?: string }).message]).toEqual([401, '未登录或登录已失效，请重新登录'])
+
+    try {
+      // 换审计员登录（zhangzhiming 只持有自制检查单的编制权，没有标准导入写权限）
+      await loginAs('zhangzhiming')
+      const denied = async (path: string, init: RequestInit = {}) => {
+        const res = await apiRequest(path, init)
+        const label = `${init.method ?? 'GET'} ${path}`
+        expect(res.status, label).toBe(403)
+        expect(((await res.json()) as { message?: string }).message, label).toBe(DENY_MESSAGE)
+      }
+      const json = { 'content-type': 'application/json' } as const
+      // 七个写接口各一条：上传、保存修正、处置残余、确认一条、批量确认、发布、PDF（便携文档格式）交叉校验
+      const pdfForm = new FormData()
+      pdfForm.append('files', new Blob([Buffer.from('%fake-pdf')]), 'cross.pdf')
+      await denied('/api/import/upload', { method: 'POST', body: new FormData() })
+      await denied(`/api/import/batches/${id}/review/${fixId}`, { method: 'PATCH', headers: json, body: JSON.stringify({ provision: {} }) })
+      await denied(`/api/import/batches/${id}/review/${residId}/residuals`, { method: 'POST', headers: json, body: JSON.stringify({ index: 0, action: 'ignored', note: 'x' }) })
+      await denied(`/api/import/batches/${id}/review/${fixId}/confirm`, { method: 'POST' })
+      await denied(`/api/import/batches/${id}/review/confirm-batch`, { method: 'POST' })
+      await denied(`/api/import/batches/${id}/publish`, { method: 'POST' })
+      await denied('/api/standard/pdf-check', { method: 'POST', body: pdfForm })
+      // 权限闸在取批次之前：无权者对不存在的批次也得到 403，而不是 404
+      const probe = await apiRequest(`/api/import/batches/999999/publish`, { method: 'POST' })
+      expect(probe.status).toBe(403)
+
+      // 只读接口只要登录：批次详情、逐条解析结果、差异报告、发布预览、校核台两个读取、条款库查询与派生视图
+      const readable = async (path: string) => expect((await apiRequest(path)).status, path).toBe(200)
+      await readable(`/api/import/batches/${id}`)
+      await readable(`/api/import/batches/${id}/items`)
+      await readable(`/api/import/batches/${id}/diff`)
+      await readable(`/api/import/batches/${id}/publish`)
+      await readable(reviewUrl(id))
+      await readable(`${reviewUrl(id)}/${fixId}`)
+      await readable('/api/standard/items')
+      await readable('/api/standard/checklists')
+      await readable('/api/standard/versions')
+    } finally {
+      // 恢复演示管理员会话，后面的用例（与别的文件共用引导的惯例）不受影响
+      await loginAs(DEMO_ADMIN)
+    }
+
+    // 演示管理员照常：同一条确认接口从 403 变为放行
+    const allowed = await apiRequest(`/api/import/batches/${id}/review/${fixId}/confirm`, { method: 'POST' })
+    expect(allowed.status).toBe(200)
   })
 })

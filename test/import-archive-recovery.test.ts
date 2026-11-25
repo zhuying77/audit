@@ -11,6 +11,7 @@ import { migrate } from 'drizzle-orm/better-sqlite3/migrator'
 import { useDb } from '../server/db'
 import { importBatch, importItemResult } from '../server/db/schema'
 import { ArchiveFailed, importDocx } from '../server/utils/import-service'
+import { saveRevision } from '../server/utils/review-service'
 import { buildDocx, headRows, main, subsectionHeading } from './helpers/docx-fixture'
 import { createTestIsolation } from './helpers/test-isolation'
 
@@ -123,5 +124,22 @@ describe('导入服务：原件存档归位失败后的恢复', () => {
     const leftover = entries().filter((f) => f.endsWith('.part'))
     expect(leftover).toHaveLength(1)
     removeTestPath(`${UPLOADS}/${leftover[0]}`)
+  })
+
+  it('直接调用服务函数、不传操作人（M1 工单 03）：留痕保持演示期现状——姓名「演示账号」、身份列为空', async () => {
+    // importDocx 不传 importer/importerUserId：批次行保持演示期现状（接口层一律传当前用户，只有这种直接调用走默认）
+    const res = await importDocx('no-actor.docx', await sample('noactor'))
+    expect(res.status).toBe('created')
+    const [batch] = useDb().select().from(importBatch).where(eq(importBatch.id, res.batchId!)).all()
+    expect(batch.importer).toBe('演示账号')
+    expect(batch.importerUserId).toBeNull()
+
+    // 校核服务同样：不传操作人时校核人写「演示账号」、reviewer_user_id 为空
+    const [item] = useDb().select().from(importItemResult).where(eq(importItemResult.batchId, res.batchId!)).all()
+    const saved = saveRevision(res.batchId!, item.id, { subsection: '1.1 Fixture noactor', text: 'The Operator shall keep the demo actor.', nature: 'S' })
+    expect(saved.reviewer).toBe('演示账号')
+    const [row] = useDb().select().from(importItemResult).where(eq(importItemResult.id, item.id)).all()
+    expect(row.reviewer).toBe('演示账号')
+    expect(row.reviewerUserId).toBeNull()
   })
 })

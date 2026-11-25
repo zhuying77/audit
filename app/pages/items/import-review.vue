@@ -20,6 +20,9 @@ const reviewUrl = computed(() => `/api/import/batches/${batchId.value}/review`)
 const archiveUrl = computed(() => `/api/import/batches/${batchId.value}/archive`)
 /** 批次原件下载的按人授权（M1 工单 02）：两页共用一份，见 app/composables/archive-download-permission.ts */
 const { canDownloadArchive, hint: archiveHint } = useArchiveDownloadPermission()
+/** 标准导入写操作的按人授权（M1 工单 03）：保存修正、处置残余、确认、批量确认、发布的入口只对有权限的人显示，
+ *  见 app/composables/standard-import-permission.ts；条款与残余的只读对照不受影响 */
+const { canImportStandard, hint: importHint } = useStandardImportPermission()
 
 const overview = ref<ReviewOverview | null>(null)
 const batchInfo = ref<BatchDetail | null>(null)
@@ -312,6 +315,9 @@ onMounted(async () => {
     <h2>标准导入 · 人工校核</h2>
     <ImportSteps :step="3" />
 
+    <!-- M1 工单 03：没有标准导入写权限的人仍可进本台对照条款与原文（读取接口只要登录），页面顶部说明一句；受控按钮按权限显示 -->
+    <el-alert v-if="!canImportStandard" type="info" :closable="false" class="import-perm-hint" :title="importHint" />
+
     <el-result v-if="loadError" icon="warning" title="无法打开校核工作台" :sub-title="loadError">
       <template #extra><el-button type="primary" @click="navigateTo('/items/import')">返回标准导入</el-button></template>
     </el-result>
@@ -331,10 +337,10 @@ onMounted(async () => {
           </div>
           <div class="overview-actions">
             <el-button :disabled="busy" @click="navigateTo({ path: '/items/import', query: { batch: batchId } })">查看解析预览</el-button>
-            <el-button type="primary" plain :disabled="!batchConfirmable" @click="confirmMany">
+            <el-button v-if="canImportStandard" type="primary" plain :disabled="!batchConfirmable" @click="confirmMany">
               批量确认可确认的条款（{{ batchConfirmable }}）
             </el-button>
-            <el-tooltip :content="countOf('pending') > 0 ? `还有 ${countOf('pending')} 条待校核，全部校核完成后才能发布` : '进入第④步：确认残余知悉并发布入库'" placement="bottom">
+            <el-tooltip v-if="canImportStandard" :content="countOf('pending') > 0 ? `还有 ${countOf('pending')} 条待校核，全部校核完成后才能发布` : '进入第④步：确认残余知悉并发布入库'" placement="bottom">
               <span>
                 <el-button type="primary" plain :disabled="countOf('pending') > 0"
                   @click="navigateTo({ path: '/items/import', query: { batch: batchId, step: 'publish' } })">
@@ -489,7 +495,7 @@ onMounted(async () => {
                     </el-tag>
                     {{ r.disposition.note }}
                   </div>
-                  <div v-else class="residual-actions">
+                  <div v-else-if="canImportStandard" class="residual-actions">
                     <el-select v-model="absorbTarget[r.index]" placeholder="补录到…" size="small" style="width: 150px">
                       <el-option v-for="o in RESIDUAL_TARGET_OPTIONS" :key="o.value" :label="o.label" :value="o.value" />
                     </el-select>
@@ -516,9 +522,10 @@ onMounted(async () => {
               </div>
 
               <div class="actions">
-                <el-button :disabled="!dirty || busy" :loading="busy" @click="save(false)">保存修正</el-button>
-                <el-button :disabled="!dirty || busy" :loading="busy" @click="save(true)">保存并下一条待校核</el-button>
-                <el-button type="primary" :disabled="busy || dirty || !!detail.confirmBlocker" @click="confirmCurrent">确认本条</el-button>
+                <el-button v-if="canImportStandard" :disabled="!dirty || busy" :loading="busy" @click="save(false)">保存修正</el-button>
+                <el-button v-if="canImportStandard" :disabled="!dirty || busy" :loading="busy" @click="save(true)">保存并下一条待校核</el-button>
+                <el-button v-if="canImportStandard" type="primary" :disabled="busy || dirty || !!detail.confirmBlocker" @click="confirmCurrent">确认本条</el-button>
+                <span v-if="!canImportStandard" class="muted">{{ importHint }}</span>
               </div>
             </div>
           </div>
@@ -532,6 +539,7 @@ onMounted(async () => {
 
 <style scoped>
 .review { height: 100%; display: flex; flex-direction: column; min-height: 0; }
+.import-perm-hint { margin-bottom: 12px; }
 .gap { margin-left: 8px; }
 .archive-link { font-size: 12px; }
 .muted { color: #909399; font-size: 12px; }

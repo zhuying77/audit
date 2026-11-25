@@ -33,8 +33,16 @@ export class ReviewRejected extends Error {}
 export class ReviewNotFound extends Error {}
 
 type Row = typeof importItemResult.$inferSelect
-/** 演示版的校核人由服务端给定（同导入人），不取自客户端 */
-const REVIEWER = DEMO_ACTOR
+/** 校核操作人（M1 工单 03）：姓名与身份标识，由接口层从当前登录用户转来，服务端不取客户端请求体。
+ *  不传时保持演示期现状（姓名「演示账号」、身份列为空）——直接调用服务函数的测试走这条路 */
+export interface ReviewActor {
+  /** 姓名列 reviewer 与残余处置记录的经手人写的名字 */
+  name: string
+  /** 身份列 reviewer_user_id 写的标识；演示期默认为空 */
+  userId: number | null
+}
+const DEMO_REVIEWER: ReviewActor = { name: DEMO_ACTOR, userId: null }
+const actorOf = (actor?: ReviewActor): ReviewActor => actor ?? DEMO_REVIEWER
 /** 当前值里必须齐全的字段（与解析器 fillRate、置信标记同一份清单；code 实际不会缺，列进来保持口径统一） */
 const REQUIRED = REQUIRED_FIELDS
 type RequiredField = (typeof REQUIRED)[number]
@@ -104,10 +112,11 @@ function readView(batchId: number, itemId: number): ReviewItemView {
   return toView(loadRow(batchId, itemId))
 }
 type Writer = ReturnType<typeof useDb> | Parameters<Parameters<ReturnType<typeof useDb>['transaction']>[0]>[0]
-/** 写入一条校核结果，并记下校核人与时间。Drizzle 的同步驱动里 update 是惰性查询，必须 .run() 才执行 */
-function recordReview(db: Writer, batchId: number, itemId: number, patch: Partial<Row>, reviewedAt = new Date().toISOString()): void {
+/** 写入一条校核结果，并记下校核人与时间（姓名列取操作人，身份列一并写上；M1 工单 03 起不再取常量）。
+ *  Drizzle 的同步驱动里 update 是惰性查询，必须 .run() 才执行 */
+function recordReview(db: Writer, batchId: number, itemId: number, patch: Partial<Row>, actor: ReviewActor, reviewedAt = new Date().toISOString()): void {
   db.update(importItemResult)
-    .set({ ...patch, reviewer: REVIEWER, reviewedAt })
+    .set({ ...patch, reviewer: actor.name, reviewerUserId: actor.userId, reviewedAt })
     .where(and(eq(importItemResult.batchId, batchId), eq(importItemResult.id, itemId)))
     .run()
 }
@@ -231,15 +240,16 @@ function readMaturity(input: unknown): Maturity | null {
 /**
  * 保存人工修正：覆盖当前值，解析原值保留不动；状态置为「已修正」。
  * 已确认的条款也允许再修正（校核员发现已确认的有错时还能改），状态随之回到「已修正」并更新校核人与时间。
+ * actor（操作人）由接口层传当前登录用户；不传时保持演示期现状。
  */
-export function saveRevision(batchId: number, itemId: number, input: unknown): ReviewItemView {
+export function saveRevision(batchId: number, itemId: number, input: unknown, actor?: ReviewActor): ReviewItemView {
   const row = loadRow(batchId, itemId)
   const provision = readProvision(input, JSON.parse(row.parsedJson) as Provision)
   recordReview(useDb(), batchId, itemId, {
     revisedJson: JSON.stringify(provision),
     subsectionCode: (provision.subsection ?? '').split(' ')[0] ?? '',
     reviewStatus: 'corrected',
-  })
+  }, actorOf(actor))
   return readView(batchId, itemId)
 }
 
@@ -275,8 +285,9 @@ function appendToField(provision: Provision, target: ResidualTarget, line: strin
  * 处置一行残余：补录到某个字段（服务端把该行追加进当前值），或忽略（必须写原因）。
  * 一行残余只能处置一次：已处置的不能更改，也不能撤销（演示版没有做撤销）。
  * 这样也保证了补录不会重复追加同一段内容。
+ * actor（操作人）由接口层传当前登录用户：校核人与处置记录的「经手人」都取它；不传时保持演示期现状。
  */
-export function disposeResidual(batchId: number, itemId: number, input: unknown): ReviewItemView {
+export function disposeResidual(batchId: number, itemId: number, input: unknown, actor?: ReviewActor): ReviewItemView {
   const row = loadRow(batchId, itemId)
   const o = input && typeof input === 'object' ? (input as Record<string, unknown>) : {}
   const parsed = JSON.parse(row.parsedJson) as Provision
@@ -289,6 +300,7 @@ export function disposeResidual(batchId: number, itemId: number, input: unknown)
   const note = str(o.note)
   const at = new Date().toISOString()
   const action = o.action
+  const who = actorOf(actor)
 
   if (action === 'absorbed') {
     const target = RESIDUAL_TARGETS.find((t) => t === o.target)
@@ -298,15 +310,15 @@ export function disposeResidual(batchId: number, itemId: number, input: unknown)
       revisedJson: JSON.stringify(appendToField(provision, target, residual.line)),
       reviewStatus: 'corrected',
       residualDispositionsJson: JSON.stringify([...dispositions, {
-        index, action, note: `已补录到：${TARGET_LABEL[target]}${note ? `（${note}）` : ''}`, by: REVIEWER, at,
+        index, action, note: `已补录到：${TARGET_LABEL[target]}${note ? `（${note}）` : ''}`, by: who.name, at,
       }]),
-    }, at)
+    }, who, at)
   } else if (action === 'ignored') {
     if (!note) throw new ReviewRejected('忽略残余必须填写原因')
     // 忽略不改动条款内容，只留下处置记录（谁、何时、为何）
     recordReview(useDb(), batchId, itemId, {
-      residualDispositionsJson: JSON.stringify([...dispositions, { index, action, note, by: REVIEWER, at }]),
-    }, at)
+      residualDispositionsJson: JSON.stringify([...dispositions, { index, action, note, by: who.name, at }]),
+    }, who, at)
   } else {
     throw new ReviewRejected('未知的处置方式')
   }
@@ -315,12 +327,12 @@ export function disposeResidual(batchId: number, itemId: number, input: unknown)
 
 // ---- 确认 ----
 
-/** 确认一条：有未处置残余或必填缺失时拒绝 */
-export function confirmItem(batchId: number, itemId: number): ReviewItemView {
+/** 确认一条：有未处置残余或必填缺失时拒绝。actor（操作人）由接口层传当前登录用户；不传时保持演示期现状 */
+export function confirmItem(batchId: number, itemId: number, actor?: ReviewActor): ReviewItemView {
   const row = loadRow(batchId, itemId)
   const view = toView(row)
   if (view.confirmBlocker) throw new ReviewRejected(view.confirmBlocker)
-  recordReview(useDb(), batchId, itemId, { reviewStatus: row.revisedJson ? 'corrected' : 'confirmed' })
+  recordReview(useDb(), batchId, itemId, { reviewStatus: row.revisedJson ? 'corrected' : 'confirmed' }, actorOf(actor))
   return readView(batchId, itemId)
 }
 
@@ -333,8 +345,9 @@ export interface ConfirmManyResult {
 /**
  * 批量确认整批：只确认「待校核且可确认」的条款；其余逐条返回原因。
  * 先算好全部结论，再在一个事务里写入：要么全部生效，要么全部不生效。
+ * actor（操作人）由接口层传当前登录用户，只写进被确认的那些行；不传时保持演示期现状。
  */
-export function confirmMany(batchId: number): ConfirmManyResult | null {
+export function confirmMany(batchId: number, actor?: ReviewActor): ConfirmManyResult | null {
   if (!batchExists(batchId)) return null
   const plan: { id: number; status: ReviewStatus }[] = []
   const skipped: ConfirmManyResult['skipped'] = []
@@ -345,9 +358,10 @@ export function confirmMany(batchId: number): ConfirmManyResult | null {
     else plan.push({ id: v.id, status: row.revisedJson ? 'corrected' : 'confirmed' })
   }
   const reviewedAt = new Date().toISOString()
+  const who = actorOf(actor)
   useDb().transaction((tx) => {
     for (const { id, status } of plan)
-      recordReview(tx, batchId, id, { reviewStatus: status }, reviewedAt)
+      recordReview(tx, batchId, id, { reviewStatus: status }, who, reviewedAt)
   })
   return { confirmed: plan.length, skipped }
 }

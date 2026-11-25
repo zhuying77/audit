@@ -51,6 +51,8 @@ export const DEMO_ACTOR = '演示账号'
 
 /**
  * 受控导入一个 docx 分册：校验 → 查重 → 解析 → 存档 → 批次与逐条结果（事务）。
+ * 操作人（M1 工单 03）：接口层把当前登录用户传入（姓名与标识），服务端不取客户端表单；
+ * 不传时保持演示期现状（姓名「演示账号」、身份列为空）——只有直接调用本函数的测试会走到这里。
  */
 export async function importDocx(
   fileName: string,
@@ -58,6 +60,8 @@ export async function importDocx(
   options: {
     versionCode?: string
     importer?: string
+    /** 导入人身份列 import_batch.importer_user_id 写的标识；不传时为空（演示期现状，存量不回填） */
+    importerUserId?: number
     /** 把临时存档改名为正式存档；只供测试模拟失败，接口层不要从客户端传入 */
     finalizeArchive?: (from: string, to: string) => void
   } = {},
@@ -101,6 +105,7 @@ export async function importDocx(
     batchId = db.transaction((tx) => {
       const ins = tx.insert(importBatch).values({
         fileName, fileHash, versionCode, importer,
+        importerUserId: options.importerUserId, // 未传时为 undefined：列保持空（演示期现状，存量不回填）
         importTime,
         uploadPath, statsJson: JSON.stringify(stats),
       }).run()
