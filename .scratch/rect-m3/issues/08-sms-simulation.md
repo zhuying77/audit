@@ -6,7 +6,7 @@
 
 **风险级别：** 低风险（模拟集成不出网、不改问题状态、失败可重试，无冻结或权限扩展风险点；process-001 分级评审按低风险一轮收口）。
 
-Spec: `.scratch/rect-m3/spec.md`（「SMS 模拟集成（工单 08）」节、「权限与菜单」、必列义务⑥⑩、待用户裁定 D8；每张票的共同约定在 Further Notes）
+Spec: `.scratch/rect-m3/spec.md`（「SMS（安全管理体系）模拟集成（工单 08）」节、「权限与菜单」、必列义务⑥⑩、待用户裁定 D8；每张票的共同约定在 Further Notes）
 
 Category: enhancement
 Status: ready-for-agent
@@ -26,7 +26,7 @@ Status: ready-for-agent
 ### 必读
 
 - `AGENTS.md`、`docs/agents/project-context.md`、`docs/agents/multi-agent.md`、`docs/adr/`（两份架构决策记录，连同文末的修订记录）——开工前必读，是入口文件的硬性要求。
-- 规格的「SMS 模拟集成（工单 08）」节、「权限与菜单」、必列义务⑥⑩、待用户裁定 D8、「每张票的共同约定」（Further Notes）。
+- 规格的「SMS（安全管理体系）模拟集成（工单 08）」节、「权限与菜单」、必列义务⑥⑩、待用户裁定 D8、「每张票的共同约定」（Further Notes）。
 - 用户确认记录第 2 节第 19 项（SMS（安全管理体系）问题主控——本系统主控整改闭环）——规格「用户裁定」行有摘录；需求 14.3 节（INT-01—06）。
 - ADR-0002（架构决策记录第 2 号）配套体系「SSO（单点登录）/SMS（安全管理体系）集成＝模拟推送端点」行与修订记录——模拟定位的决策依据。
 - `server/db/schema.ts` 的 `integration_record`（`uq_integration_object`、`ck_integration_mode`、`ck_integration_status`、`ck_integration_retry` 全列）、`issue`、`business_event`（`source_event_id` 关联）；工单 01、02 的产物。
