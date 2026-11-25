@@ -1,20 +1,22 @@
 // 用户档案的只读查询（M0 工单 03）：登录页的账号清单、组织树、专业字典、审计员名册。
 // 等级与授权只作档案展示（用户确认记录第 2 节第 23、30 项）：等级没有登记就是空值，不推算；
-// 授权按整专业的授权记录取数——「有效」指记录状态，是否仍在有效期内由页面按日期如实标出。
-// 名册口径（演示期）：种子在用户档案（profile_json）里标记为「审计员」的用户入册——授权是名册的属性，不是入册条件，
-// 所以没有任何授权记录的审计员也在册（授权专业显示「无」）；演示管理员没有这个标记，不在名册里。
-// M1 落实角色绑定后，改为按「审计员」角色取人。
-import { and, asc, eq, exists, inArray, sql, type SQL } from 'drizzle-orm'
+// 授权按整专业的授权记录如实取数，是否仍在有效期内由页面按日期如实标出。
+// 名册口径（M1 工单 04）：绑定了在用「审计员」角色、绑定当天在有效期内的用户入册——M0（里程碑 0）曾按种子写进
+// 用户档案（profile_json）的「审计员」标记入册，那一路查询用了 SQLite（嵌入式单文件数据库）专有的函数，
+// 与架构决策记录第 1 号「代码不直接写 SQL（结构化查询语言）」略有出入；M1 落实角色绑定后改按角色取数。
+// 授权是名册的属性，不是入册条件：没有任何授权记录的审计员也在册（授权专业显示「无」）；
+// 演示管理员没有这个绑定，不在名册里。
+import { and, asc, eq, exists, gte, inArray, isNull, lte, or, type SQL } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import { useDb } from '../db'
-import { appUser, auditorAuthorization, organization, standardDiscipline } from '../db/schema'
+import { appUser, auditorAuthorization, organization, role, standardDiscipline, userRole } from '../db/schema'
 import { DISCIPLINE_CODES } from './disciplines'
+import { todayInChina } from '#shared/utils/china-date'
 
 type Db = BetterSQLite3Database<typeof import('../db/schema')>
 
-/** 种子写进用户档案（profile_json）的类别标记里，表示「审计员」的那个值（见 server/db/seed.ts 的 seedKind）。
- *  两处各写一次，靠名册测试守着不走样：种子改了标记而这里没跟上，名册测试会立刻失败 */
-const SEED_AUDITOR_KIND = 'auditor'
+/** 审计员名册入册条件的角色编码（角色与绑定由种子装入，见 server/db/seed.ts 的 SEED_ROLES 与绑定段） */
+const AUDITOR_ROLE_CODE = 'auditor'
 
 /** 一条专业授权记录（整专业）。日期是档案信息，照实返回 */
 export interface AuthorizationRow {
@@ -187,7 +189,7 @@ export function listDisciplines(db: Db = useDb()): DisciplineOption[] {
 }
 
 export interface AuditorFilter {
-  /** 专业码：只看在这个专业上有「有效」授权记录的审计员；不给则不限专业 */
+  /** 专业码：只看在这个专业上有「当天仍有效」授权记录的审计员——记录状态有效，且生效日不晚于今天、到期日不早于今天；不给则不限专业 */
   disciplineCode?: string
   /** 组织标识：只看挂在这个单位及其下级的审计员；不给则不限单位 */
   organizationId?: number
@@ -200,22 +202,38 @@ export class RosterRejected extends Error {
   }
 }
 
-/** 审计员名册（演示期口径）：用户档案里带种子「审计员」标记的用户，可按专业与组织收窄，按标识（录入先后）排序。
- *  授权是名册的属性：没有授权记录的审计员照样在册；只有「按专业筛选」才看授权 */
-export function listAuditors(filter: AuditorFilter, db: Db = useDb()): UserProfile[] {
+/** 审计员名册（M1 工单 04 口径）：绑定了在用「审计员」角色、绑定当天在有效期内的用户，可按专业与组织收窄，按标识（录入先后）排序。
+ *  授权是名册的属性：没有授权记录的审计员照样在册；只有「按专业筛选」才看授权，且只算当天仍有效的授权。
+ *  「今天」由调用方传入（一律用 shared/utils/china-date.ts 的 todayInChina），测试里可以给定日期；
+ *  有效期边界与权限判定（permission-service 的 permissionsOf）同一口径：生效日与截止日当天都算在内 */
+export function listAuditors(filter: AuditorFilter, db: Db = useDb(), today: string = todayInChina()): UserProfile[] {
   const conditions: SQL[] = [
-    // 入册条件：种子在档案里标记为「审计员」
-    sql`json_extract(${appUser.profileJson}, '$.seedKind') = ${SEED_AUDITOR_KIND}`,
+    // 入册条件：存在一条在用且当天有效的「审计员」角色绑定，角色本身也在用（查询构建器的 exists 子查询，
+    // 生效日不晚于今天、到期日为空或不早于今天——取代原先按档案标记取人的专有查询）
+    exists(db.select({ id: userRole.id }).from(userRole)
+      .innerJoin(role, eq(userRole.roleId, role.id))
+      .where(and(
+        eq(userRole.userId, appUser.id),
+        eq(userRole.status, 'active'),
+        eq(role.code, AUDITOR_ROLE_CODE),
+        eq(role.status, 'active'),
+        lte(userRole.validFrom, today),
+        or(isNull(userRole.validUntil), gte(userRole.validUntil, today)),
+      ))),
   ]
   if (filter.disciplineCode !== undefined) {
     const known = db.select({ code: standardDiscipline.code }).from(standardDiscipline)
       .where(eq(standardDiscipline.code, filter.disciplineCode)).get()
     if (!known) throw new RosterRejected(`未知的专业编码：${filter.disciplineCode}`)
+    // 按专业筛选只算「记录状态有效且当天在有效期内」的授权：暂停、撤销、过期或还没生效的都不算
+    // （授权的到期日不允许为空，与角色绑定可空到期日不同，所以这里不用判空）
     conditions.push(exists(db.select({ id: auditorAuthorization.id }).from(auditorAuthorization)
       .where(and(
         eq(auditorAuthorization.userId, appUser.id),
         eq(auditorAuthorization.disciplineCode, filter.disciplineCode),
         eq(auditorAuthorization.status, 'active'),
+        lte(auditorAuthorization.validFrom, today),
+        gte(auditorAuthorization.validUntil, today),
       ))))
   }
   if (filter.organizationId !== undefined) {

@@ -42,6 +42,13 @@ export interface EffectivePermissions {
   activeBindings: number
 }
 
+/** 库里在用（status=active）的角色绑定总数，全部用户合计——为零时受控接口要在原因里提示重跑种子：
+ *  权限拒绝的 403 原因追加一句（requirePermission），名册接口在空清单上带可读提示 notice（M1 工单 04）。
+ *  不限用户、不限有效期与角色状态，只数「在用」的绑定行 */
+export function activeBindingCount(db: Db): number {
+  return db.select({ n: sql<number>`count(*)` }).from(userRole).where(eq(userRole.status, 'active')).get()?.n ?? 0
+}
+
 /** 查一个用户当天实际持有的角色与权限：绑定在用、当天在有效期内、角色在用，三者缺一不可。
  *  「今天」由调用方传入（一律用 shared/utils/china-date.ts 的 todayInChina），测试里可以给定日期 */
 export function permissionsOf(db: Db, userId: number, today: string): EffectivePermissions {
@@ -64,8 +71,7 @@ export function permissionsOf(db: Db, userId: number, today: string): EffectiveP
     for (const code of JSON.parse(row.permissionsJson) as string[]) permissions.add(code)
   }
   // 在用的绑定总数按全库合计（不限这个用户）：开发库尚未重跑种子时它是零，403 原因据此提示重跑种子
-  const bound = db.select({ n: sql<number>`count(*)` }).from(userRole).where(eq(userRole.status, 'active')).get()
-  return { roles, permissions: [...permissions], activeBindings: bound?.n ?? 0 }
+  return { roles, permissions: [...permissions], activeBindings: activeBindingCount(db) }
 }
 
 /** 未登录调用受控接口的原因：与登录门（server/middleware/auth-gate.ts）同一句 */

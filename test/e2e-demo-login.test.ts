@@ -3,6 +3,9 @@
 // 规格登记的公开接口清单与未登录文案。
 // M1（里程碑 1，检查单）工单 02：会话用户多带 roles（角色编码）与 permissions（权限码）——期望值按规格「按人授权」
 // 的矩阵独立给定；配置编码从七个变八个（新增 checklist_workflow）。
+// M1（里程碑 1，检查单）工单 04：名册改按角色取数——入册看「在用、当天在有效期内、角色在用」的审计员绑定（有效期边界
+// 用服务层 listAuditors 传固定「今天」验证，接口用例用确定早于真实今天的日期）；库里没有任何在用的角色绑定时接口返回
+// 空清单并带可读提示 notice；按专业筛选只算「记录状态有效且当天在有效期内」的授权。
 //
 // 隔离约定同既有端到端文件：只用 data/test-m0 前缀的专属库与存档目录（本文件不上传文件，存档目录只是占位）；
 // 专属库先跑完整条迁移链再执行种子；结束时比对真实存档目录 data/uploads 与开发库 data/audit.db 的快照，证明测试没有触碰它们。
@@ -18,8 +21,9 @@ import { afterAll, describe, expect, it } from 'vitest'
 import Database from 'better-sqlite3'
 import { startServer, stopServer, $fetch, fetch } from '@nuxt/test-utils/e2e'
 import { eq, sql } from 'drizzle-orm'
-import { appUser, auditorAuthorization } from '../server/db/schema'
+import { appUser, auditorAuthorization, userRole } from '../server/db/schema'
 import { badRequest, missingTableReason, withMissingTableReason } from '../server/utils/http-errors'
+import { listAuditors } from '../server/utils/user-service'
 import type { OrgNode, UserProfile } from '../server/utils/user-service'
 import type { SessionUser } from '../server/utils/session'
 import type { SettingVersion } from '../server/utils/setting-service'
@@ -390,7 +394,7 @@ describe('演示登录（M0 工单 03）', () => {
   })
 })
 
-describe('审计员名册（M0 工单 03）', () => {
+describe('审计员名册（M0 工单 03；M1 工单 04 起按角色取数）', () => {
   it('组织树：公司根节点下挂八个计划实证单位，层级与编码齐全', async () => {
     const items = await tree()
     expect(items).toHaveLength(1)
@@ -493,7 +497,7 @@ describe('审计员名册（M0 工单 03）', () => {
     expect(namesOf(await auditorsOf('discipline=SEC'))).toEqual(['郭华'])
   })
 
-  it('名册口径（演示期）：入册看种子的「审计员」标记，不看授权——删光某人的授权他仍在册；给演示管理员一条授权他也不入册', async () => {
+  it('名册口径（M1 工单 04）：入册看「审计员」角色绑定，不看授权——删光某人的授权他仍在册；给演示管理员一条授权他也不入册（他没有这个绑定）', async () => {
     const userIdOf = (account: string) => sql`(select id from app_user where account = ${account})`
     const grantsOf = (account: string) =>
       testDb.select().from(auditorAuthorization).where(eq(auditorAuthorization.userId, userIdOf(account))).all()
@@ -522,6 +526,90 @@ describe('审计员名册（M0 工单 03）', () => {
       testDb.insert(auditorAuthorization).values(backup).run()
     }
     expect((await auditorsOf()).reduce((n, r) => n + r.authorizations.length, 0)).toBe(27)
+  })
+
+  it('入册看在用且当天有效的绑定（M1 工单 04）：解除审计员绑定就不在册；绑定到期也不在册、截止日当天仍在册、还没生效也不在册（服务层传固定「今天」）', async () => {
+    // 郭华的审计员绑定按（账号, 角色编码）定位；先验证基线在册
+    expect(namesOf(await auditorsOf())).toContain('郭华')
+    const setBindingStatus = (status: string) =>
+      testDb.run(sql`update user_role set status = ${status}
+        where user_id = (select id from app_user where account = 'guohua') and role_id = (select id from role where code = 'auditor')`)
+    const setBindingValidity = (validFrom: string, validUntil: string | null) =>
+      testDb.run(sql`update user_role set valid_from = ${validFrom}, valid_until = ${validUntil}
+        where user_id = (select id from app_user where account = 'guohua') and role_id = (select id from role where code = 'auditor')`)
+    // 服务层用例固定的「今天」（远期，与真实日期无关）：有效期边界按它断言
+    const FIXED_TODAY = '2030-01-01'
+    try {
+      // 解除（撤销）绑定：接口名册里立刻没有他；恢复后在册
+      setBindingStatus('revoked')
+      expect(namesOf(await auditorsOf())).not.toContain('郭华')
+      expect(await auditorsOf()).toHaveLength(ROSTER.length - 1)
+      setBindingStatus('active')
+      expect(namesOf(await auditorsOf())).toContain('郭华')
+
+      // 到期日早于固定的今天：服务层名册（传固定「今天」）里没有他——接口（用真实「今天」）仍在册，
+      // 恰好证明「今天」确实是可传入的参数，两边取的是不同的日期
+      setBindingValidity('2026-01-01', '2029-12-31')
+      expect(namesOf(listAuditors({}, testDb, FIXED_TODAY))).not.toContain('郭华')
+      expect(namesOf(await auditorsOf())).toContain('郭华')
+      // 截止日当天仍算有效（与权限判定 permissionsOf 同一口径）
+      setBindingValidity('2026-01-01', FIXED_TODAY)
+      expect(namesOf(listAuditors({}, testDb, FIXED_TODAY))).toContain('郭华')
+      // 生效日晚于固定的今天：绑定还没生效，不在册
+      setBindingValidity('2030-01-02', null)
+      expect(namesOf(listAuditors({}, testDb, FIXED_TODAY))).not.toContain('郭华')
+    } finally {
+      // 恢复种子原状：生效日 2026-01-01、不设到期、在用
+      testDb.run(sql`update user_role set valid_from = '2026-01-01', valid_until = null, status = 'active'
+        where user_id = (select id from app_user where account = 'guohua') and role_id = (select id from role where code = 'auditor')`)
+    }
+    expect(await auditorsOf()).toHaveLength(ROSTER.length)
+    expect(namesOf(await auditorsOf())).toContain('郭华')
+  })
+
+  it('库里没有任何在用的角色绑定时（M1 工单 04）：名册接口返回空清单并带可读提示 notice；绑定恢复后名册照常、提示消失', async () => {
+    const backup = testDb.select().from(userRole).all()
+    expect(backup.length).toBeGreaterThanOrEqual(ROSTER.length) // 22 名审计员各一条，演示管理员另有三条
+    testDb.run(sql`delete from user_role`)
+    try {
+      const res = await apiRequest('/api/roster/auditors')
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as { items: UserProfile[]; notice?: string }
+      expect(body.items).toEqual([])
+      expect(body.notice).toBe('这个库还没有装入角色绑定数据。名册按『审计员』角色取人，请重跑种子。')
+    } finally {
+      testDb.insert(userRole).values(backup).run()
+    }
+    // 绑定恢复：名册回到 22 人，提示不再出现；有绑定时的空清单（客舱没有人）也不带提示——提示只说明「没装绑定数据」
+    const restored = await apiFetch<{ items: UserProfile[]; notice?: string }>('/api/roster/auditors')
+    expect(restored.items).toHaveLength(ROSTER.length)
+    expect(restored.notice).toBeUndefined()
+    const cabin = await apiFetch<{ items: UserProfile[]; notice?: string }>('/api/roster/auditors?discipline=CAB')
+    expect(cabin.items).toEqual([])
+    expect(cabin.notice).toBeUndefined()
+  })
+
+  it('按专业筛选只算当天仍在有效期内的授权（M1 工单 04）：到期改到过去或生效日改到未来都筛不到他；名册本身与授权的如实展示不受影响', async () => {
+    // 郭华只有安保一个专业：把这条授权的有效期改掉
+    const setValidity = (validFrom: string, validUntil: string) =>
+      testDb.run(sql`update auditor_authorization set valid_from = ${validFrom}, valid_until = ${validUntil}
+        where user_id = (select id from app_user where account = 'guohua') and discipline_code = 'SEC'`)
+    try {
+      // 授权已过期：按安保筛不到他，但名册本身仍在册（入册看角色绑定），授权记录照实返回（页面据此标「已过期」）
+      setValidity('2019-01-01', '2020-01-01')
+      expect(await auditorsOf('discipline=SEC')).toEqual([])
+      expect(await auditorsOf()).toHaveLength(ROSTER.length)
+      const guo = (await auditorsOf()).find((r) => r.account === 'guohua')
+      expect(guo?.authorizations).toEqual([
+        { disciplineCode: 'SEC', disciplineName: '安保', status: 'active', validFrom: '2019-01-01', validUntil: '2020-01-01' },
+      ])
+      // 生效日改到未来：还没生效，同样筛不到
+      setValidity('2099-01-01', '2099-12-31')
+      expect(await auditorsOf('discipline=SEC')).toEqual([])
+    } finally {
+      setValidity('2026-01-01', '2027-12-31')
+    }
+    expect(namesOf(await auditorsOf('discipline=SEC'))).toEqual(['郭华'])
   })
 
   it('筛选值不合法：未知的专业码、不存在的单位、不是正整数的单位标识都返回 400 并说明原因；空串视为不限', async () => {

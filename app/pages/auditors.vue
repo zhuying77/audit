@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // 审计员名册（M0 工单 03）：左侧组织树、右侧名册（姓名、岗位、等级、授权专业），可按专业与单位筛选。只读。
 // 等级与授权只作档案展示：等级没登记就显示「未登记」，不推算；授权按整专业的记录显示，不做任何操作拦截。
-// 入册不看授权：没有授权记录的审计员也在册，「授权专业」一栏显示「无」。
+// 入册不看授权（M1 工单 04 起入册看「审计员」角色绑定）：没有授权记录的审计员也在册，「授权专业」一栏显示「无」。
+// 库里没有任何在用的角色绑定时（开发库尚未重跑种子）：名册为空且接口带可读提示 notice，页面上方显示提示条，表格空态文字不变。
 import type { DisciplineOption, OrgNode, UserProfile } from '~~/server/utils/user-service'
 import { isExpiredOn, todayInChina } from '~/utils/china-time'
 import { errorReason } from '~/utils/error-reason'
@@ -14,6 +15,8 @@ const KIND_LABELS: Record<string, string> = { company: '公司', department: '�
 const organizations = ref<OrgNode[]>([])
 const disciplines = ref<DisciplineOption[]>([])
 const auditors = ref<UserProfile[]>([])
+/** 空名册的可读提示：库里没有任何在用的角色绑定时（开发库尚未重跑种子）接口给出，显示在表格上方 */
+const rosterNotice = ref<string | null>(null)
 const disciplineFilter = ref('')
 /** 单位筛选：空值表示不限单位（看全部），选中组织树里的节点后是它的标识。组织树的高亮也跟着它走 */
 const organizationFilter = ref<number | null>(null)
@@ -89,13 +92,17 @@ async function loadAuditors() {
   const seq = ++loadSeq
   loading.value = true
   try {
-    const res = await $fetch<{ items: UserProfile[] }>(url)
+    const res = await $fetch<{ items: UserProfile[]; notice?: string }>(url)
     if (seq !== loadSeq) return
     auditors.value = res.items
+    rosterNotice.value = res.notice ?? null
     if (res.items.length) lastNonEmpty.value = res.items
     loadError.value = null
   } catch (err) {
-    if (seq === loadSeq) loadError.value = errorReason(err, '名册加载失败，请稍后重试')
+    if (seq === loadSeq) {
+      rosterNotice.value = null
+      loadError.value = errorReason(err, '名册加载失败，请稍后重试')
+    }
   } finally {
     if (seq === loadSeq) loading.value = false
   }
@@ -187,6 +194,9 @@ onMounted(() => {
         </aside>
 
         <section class="table-pane">
+          <!-- 库里没有任何在用的角色绑定时（开发库尚未重跑种子），名册必为空：在表格上方显示接口给的可读提示；
+               表格本身照常渲染，空态文字不变 -->
+          <el-alert v-if="rosterNotice" type="warning" :closable="false" :title="rosterNotice" class="table-alert" />
           <el-alert v-if="loadError" type="error" :closable="false" :title="loadError" class="table-alert" />
           <!-- 列宽之和要放得进 1280 宽的屏幕（内容区约 830 像素）：固定列合计 430，两个弹性列最小 250 与 170 -->
           <el-table v-else :data="rows" border size="small" height="100%" empty-text="当前条件下没有审计员">
