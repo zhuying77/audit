@@ -1,10 +1,8 @@
-# 评审请求 R16：checklist-m1 工单 06（标准检查单受控化）
+# 评审请求 R17：checklist-m1 工单 06（标准检查单受控化，确认轮）
 
-- 评审范围：工单 06 的全部实现——git diff <工单05关票提交>...HEAD 的代码部分（`app/`、`server/`、`test/`；当前 HEAD 见 git log；工单面 `.scratch/checklist-m1/issues/06-standard-checklist.md`，实施记录在其 Comments 首条）。本票规模较大：新增 8 文件（两个服务、六个接口、两个测试文件）＋修改 5 文件
-- 规格来源：`.scratch/checklist-m1/spec.md`——「标准检查单」一节（身份＝专业＋子部分、换版比组成与内容签名、快照冻结）、「数据约定」（签名口径：七个比较值＋中文正文＋成熟度判据）、「每张票的共同约定」；待用户裁定 D12—D14、D23 已裁定同意暂定做法（`.scratch/autopilot/deferred.md` 裁定节）
-- 规范来源：`docs/adr/`（两份架构决策记录连同修订记录）、`AGENTS.md` 写作规范（全大写缩写每次括注中文——**含里程碑编号「M1（里程碑 1）」**，R12/R14 均因此开过必改项）、Fowler（福勒）坏味道基线
-- 已关票工单 01—05 的产物不在评审范围，但本票对 `publish-service.ts` 做了两处导出式整理＋三处注释改写——**重点核对行为逐字等价**（`test/publish-diff-pdf.test.ts` 未改一字全过；窗口已读差异核对）
-- 替用户先做的取舍：实施细节五条，逐条列在工单 Comments 首条（未登延后账本）；取舍③提请关注：状态接口「已生成 M」取「有生效版本且比较未变」的划分口径
-- 重点：①生成幂等与换版判断（组成＋内容签名两样；快照全文存事件；基准无快照按有变化处理；单事务回滚）；②路由先后（静态段 `/api/checklists/standard/…` 不被 `[id]` 接走——端到端 200 精确返回体＋abc→400 对照）；③冻结语义（旧版本读快照、覆盖发布删重建判据后旧版本判据全文不变）；④读模型查询接口的入参校验与 404；⑤页面改版与导入页六处改口（`app/` 下「自动组」零命中）；⑥端到端只增不减、断言钉住验收项
-- 输出：按协议第 5 节格式落盘 .scratch/checklist-m1/reviews/R16-review.md，每轴 400 字以内
-- 计数说明：按分级制（decision-log process-001），本票为高风险票（权限＋数据冻结语义），需两轮——「有条件通过」的必改项处置提交后，紧接的下一轮「通过」即视为达成；「需返工」全部重置
+- 评审范围：R16 处置的增量——git diff <工单06实施提交>...HEAD 的代码部分（`checklist-query-service.ts` 的 getChecklistDetail 改用 versionSummaries、`standard-checklist-service.ts` 的 created_ 改名 inserted；68 行差异；当前 HEAD 见 git log）。工单 06 的主体实现冻结未动
+- 规格来源、规范来源：同 R16（见 `reviews/R16-review.md`；本请求为覆盖更新）
+- 上一轮报告：reviews/R16-review.md（两轴均「通过」；处置记录在其 Comments）
+- 重点（窄）：①增量是否只做取值来源收敛与变量改名（无行为改动——versions 输出形状与计数不变）；②增量里有没有新的违规或越界
+- 输出：按协议第 5 节格式落盘 .scratch/checklist-m1/reviews/R17-review.md，每轴 400 字以内
+- 计数说明：按分级制（decision-log process-001），本票为高风险票——R16「通过」为第一个通过位，本轮「通过」即视为达成连续两轮、关票；「需返工」全部重置

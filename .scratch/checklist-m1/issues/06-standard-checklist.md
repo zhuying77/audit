@@ -7,7 +7,7 @@
 Spec: `.scratch/checklist-m1/spec.md`（「标准检查单」一节、「数据约定」、待用户裁定 D12—D14、D23）
 
 Category: enhancement
-Status: ready-for-agent
+Status: done
 
 - [ ] 生成：已发布标准的每个（专业, 子部分）各一张标准检查单——种类 `standard`、编号「专业码 子部分码」、名称取子部分标题、分组键「专业码|子部分码」；第 1 版状态 `effective`，检查项为该组全部条款、按编号自然序、键 S:<条款编号>、适用范围记标准版本、专业与子部分（证据：服务层测试）
 - [ ] 真实组织分册：发布后生成 22 张、检查项合计 77 条，与派生接口 `/api/standard/checklists` 的分组与条数逐组一致（证据：端到端用例；22 与 77 取标准导入工单 05（T5）的已知数字与 Python 基准）
@@ -87,4 +87,5 @@ Status: ready-for-agent
 
 ## Comments
 
+- 2026-11-26 00:15 **关票**（执行窗口 `sess_96be6d8d`）：分级制（高风险两轮）达成——R16「通过」（两轴无硬违规无缺失无越界；publish-service 两处导出整理经两轴独立核对逐字等价、路由先后与冻结语义被端到端钉住；处置：采纳 getChecklistDetail 改用 versionSummaries 与 created_→inserted 两条建议，报告 `reviews/R16-review.md`）＋处置提交＋R17「通过」（确认轮：增量等价无新发现，报告 `reviews/R17-review.md`）。关票前验证：typecheck（类型检查）退出码 0、17 个文件 302 项全过、真实库一族文件与真实存档不变。遗留与移交：①浏览器冒烟未跑（八条断言清单记在实施报告，攒人工走查）；②换版不更新检查单名称（跨标准版本标题变化，票面未要求，真实换版场景留待后续）；③子部分在新标准版本里消失时保留原版本（票面「不做」）；④`server/db/schema.ts:328`「自动组标准单」旧注释属专项清理欠账。
 - 2026-11-25 23:2x 实施交付（执行窗口 `sess_96be6d8d`，实施子代理 22:2x—23:1x；窗口独立验证后提交）：typecheck（类型检查）退出码 0；`npm run test` 17 个文件 302 项全过（基线 281，+2 文件 +21 项：服务层 13＋端到端 8）；真实库一族文件与真实存档前后核对不变。**路由先后窗口亲自复核成立**：窗口独立复跑端到端（真实生产构建）——`GET /api/checklists/standard/status` 200 且返回体恰为 `{publishedGroups:22, generated:0, pending:22}`、`POST /api/checklists/standard/sync` 200 返回 `{created:22, updated:0, unchanged:0}`，同文件 `/api/checklists/abc` → 400 证明参数段在生效、静态段优先（fetch 与 curl 在 HTTP（超文本传输协议）层等价，未另起常驻服务）。publish-service 两处导出式整理经窗口读差异逐字核对等价（`libraryComparedValues` 与 `criteriaRowsSignature` 原样抽出、`diffProvisions`/`criteriaSignature` 改为一行调用；`test/publish-diff-pdf.test.ts` 未改一字全过）。冻结实证：覆盖发布把判据整组删掉重建后，旧版本判据全文仍与 Python（基准脚本）基准逐条一致。窗口另核：`app/` 下「自动组」零命中（`server/db/schema.ts:328` 的旧注释属专项清理欠账，票面验收只要求 `app/`）。实施取舍五条（均属实现细节，未登延后账本）：①步骤条「自动组单」→「按子部分汇总分组」（验收零命中的第六处）；②`syncStandardChecklists` 加 `interruptTx` 测试注入点（循 `publishBatch` 同名先例，接口层不传）；③状态接口「已生成 M」取「有生效版本且比较未变」的划分口径（M＋K＝N）；④空态提示只在库里没有任何受控检查单时显示（筛选空走表格自带空态）；⑤覆盖发布测试夹具的标记回填（库正文已剥标记，追加回填才能做单字段变化用例）。浏览器冒烟未跑，八条断言清单记在实施报告、攒人工走查。
