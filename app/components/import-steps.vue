@@ -9,7 +9,7 @@ defineProps<{ step: number }>()
     <el-step title="① 受控导入" description="上传 Word 分册（.docx）" />
     <el-step title="② 解析预览" description="摘要与逐条核对" />
     <el-step title="③ 人工校核" description="对照原文修正、处置残余、确认" />
-    <el-step title="④ 发布入库" description="知悉残余后事务入库，自动组单" />
+    <el-step title="④ 发布入库" description="知悉残余后事务入库，按子部分汇总分组" />
   </el-steps>
 </template>
 

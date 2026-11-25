@@ -99,7 +99,7 @@ async function doPublish(overwrite = false) {
       summary.value = res.summary ?? null
       collision.value = null
       await loadPublish()
-      ElMessage.success(`发布完成：${res.summary?.itemsPublished} 条条款入库，已按子部分组单`)
+      ElMessage.success(`发布完成：${res.summary?.itemsPublished} 条条款入库，已按子部分汇总分组；标准检查单到「标准检查单」页生成`)
     }
   } catch (err) {
     ElMessage.error(reason(err))
@@ -250,13 +250,13 @@ const criterionCount = (m: BatchItemRow['provision']['maturity']) =>
             条款 <b>{{ summary.itemsPublished }}</b> 条入库（覆盖更新 {{ summary.overwritten }} 条）；
             成熟度判据 <b>{{ summary.criteriaRows }}</b> 行（{{ summary.criteriaItems }} 条条款带 [MA]（成熟度评估））；子部分 {{ summary.subsections }} 个。
           </p>
-          <p class="sub-label">组单结果（D1：按专业 + 子部分自动组标准检查单，共 {{ summary.checklistGroups.length }} 组）</p>
+          <p class="sub-label">按子部分汇总分组（共 {{ summary.checklistGroups.length }} 组；发布只汇总分组，受控的标准检查单到「标准检查单」页生成）</p>
           <el-table :data="summary.checklistGroups" border size="small" class="groups" max-height="320">
             <el-table-column prop="code" label="子部分" width="100" />
             <el-table-column prop="title" label="标题" />
             <el-table-column prop="count" label="条款数" width="90" />
           </el-table>
-          <p class="muted">发布结果可在侧栏「事项清单」与「标准检查单」页查询。</p>
+          <p class="muted">发布结果可在侧栏「事项清单」页查询；受控的标准检查单到「标准检查单」页生成。</p>
         </el-card>
 
         <!-- 已发布批次（重开页面）的发布信息 -->
@@ -269,8 +269,8 @@ const criterionCount = (m: BatchItemRow['provision']['maturity']) =>
 
         <!-- 发布表单 -->
         <el-card v-else shadow="never" class="pub-block">
-          <template #header><b>发布入库（事务写入：条款、判据、子部分、组单、批次状态，全成或全回滚）</b></template>
-          <p>将入库 <b>{{ pub.totalItems }}</b> 条条款到 {{ pub.batch.versionCode }}，发布后按专业与子部分自动组标准检查单（D1）。</p>
+          <template #header><b>发布入库（事务写入：条款、判据、子部分、批次状态，全成或全回滚）</b></template>
+          <p>将入库 <b>{{ pub.totalItems }}</b> 条条款到 {{ pub.batch.versionCode }}；发布只按专业与子部分汇总分组，标准检查单到「标准检查单」页生成。</p>
           <p class="muted">
             未识别残余 {{ pub.residualRows }} 行，均已人工处置：补录 {{ pub.residualAbsorbed }} 行、忽略 {{ pub.residualIgnored }} 行（处置记录随批次留痕）。
           </p>

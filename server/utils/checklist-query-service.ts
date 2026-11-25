@@ -1,0 +1,325 @@
+// 检查单读模型（M1（里程碑 1）工单 06 起，后面几张票共用）：列表、详情（含版本清单）、某版本的检查项。
+// 口径：
+// - 标准检查单的版本内容优先读该版本的生成事件快照（内容冻结，D23）——旧版本因此显示生成时的全部内容，
+//   取不到快照才回退现行条款；回退与快照的判别随行带出（frozen 标记）；
+// - 自定义项（internal 来源）读组成项的两个正文列与检查说明（工单 07 起使用，本票先具备读取能力）；
+// - 筛选（种类、专业、标准版本、关键词）本票只做这四种，字段形状一次定好，别的筛选等用到的票再加；
+// - 演示规模（单册 22 张）列表在内存里筛选排序分页，不为此建复合索引。
+import { and, asc, desc, eq, inArray } from 'drizzle-orm'
+import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
+import { useDb } from '../db'
+import { auditItem, checklist, checklistItem, checklistVersion, maturityCriteria } from '../db/schema'
+import { clampPage } from './import-service'
+import { loadGenerationSnapshot, type StandardItemContent } from './standard-checklist-service'
+import { libraryComparedValues } from './publish-service'
+
+type Dbx = BetterSQLite3Database<typeof import('../db/schema')>
+
+// ---------- 展示类型 ----------
+
+/** 版本适用范围（applicable_scope_json 的形状：标准检查单记标准版本、专业与子部分） */
+export interface ChecklistScope {
+  standardVersion?: string
+  disciplines?: string[]
+  subsection?: string
+}
+
+/** 检查单列表的一行：编号、名称、种类、检查单状态、最新修订号与状态、生效修订号、检查项数（生效版本的）、标准版本、专业码清单 */
+export interface ChecklistListRow {
+  id: number
+  code: string
+  name: string
+  kind: string
+  status: string
+  latestRevisionNo: number | null
+  latestRevisionStatus: string | null
+  effectiveRevisionNo: number | null
+  itemCount: number
+  standardVersion: string | null
+  disciplines: string[]
+}
+
+/** 版本清单的一行 */
+export interface ChecklistVersionSummary {
+  revisionNo: number
+  status: string
+  createdAt: string
+  effectiveAt: string | null
+  itemCount: number
+}
+
+/** 检查单详情：列表行的字段加版本清单（最新在前） */
+export interface ChecklistDetail extends ChecklistListRow {
+  autoGroupKey: string | null
+  createdAt: string
+  updatedAt: string
+  versions: ChecklistVersionSummary[]
+}
+
+/** 标准项的显示内容（签名口径九项的展开形状；冻结时来自快照，否则来自现行条款） */
+export interface ChecklistItemContentView {
+  textEn: string
+  textZh: string | null
+  nature: string
+  guidance: string | null
+  actions: string[]
+  markers: string[]
+  maturityDesired: string | null
+  maturitySuitability: string | null
+  criteria: { tierLevel: string; seq: string; text: string }[]
+}
+
+/** 某个版本的一个检查项 */
+export interface ChecklistVersionItemRow {
+  itemKey: string
+  sourceType: 'standard' | 'internal'
+  /** 标准项引用的条款编号（自定义项为空） */
+  code: string | null
+  /** 检查说明（工单 08 起可编辑，本票恒为空） */
+  checkInstruction: string | null
+  /** 是否为生成时的冻结内容（标准项取到该版本的生成事件快照时为真） */
+  frozen: boolean
+  /** 标准项内容（签名口径九项） */
+  content: ChecklistItemContentView | null
+  /** 自定义项的中文正文 */
+  requirementText: string | null
+  /** 自定义项的英文正文 */
+  requirementTextEn: string | null
+}
+
+/** 某个版本的检查项的返回形状：检查单与版本的头部信息＋检查项清单 */
+export interface ChecklistVersionItemsResult {
+  checklist: { id: number; code: string; name: string; kind: string; status: string }
+  version: ChecklistVersionSummary & { scope: ChecklistScope; frozen: boolean }
+  items: ChecklistVersionItemRow[]
+}
+
+/** 取某版本检查项的结果：查不到时区分检查单不存在与版本不存在（接口层据此给 404 的原因） */
+export type VersionItemsLookup =
+  | { ok: true; result: ChecklistVersionItemsResult }
+  | { ok: false; reason: 'checklist' | 'version' }
+
+// ---------- 内部工具 ----------
+
+/** 编号的自然顺序（ORG（组织）1.2 排在 1.10 之前，与条款库查询同一比较） */
+const byNaturalCode = (a: string, z: string) => a.localeCompare(z, undefined, { numeric: true })
+
+/** 一张检查单的版本行（最新在前） */
+const loadVersions = (db: Dbx, checklistId: number) =>
+  db.select().from(checklistVersion).where(eq(checklistVersion.checklistId, checklistId))
+    .orderBy(desc(checklistVersion.revisionNo)).all()
+
+/** 若干版本的全部组成项（按各版本内的顺序） */
+const loadVersionItemRows = (db: Dbx, versionIds: number[]) =>
+  versionIds.length
+    ? db.select().from(checklistItem).where(inArray(checklistItem.checklistVersionId, versionIds))
+        .orderBy(asc(checklistItem.sortOrder)).all()
+    : []
+
+/** 一张检查单的版本清单（最新在前），各带检查项数 */
+function versionSummaries(db: Dbx, checklistId: number): ChecklistVersionSummary[] {
+  const versions = loadVersions(db, checklistId)
+  const counts = new Map(versions.map((v) => [v.id, 0]))
+  for (const row of loadVersionItemRows(db, versions.map((v) => v.id)))
+    counts.set(row.checklistVersionId, (counts.get(row.checklistVersionId) ?? 0) + 1)
+  return versions.map((v) => ({
+    revisionNo: v.revisionNo,
+    status: v.status,
+    createdAt: v.createdAt,
+    effectiveAt: v.effectiveAt,
+    itemCount: counts.get(v.id) ?? 0,
+  }))
+}
+
+const parseScope = (json: string): ChecklistScope => {
+  try {
+    const parsed = JSON.parse(json) as ChecklistScope
+    return parsed && typeof parsed === 'object' ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
+/** 签名口径内容的展开（快照与现行条款两侧共用一个视图形状） */
+const viewOf = (c: StandardItemContent): ChecklistItemContentView => ({
+  textEn: c.compared['标准要求'] ?? '',
+  textZh: c.textZh,
+  nature: c.compared['性质'] ?? '',
+  guidance: c.compared['指导材料'] ?? null,
+  actions: c.actions,
+  markers: c.markers,
+  maturityDesired: c.compared['期望结果'] ?? null,
+  maturitySuitability: c.compared['适用性考虑'] ?? null,
+  criteria: c.criteria,
+})
+
+/** 现行条款侧的内容（回退路径用）：七个比较值与判据清单按同一口径从条款库行取 */
+function currentContentOf(row: typeof auditItem.$inferSelect, criteria: (typeof maturityCriteria.$inferSelect)[]): StandardItemContent {
+  return {
+    compared: libraryComparedValues(row),
+    textZh: row.textZh,
+    actions: JSON.parse(row.actionsJson) as string[],
+    markers: JSON.parse(row.markersJson) as string[],
+    criteria: criteria.map((c) => ({ tierLevel: c.tierLevel, seq: c.seq, text: c.text })),
+  }
+}
+
+// ---------- 列表 ----------
+
+/** 检查单列表的筛选：种类、专业、标准版本、关键词（编号或名称包含；其余筛选等用到的票再加） */
+export interface ChecklistListFilter {
+  kind?: string
+  discipline?: string
+  standardVersion?: string
+  q?: string
+}
+
+/** 检查单列表：每行带版本与状态汇总；按编号自然序排序后内存分页（演示规模单册 22 张） */
+export function listChecklists(filter: ChecklistListFilter, rawPage: unknown = 1, rawSize: unknown = 20)
+  : { total: number; items: ChecklistListRow[] } {
+  const db = useDb()
+  const rows = db.select().from(checklist)
+    .where(filter.kind ? eq(checklist.kind, filter.kind) : undefined)
+    .all()
+  const needle = filter.q?.trim().toLowerCase() ?? ''
+  const list: ChecklistListRow[] = []
+  for (const row of rows) {
+    const versions = loadVersions(db, row.id)
+    const latest = versions[0]
+    const effective = versions.find((v) => v.status === 'effective')
+    const scope = effective ? parseScope(effective.applicableScopeJson) : {}
+    const disciplines = scope.disciplines ?? []
+    if (filter.discipline && !disciplines.includes(filter.discipline)) continue
+    if (filter.standardVersion && (scope.standardVersion ?? '') !== filter.standardVersion) continue
+    if (needle && !`${row.code} ${row.name}`.toLowerCase().includes(needle)) continue
+    list.push({
+      id: row.id, code: row.code, name: row.name, kind: row.kind, status: row.status,
+      latestRevisionNo: latest?.revisionNo ?? null,
+      latestRevisionStatus: latest?.status ?? null,
+      effectiveRevisionNo: effective?.revisionNo ?? null,
+      itemCount: effective ? loadVersionItemRows(db, [effective.id]).length : 0,
+      standardVersion: scope.standardVersion ?? null,
+      disciplines,
+    })
+  }
+  list.sort((a, z) => byNaturalCode(a.code, z.code))
+  const { page, size } = clampPage(rawPage, rawSize)
+  const start = (page - 1) * size
+  return { total: list.length, items: list.slice(start, start + size) }
+}
+
+// ---------- 详情与版本清单 ----------
+
+/** 一张检查单的详情（含版本清单，最新在前）；不存在返回空 */
+export function getChecklistDetail(id: number): ChecklistDetail | null {
+  const db = useDb()
+  const [row] = db.select().from(checklist).where(eq(checklist.id, id)).limit(1).all()
+  if (!row) return null
+  const versions = loadVersions(db, row.id)
+  const latest = versions[0]
+  const effective = versions.find((v) => v.status === 'effective')
+  const scope = effective ? parseScope(effective.applicableScopeJson) : {}
+  const counts = new Map(versions.map((v) => [v.id, 0]))
+  for (const item of loadVersionItemRows(db, versions.map((v) => v.id)))
+    counts.set(item.checklistVersionId, (counts.get(item.checklistVersionId) ?? 0) + 1)
+  return {
+    id: row.id, code: row.code, name: row.name, kind: row.kind, status: row.status,
+    autoGroupKey: row.autoGroupKey,
+    createdAt: row.createdAt, updatedAt: row.updatedAt,
+    latestRevisionNo: latest?.revisionNo ?? null,
+    latestRevisionStatus: latest?.status ?? null,
+    effectiveRevisionNo: effective?.revisionNo ?? null,
+    itemCount: effective ? (counts.get(effective.id) ?? 0) : 0,
+    standardVersion: scope.standardVersion ?? null,
+    disciplines: scope.disciplines ?? [],
+    versions: versions.map((v) => ({
+      revisionNo: v.revisionNo,
+      status: v.status,
+      createdAt: v.createdAt,
+      effectiveAt: v.effectiveAt,
+      itemCount: counts.get(v.id) ?? 0,
+    })),
+  }
+}
+
+/** 一张检查单的版本清单（最新在前）；检查单不存在返回空 */
+export function listChecklistVersions(checklistId: number): ChecklistVersionSummary[] | null {
+  const db = useDb()
+  const [row] = db.select().from(checklist).where(eq(checklist.id, checklistId)).limit(1).all()
+  if (!row) return null
+  return versionSummaries(db, checklistId)
+}
+
+// ---------- 某版本的检查项 ----------
+
+/** 取某个版本的检查项：标准项先找该版本的内容快照（生成事件），找得到用快照并标记「冻结内容」，
+ *  找不到（或某项不在快照里）回退现行条款；自定义项读正文列。检查单或版本不存在时返回原因 */
+export function getChecklistVersionItems(checklistId: number, revisionNo: number): VersionItemsLookup {
+  const db = useDb()
+  const [row] = db.select().from(checklist).where(eq(checklist.id, checklistId)).limit(1).all()
+  if (!row) return { ok: false, reason: 'checklist' }
+  const version = loadVersions(db, checklistId).find((v) => v.revisionNo === revisionNo)
+  if (!version) return { ok: false, reason: 'version' }
+  const composition = loadVersionItemRows(db, [version.id])
+
+  // 标准检查单：该版本的生成事件快照（内容冻结的出处）
+  const snapshot = row.kind === 'standard' ? loadGenerationSnapshot(db, checklistId, revisionNo) : null
+  const snapByKey = new Map((snapshot?.items ?? []).map((s) => [s.itemKey, s]))
+
+  // 回退路径的现行条款内容按需取（只在有取不到快照的标准项时查一次库）
+  const fallbackIds = composition.filter((c) => c.sourceType === 'standard' && c.standardItemId !== null && !snapByKey.has(c.itemKey))
+    .map((c) => c.standardItemId!)
+  const libRows = fallbackIds.length
+    ? db.select().from(auditItem).where(inArray(auditItem.id, fallbackIds)).all()
+    : []
+  const libById = new Map(libRows.map((r) => [r.id, r]))
+  const libCriteria = libRows.length
+    ? db.select().from(maturityCriteria).where(and(
+        inArray(maturityCriteria.itemCode, libRows.map((r) => r.code)),
+        inArray(maturityCriteria.versionCode, [...new Set(libRows.map((r) => r.versionCode))]),
+      )).all()
+    : []
+
+  const items: ChecklistVersionItemRow[] = composition.map((c) => {
+    if (c.sourceType === 'internal') {
+      return {
+        itemKey: c.itemKey, sourceType: 'internal', code: null,
+        checkInstruction: c.checkInstruction, frozen: false, content: null,
+        requirementText: c.requirementText, requirementTextEn: c.requirementTextEn,
+      }
+    }
+    const snap = snapByKey.get(c.itemKey)
+    if (snap) {
+      return {
+        itemKey: c.itemKey, sourceType: 'standard', code: snap.code,
+        checkInstruction: c.checkInstruction, frozen: true, content: viewOf(snap.content),
+        requirementText: null, requirementTextEn: null,
+      }
+    }
+    const lib = c.standardItemId !== null ? libById.get(c.standardItemId) : undefined
+    return {
+      itemKey: c.itemKey, sourceType: 'standard', code: lib?.code ?? null,
+      checkInstruction: c.checkInstruction, frozen: false,
+      content: lib
+        ? viewOf(currentContentOf(lib, libCriteria.filter((k) => k.itemCode === lib.code && k.versionCode === lib.versionCode)))
+        : null,
+      requirementText: null, requirementTextEn: null,
+    }
+  })
+  return {
+    ok: true,
+    result: {
+      checklist: { id: row.id, code: row.code, name: row.name, kind: row.kind, status: row.status },
+      version: {
+        revisionNo: version.revisionNo,
+        status: version.status,
+        createdAt: version.createdAt,
+        effectiveAt: version.effectiveAt,
+        itemCount: items.length,
+        scope: parseScope(version.applicableScopeJson),
+        frozen: snapshot !== null,
+      },
+      items,
+    },
+  }
+}

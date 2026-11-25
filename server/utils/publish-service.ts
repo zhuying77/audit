@@ -3,7 +3,8 @@
 // - 入库取「当前值」（人工修正优先，解析原值只留痕不动）；
 // - (条款号, 版本) 唯一键拦截重复发布：先出差异报告，人工明确选择「覆盖」才更新现行条款，绝不静默覆盖（ITEM-07/08）；
 // - 事务写入条款+判据+子部分+版本+批次状态，全成或全回滚（不留半成品）；
-// - 组单（D1）：标准检查单按「专业+子部分」从已发布条款派生，不另建表（设计文档 §6）。
+// - 按子部分汇总分组（D1 口径）：发布摘要只呈现分组结果；受控的标准检查单到「标准检查单」页显式生成
+//   （M1（里程碑 1）工单 06、规格待用户裁定 D12/D14），发布事务不写检查单。
 import { and, asc, eq } from 'drizzle-orm'
 import { useDb } from '../db'
 import {
@@ -76,10 +77,27 @@ const COMPARED: { label: string; of: (p: Provision) => string | null }[] = [
 type LibraryRow = typeof auditItem.$inferSelect
 type CriteriaRow = typeof maturityCriteria.$inferSelect
 
-/** 判据签名：档名+序号+文本排序后拼接，比较用（行的增删改都算变化） */
+/** 条款库行的七个比较值（逐字段比较口径在条款库这一侧的取值；标签键与 COMPARED 的 label 一一对应）。
+ *  导出供标准检查单的内容签名复用（M1（里程碑 1）工单 06）：发布链的差异报告与检查单换版判断用同一口径，
+ *  不另抄一份——发布链自己的比较清单吃的是批次侧数据，直接拿来比不了条款库行 */
+export function libraryComparedValues(lib: LibraryRow): Record<string, string | null> {
+  return {
+    标准要求: lib.textEn, 性质: lib.nature, 指导材料: lib.guidance,
+    审计行动: (JSON.parse(lib.actionsJson) as string[]).join('\n') || null,
+    条款标记: (JSON.parse(lib.markersJson) as string[]).join(' ') || null,
+    期望结果: lib.maturityDesired, 适用性考虑: lib.maturitySuitability,
+  }
+}
+
+/** 判据清单拼签名（纯函数，输入判据清单输出签名）：档名+序号+文本排序后拼接，比较用（行的增删改都算变化）。
+ *  导出供标准检查单的内容签名复用（M1（里程碑 1）工单 06）——两侧清单各算一次签名再比 */
+export function criteriaRowsSignature(entries: readonly { tierLevel: string; seq: string; text: string }[]): string {
+  return entries.map((r) => `${r.tierLevel}|${r.seq}|${r.text}`).sort().join('\u0000')
+}
+
+/** 判据签名：先按条款编号筛出该条款的判据行，再拼签名 */
 function criteriaSignature(rows: CriteriaRow[], itemCode: string): string {
-  return rows.filter((r) => r.itemCode === itemCode)
-    .map((r) => `${r.tierLevel}|${r.seq}|${r.text}`).sort().join('\u0000')
+  return criteriaRowsSignature(rows.filter((r) => r.itemCode === itemCode))
 }
 
 function diffProvisions(batchItems: BatchItem[], library: LibraryRow[], criteria: CriteriaRow[], versionCode: string, disciplineCode: string): DiffReport {
@@ -92,12 +110,7 @@ function diffProvisions(batchItems: BatchItem[], library: LibraryRow[], criteria
     const lib = libByCode.get(item.code)
     if (!lib) { added.push(item.code); continue }
     const changed: DiffFieldChange[] = []
-    const libValues: Record<string, string | null> = {
-      标准要求: lib.textEn, 性质: lib.nature, 指导材料: lib.guidance,
-      审计行动: (JSON.parse(lib.actionsJson) as string[]).join('\n') || null,
-      条款标记: (JSON.parse(lib.markersJson) as string[]).join(' ') || null,
-      期望结果: lib.maturityDesired, 适用性考虑: lib.maturitySuitability,
-    }
+    const libValues = libraryComparedValues(lib)
     for (const { label, of } of COMPARED) {
       const now = of(item.provision)
       const was = libValues[label] ?? null
@@ -209,7 +222,7 @@ export interface PublishSummary {
   criteriaItems: number
   criteriaRows: number
   subsections: number
-  /** 组单结果（D1）：按子部分聚合的只读标准检查单，条款库页/标准检查单页消费 */
+  /** 按子部分汇总分组（D1 口径）：发布结果呈现用；受控的标准检查单到「标准检查单」页生成（M1（里程碑 1）工单 06，D12/D14） */
   checklistGroups: { code: string; title: string; count: number }[]
 }
 
@@ -347,7 +360,8 @@ export function publishBatch(batchId: number, opts: { residualAcknowledged?: boo
       publishResidualAck: preview && preview.residualRows > 0 ? !!opts.residualAcknowledged : null,
     }).where(eq(importBatch.id, batchId)).run()
 
-    // 组单（D1）：按子部分聚合（派生自本次入库的条款）
+    // 按子部分汇总分组（派生自本次入库的条款）：只在摘要里呈现，不写检查单表——
+    // 受控的标准检查单由生成服务落库（M1（里程碑 1）工单 06）
     const bySub = new Map<string, { title: string; count: number }>()
     for (const item of items) {
       const cur = bySub.get(item.subsectionCode)

@@ -9,6 +9,11 @@ export function badRequest(message: string): H3Error {
   return createError({ statusCode: 400, statusMessage: 'Bad Request', message })
 }
 
+/** 资源不存在（404）：M1（里程碑 1）工单 06 起检查单的读接口共用；原因放响应体 message */
+export function notFound(message: string): H3Error {
+  return createError({ statusCode: 404, statusMessage: 'Not Found', message })
+}
+
 /** 认出「库里没有这张表」并给出给用户看的原因；别的情况返回空 */
 export function missingTableReason(error: unknown): string | null {
   const message = error instanceof Error ? error.message : ''
