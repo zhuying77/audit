@@ -124,7 +124,7 @@ afterAll(() => {
   expect(REAL_DB_FILES.map(fileStamp)).toEqual(realDbBefore)
 })
 
-describe('演示登录（M0 工单 03）', () => {
+describe('演示登录（M0（里程碑 0）工单 03）', () => {
   it('未登录：当前用户接口正常回答「空用户」（200，不是报错也不是跳转）；账号清单列出种子账号（演示管理员加 22 名审计员，各带姓名与岗位）', async () => {
     clearSession()
     const res = await apiRequest('/api/auth/me')
@@ -233,7 +233,7 @@ describe('演示登录（M0 工单 03）', () => {
     expect([...user.disciplines].sort((a, b) => a.code.localeCompare(b.code))).toEqual([
       { code: 'GRH', name: '地面保障', validUntil: '2027-12-31' }, { code: 'ORG', name: '组织与管理', validUntil: '2027-12-31' },
     ])
-    // M1 工单 02：会话用户带角色与权限——审计员绑「审计员」，只持有自制检查单的编制权
+    // M1（里程碑 1）工单 02：会话用户带角色与权限——审计员绑「审计员」，只持有自制检查单的编制权
     expect(user.roles).toEqual(['auditor'])
     expect(user.permissions).toEqual(['checklist.custom.write'])
     expect(user).not.toHaveProperty('status')
@@ -251,7 +251,7 @@ describe('演示登录（M0 工单 03）', () => {
     expect(currentSession()).toBe('zhangzhiming')
   })
 
-  it('演示管理员的角色与权限（M1 工单 02）：绑三个角色、并集持有全部八个权限码；「当前用户」接口返回同一份', async () => {
+  it('演示管理员的角色与权限（M1（里程碑 1）工单 02）：绑三个角色、并集持有全部八个权限码；「当前用户」接口返回同一份', async () => {
     clearSession()
     const admin = (await (await postJson('/api/auth/login', { account: DEMO_ADMIN })).json()) as SessionUser
     // 三个角色按绑定写入顺序；八个权限码 = qa_manager（6 个）∪ approver（1 个）∪ sys_admin（1 个），恰好全表
@@ -394,7 +394,7 @@ describe('演示登录（M0 工单 03）', () => {
   })
 })
 
-describe('审计员名册（M0 工单 03；M1 工单 04 起按角色取数）', () => {
+describe('审计员名册（M0（里程碑 0）工单 03；M1（里程碑 1）工单 04 起按角色取数）', () => {
   it('组织树：公司根节点下挂八个计划实证单位，层级与编码齐全', async () => {
     const items = await tree()
     expect(items).toHaveLength(1)
@@ -497,7 +497,7 @@ describe('审计员名册（M0 工单 03；M1 工单 04 起按角色取数）', 
     expect(namesOf(await auditorsOf('discipline=SEC'))).toEqual(['郭华'])
   })
 
-  it('名册口径（M1 工单 04）：入册看「审计员」角色绑定，不看授权——删光某人的授权他仍在册；给演示管理员一条授权他也不入册（他没有这个绑定）', async () => {
+  it('名册口径（M1（里程碑 1）工单 04）：入册看「审计员」角色绑定，不看授权——删光某人的授权他仍在册；给演示管理员一条授权他也不入册（他没有这个绑定）', async () => {
     const userIdOf = (account: string) => sql`(select id from app_user where account = ${account})`
     const grantsOf = (account: string) =>
       testDb.select().from(auditorAuthorization).where(eq(auditorAuthorization.userId, userIdOf(account))).all()
@@ -528,7 +528,7 @@ describe('审计员名册（M0 工单 03；M1 工单 04 起按角色取数）', 
     expect((await auditorsOf()).reduce((n, r) => n + r.authorizations.length, 0)).toBe(27)
   })
 
-  it('入册看在用且当天有效的绑定（M1 工单 04）：解除审计员绑定就不在册；绑定到期也不在册、截止日当天仍在册、还没生效也不在册（服务层传固定「今天」）', async () => {
+  it('入册看在用且当天有效的绑定（M1（里程碑 1）工单 04）：解除审计员绑定就不在册；绑定到期也不在册、截止日当天仍在册、还没生效也不在册（服务层传固定「今天」）', async () => {
     // 郭华的审计员绑定按（账号, 角色编码）定位；先验证基线在册
     expect(namesOf(await auditorsOf())).toContain('郭华')
     const setBindingStatus = (status: string) =>
@@ -567,7 +567,7 @@ describe('审计员名册（M0 工单 03；M1 工单 04 起按角色取数）', 
     expect(namesOf(await auditorsOf())).toContain('郭华')
   })
 
-  it('库里没有任何在用的角色绑定时（M1 工单 04）：名册接口返回空清单并带可读提示 notice；绑定恢复后名册照常、提示消失', async () => {
+  it('库里没有任何在用的角色绑定时（M1（里程碑 1）工单 04）：名册接口返回空清单并带可读提示 notice；绑定恢复后名册照常、提示消失', async () => {
     const backup = testDb.select().from(userRole).all()
     expect(backup.length).toBeGreaterThanOrEqual(ROSTER.length) // 22 名审计员各一条，演示管理员另有三条
     testDb.run(sql`delete from user_role`)
@@ -589,7 +589,7 @@ describe('审计员名册（M0 工单 03；M1 工单 04 起按角色取数）', 
     expect(cabin.notice).toBeUndefined()
   })
 
-  it('按专业筛选只算当天仍在有效期内的授权（M1 工单 04）：到期改到过去或生效日改到未来都筛不到他；名册本身与授权的如实展示不受影响', async () => {
+  it('按专业筛选只算当天仍在有效期内的授权（M1（里程碑 1）工单 04）：到期改到过去或生效日改到未来都筛不到他；名册本身与授权的如实展示不受影响', async () => {
     // 郭华只有安保一个专业：把这条授权的有效期改掉
     const setValidity = (validFrom: string, validUntil: string) =>
       testDb.run(sql`update auditor_authorization set valid_from = ${validFrom}, valid_until = ${validUntil}
@@ -636,7 +636,7 @@ describe('审计员名册（M0 工单 03；M1 工单 04 起按角色取数）', 
   })
 })
 
-describe('配置版本（M0 工单 03）', () => {
+describe('配置版本（M0（里程碑 0）工单 03）', () => {
   it('八个编码各一个版本，都是当前生效（修订号 1）；录入人与录入时间照种子；取值已解析成对象', async () => {
     const items = await settings()
     expect(items).toHaveLength(8)
@@ -695,7 +695,7 @@ describe('配置版本（M0 工单 03）', () => {
   })
 })
 
-describe('库还没有迁移时（M0 工单 03）', () => {
+describe('库还没有迁移时（M0（里程碑 0）工单 03）', () => {
   const MISSING = (table: string) => `数据库里没有数据表「${table}」：这个库可能还没有执行迁移，或者连接的不是预期的库`
 
   it('报错的统一出口：400 带上原因；只把「库里没有这张表」译成可读原因，别的错误原样抛出', () => {

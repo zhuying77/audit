@@ -1,4 +1,4 @@
-// 权限判定（M1 工单 02「按人授权」）：八个权限码与中文名在这里定义一处；种子按同一矩阵把权限写进角色
+// 权限判定（M1（里程碑 1）工单 02「按人授权」）：八个权限码与中文名在这里定义一处；种子按同一矩阵把权限写进角色
 // （server/db/seed.ts 的 SEED_ROLES），规格的矩阵见 .scratch/checklist-m1/spec.md「按人授权」。
 // 判定口径（规格同节）：只认「在用的绑定＋当天在有效期内＋角色在用」——绑定已撤销、不在有效期内（生效日与截止日
 // 当天都算在内）、角色已停用，都不计入；绑定上的数据范围与专业授权不参与判断（规格待用户裁定 D7，2026-11-25 裁定同意）。
@@ -43,7 +43,7 @@ export interface EffectivePermissions {
 }
 
 /** 库里在用（status=active）的角色绑定总数，全部用户合计——为零时受控接口要在原因里提示重跑种子：
- *  权限拒绝的 403 原因追加一句（requirePermission），名册接口在空清单上带可读提示 notice（M1 工单 04）。
+ *  权限拒绝的 403 原因追加一句（requirePermission），名册接口在空清单上带可读提示 notice（M1（里程碑 1）工单 04）。
  *  不限用户、不限有效期与角色状态，只数「在用」的绑定行 */
 export function activeBindingCount(db: Db): number {
   return db.select({ n: sql<number>`count(*)` }).from(userRole).where(eq(userRole.status, 'active')).get()?.n ?? 0
