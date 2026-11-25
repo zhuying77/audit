@@ -632,8 +632,8 @@ const attachSummary = (entry: PlanEntryView) => {
         发布：<template v-if="detail.publishedAt">{{ formatChinaTime(detail.publishedAt) }}（整批快照已冻结）</template><template v-else>未发布</template>
       </p>
 
-      <!-- 引用有新版本提示条（只有草稿与退回批次提示；已发布批次不提示、不更新） -->
-      <el-alert v-if="canEditEntries && staleRows.length" type="warning" :closable="false" class="stale-banner">
+      <!-- 引用有新版本提示条（只有草稿批次提示与更新——服务端 refreshReferences 只认草稿，R10 收紧对齐） -->
+      <el-alert v-if="detail !== null && detail.status === 'draft' && canWrite && staleRows.length" type="warning" :closable="false" class="stale-banner">
         <template #title>
           有 {{ staleRows.length }} 张引用的检查单发布了更新的生效版本（编制中提示，ITEM-16）：
           {{ staleRows.map((r) => `${r.checklistCode}（预挂第 ${r.pinnedRevisionNo} 版 → 现生效第 ${r.currentRevisionNo} 版）`).join('；') }}

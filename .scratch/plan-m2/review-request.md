@@ -10,6 +10,6 @@
 
 ## 已知事项（供核对，不是结论）
 
-1. typecheck（类型检查）退出码 0，但有两条 Nuxt 自动导入重名 WARN（`publishBatch` 与 `BatchDetail`——`plan-service` 与既有 `publish-service`/`import-service` 撞名）：实施者称路由均显式导入、dev 冒烟无碍；请核自动导入路径上是否有误用风险。
+1. typecheck（类型检查）退出码 0，但有两条 Nuxt 自动导入重名 WARN（警告）（`publishBatch` 与 `BatchDetail`——`plan-service` 与既有 `publish-service`/`import-service` 撞名）：实施者称路由均显式导入、dev 冒烟无碍；请核自动导入路径上是否有误用风险。
 2. 实施者取舍（已记两票 Comments，共 16 条）里值得抽核的三条：①**批次退回状态可编辑**（收紧点只在 `EDITABLE_BATCH_STATUSES`）；②预演「缺项」口径＝单位有其他专业的实施记录但本批未安排（规格未定义）；③`published_scope_json` 落为单条目快照对象（与整批快照同构）。
 3. 端到端对「引用更新」的构造走了标准导入覆盖发布路径（直改测试库＋再 sync）——服务层另有自制检查单路径的双保险。

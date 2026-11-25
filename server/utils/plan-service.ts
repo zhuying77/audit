@@ -704,7 +704,7 @@ function normalizePlanChecklists(db: Dbx, raw: unknown): {
       checklistRows.push({
         checklistId: id,
         checklistVersionId: effective.id,
-        // 预挂行插入时把 original_selection_json 写为当时的选择（该列非空且无默认；发布时由 publishBatch 定格）
+        // 预挂行插入时把 original_selection_json 写为当时的选择（该列非空且无默认；发布时由 publishPlanBatch 定格）
         originalSelection: {
           kind: 'checklist', checklistId: id, checklistCode: cl.code, checklistName: cl.name,
           checklistVersionId: effective.id, checklistVersionRevisionNo: effective.revisionNo,
@@ -855,7 +855,7 @@ export function upsertEntry(db: Dbx, actor: PlanActor, input: UpsertEntryInput, 
 /**
  * 整组替换条目的预挂行（工单 01 做法 4 的 setPlanChecklists，预挂抽屉的保存落点）：事务内删旧插新，
  * 检查单行钉当前生效版本、模板行须已发布修订、同一条目同一检查单只挂一次（服务层先给可读原因）；
- * original_selection_json 写为当时的选择（发布时由 publishBatch 定格）。只有草稿条目可改且所属批次可编辑；
+ * original_selection_json 写为当时的选择（发布时由 publishPlanBatch 定格）。只有草稿条目可改且所属批次可编辑；
  * 记一条 saved 业务事件（快照写行数）。
  */
 export function setPlanChecklists(db: Dbx, actor: PlanActor, entryId: number, raw: unknown, now: string): { entryId: number; planChecklistCount: number } {
@@ -1377,7 +1377,7 @@ export function listStaleReferences(db: Dbx, batchId: number): StaleReferenceRow
 /**
  * 一键全部更新到最新生效版本（工单 02 验收第 7 条）：只对草稿批次生效（退回批次的重提按提交时的快照走，
  * 更新入口只开给草稿——演示口径，记录在工单 Comments）；original_selection_json 不在这里覆盖
- * （它是预挂的当时选择；发布时由 publishBatch 定格为发布时选择）。记一条 references_refreshed 事件（快照写更新明细）。
+ * （它是预挂的当时选择；发布时由 publishPlanBatch 定格为发布时选择）。记一条 references_refreshed 事件（快照写更新明细）。
  */
 export function refreshReferences(db: Dbx, actor: PlanActor, batchId: number, now: string): { updatedCount: number; rows: StaleReferenceRow[] } {
   return db.transaction((tx) => {
@@ -1390,7 +1390,7 @@ export function refreshReferences(db: Dbx, actor: PlanActor, batchId: number, no
     const updatedRows: StaleReferenceRow[] = []
     for (const row of before) {
       // 按旧版本条件更新（防并发下重复更新）；预挂的 original_selection_json 不覆盖——它是预挂的当时选择，
-      // 发布时由 publishBatch 定格为发布时选择
+      // 发布时由 publishPlanBatch 定格为发布时选择
       const updated = d.update(planChecklist)
         .set({ checklistVersionId: row.currentVersionId })
         .where(and(eq(planChecklist.id, row.planChecklistId), eq(planChecklist.checklistVersionId, row.pinnedVersionId)))

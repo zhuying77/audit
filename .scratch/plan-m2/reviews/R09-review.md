@@ -6,7 +6,7 @@
 
 **硬违规**
 - 撞名（已实核）：`plan-service.ts` 的 `publishBatch`（:1152）、`BatchDetail`（:506）与既有 `publish-service.ts`（:241）、`import-service.ts`（:178）同名，Nitro（Nuxt 服务端引擎）自动注入表歧义互蔽。17 个路由逐一核实全部显式 import（页面、端到端亦然），当前无误用，属潜伏风险——建议改名 `publishPlanBatch`/`PlanBatchDetail`（M1（里程碑 1，检查单）先例：分名）。
-- 缩写括注漏注：`plan-derivation.ts:8/38/89`（SP（专项审计）、FA（全面审计）、AO（航站外委审计）/AI（驻站机构审计）裸用）；`plan-service.ts:245` 用户可见 400 文案「FA 全面审计…」未加括号；`plan-service.test.ts:3/221/229`（PB（计划批次）/PE（计划条目）/AP（审计项目）、FO 裸用）；工单 01 冒烟第 9 条「PID」。`annual.vue` 文案核过无漏。
+- 缩写括注漏注：`plan-derivation.ts:8/38/89`（SP（专项审计）、FA（全面审计）、AO（航站外委审计）/AI（驻站机构审计）裸用）；`plan-service.ts:245` 用户可见 400 文案「FA 全面审计…」未加括号；`plan-service.test.ts:3/221/229`（PB（计划批次）/PE（计划条目）/AP（审计项目）、FO（问题编号种类）裸用）；工单 01 冒烟第 9 条「PID」。`annual.vue` 文案核过无漏。
 
 **判断题（Fowler（福勒）坏味道）**
 - Duplicated Code（重复代码）：`reviewBatch` 与 `reviewSpecialEntry` 的决定校验＋待办办结＋事件尾部重复（:1071/:1289）；`publishPlanBatch` 逐行逐字段单查与同文件 `:524` 的 inArray（批量取值）两法并存；中国时区换算三处并行（`numbering-service.ts:20-32`、`plan-derivation.ts:65`、`shared/utils/china-date.ts`）。
