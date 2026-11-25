@@ -6,6 +6,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import type { SessionUser } from '~~/server/utils/session'
+import type { PermissionCode } from '~~/server/utils/permission-service'
 
 export const useAuthStore = defineStore('auth', () => {
   /** 当前用户；没登录（或确认不了登录状态）为空 */
@@ -37,8 +38,9 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   /** 当前用户是否持有某权限码（M1 工单 02）：页面据此显示或隐藏受控入口；服务端校验不依赖链接是否显示。
-   *  权限码的口径在 server/utils/permission-service.ts 的 PERMISSIONS（八个） */
-  function can(code: string): boolean {
+   *  权限码的口径在 server/utils/permission-service.ts 的 PERMISSIONS（八个）——参数收成 PermissionCode
+   *  联合类型（R08 规范轴建议 3），页面写错权限码类型检查会拦 */
+  function can(code: PermissionCode): boolean {
     return user.value?.permissions.includes(code) ?? false
   }
 

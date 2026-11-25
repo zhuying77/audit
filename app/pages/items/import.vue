@@ -6,14 +6,11 @@ import type { DiffReport, PublishOutcome, PublishPreview, PublishSummary } from 
 import type { PdfCheckReport } from '~~/server/utils/pdf-check-service'
 import { confidenceTag, fmtTime, markerLabel, natureLabel, natureTag, reviewStatusTag } from '~/utils/standard-labels'
 import { errorReason } from '~/utils/error-reason'
-import { useAuthStore } from '~/stores/auth'
 
 const route = useRoute()
 useHead({ title: '标准导入' })
-const auth = useAuthStore()
-/** 批次原件下载的按人授权（M1 工单 02）：链接只对持有 standard.archive.download 权限的人显示；
- *  服务端校验不依赖链接是否显示 */
-const canDownloadArchive = computed(() => auth.can('standard.archive.download'))
+/** 批次原件下载的按人授权（M1 工单 02）：两页共用一份，见 app/composables/archive-download-permission.ts */
+const { canDownloadArchive, hint: archiveHint } = useArchiveDownloadPermission()
 const step = ref<1 | 2 | 4>(1)
 const uploading = ref(false)
 const batchId = ref<number | null>(null)
@@ -403,7 +400,7 @@ const criterionCount = (m: BatchItemRow['provision']['maturity']) =>
         原件存档在位。
         <!-- M1 工单 02：下载按人授权——链接只对持有「下载标准导入批次原件」权限的人显示，没有权限的看到一句说明 -->
         <a v-if="canDownloadArchive" :href="`/api/import/batches/${detail.batch.id}/archive`" download>下载批次原件</a>
-        <span v-else>下载批次原件需质量审计管理人员权限。</span>
+        <span v-else>{{ archiveHint }}</span>
       </p>
 
       <div class="toolbar">
