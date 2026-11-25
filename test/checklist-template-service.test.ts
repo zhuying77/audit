@@ -1,6 +1,6 @@
 // 检查单模板服务的服务层测试（原 M1（里程碑 1，检查单）工单 10、11，按 process-001 移入 M2（里程碑 2，计划与执行）首单元）。
 // 覆盖票面验收里服务层能验的各条：
-// - 三种来源新建（空白 / 从自制检查单另存 / 复制另一张模板）：编号 TP-三位序号、修订号 1、草稿、种类 custom_standard、
+// - 三种来源新建（空白 / 从自制检查单另存 / 复制另一张模板）：编号 TP（模板）-三位序号、修订号 1、草稿、种类 custom_standard、
 //   检查项（键、顺序、检查说明）照搬、适用范围取自来源；
 // - 编辑草稿（校验与自制检查单相同）；已发布、历史、停用的修订不可编辑（TemplateRejected）；
 // - 「编辑已发布模板」＝同一编码下新建草稿修订（修订号加一），原发布修订保持已发布；已有草稿修订时拒绝；
@@ -95,7 +95,7 @@ const libItemId = (code: string) => {
 
 let sourceChecklistId = 0
 let sourceStdItemId = 0
-/** 第一个模板的期望编号（数据准备后的第一个空号，TP-001） */
+/** 第一个模板的期望编号（数据准备后的第一个空号，TP（模板）-001） */
 let firstTemplateCode = 'TP-001'
 
 beforeAll(async () => {
@@ -140,7 +140,7 @@ const checklistEvents = (checklistId: number) =>
 // ———————————————— 用例（顺序敏感） ————————————————
 
 describe('工单 10：新建的三种来源', () => {
-  it('空白新建：编号 TP-三位序号、修订号 1、草稿、种类 custom_standard；适用范围为空', () => {
+  it('空白新建：编号 TP（模板）-三位序号、修订号 1、草稿、种类 custom_standard；适用范围为空', () => {
     const created = createTemplate(db, ACTOR, { name: '空白模板' }, NOW)
     expect(created.code).toBe(firstTemplateCode)
     expect(created.revisionNo).toBe(1)
@@ -166,7 +166,7 @@ describe('工单 10：新建的三种来源', () => {
       ['C:1', 'CUS-1', null],
     ])
     expect(detail.scope).toEqual({ standardVersionCode: 'Ed18R1', disciplineCodes: ['ORG'] })
-    // 快照写来源：自制检查单的编号与版本（来源单是数据准备里新建的第一张，编号 CK-年-001）
+    // 快照写来源：自制检查单的编号与版本（来源单是数据准备里新建的第一张，编号 CK（检查单）-年-001）
     const [sourceRow] = db.select().from(checklist).where(eq(checklist.id, sourceChecklistId)).limit(1).all()
     expect(JSON.parse(templateEvents(created.templateId)[0]!.contentSnapshotJson!))
       .toMatchObject({ source: { kind: 'checklist', code: sourceRow!.code, revisionNo: 1 } })

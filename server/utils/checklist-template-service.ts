@@ -13,7 +13,7 @@
 //   模板自身不另记；模板自身的新建、保存、发布、停用记在模板上（对象类型 checklist_template）；
 // - 权限在接口层判（新建、编辑、发布、停用、导入导出需 checklist.template.manage；生成检查单需 checklist.custom.write）。
 // 报错映射走共用函数 domainResult：被拒绝 400（TemplateRejected）、找不到 404（TemplateNotFound），原因放响应体 message。
-import { and, asc, desc, eq, inArray, like } from 'drizzle-orm'
+import { and, asc, eq, inArray, like } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import {
   appUser, auditItem, businessEvent, checklist, checklistItem, checklistTemplate, checklistVersion,
@@ -133,19 +133,21 @@ export function nextTemplateCode(db: Dbx): string {
   return `TP-${String(maxSeq + 1).padStart(3, '0')}`
 }
 
-/** 记一条挂在模板修订上的业务事件（对象类型 checklist_template；快照按动作给） */
+/** 记一条业务事件（默认挂在模板修订上、对象类型 checklist_template；objectType 传 checklist 时挂在生成的检查单上——instantiate 的唯一一条事件） */
 function recordTemplateEvent(db: Dbx, event: {
-  templateId: number
+  /** 事件挂靠对象的标识 */
+  objectId: number
   action: string
   revisionNo: number
   actor: ChecklistActor
   now: string
   snapshot?: unknown
   comment?: string | null
+  objectType?: 'checklist_template' | 'checklist'
 }): void {
   db.insert(businessEvent).values({
-    objectType: 'checklist_template',
-    objectId: event.templateId,
+    objectType: event.objectType ?? 'checklist_template',
+    objectId: event.objectId,
     action: event.action,
     contentRevision: event.revisionNo,
     actorId: event.actor.id,
@@ -296,7 +298,7 @@ export function createTemplate(db: Dbx, actor: ChecklistActor, input: CreateTemp
     const templateId = created!.id
 
     recordTemplateEvent(d, {
-      templateId,
+      objectId: templateId,
       action: 'created',
       revisionNo,
       actor,
@@ -338,7 +340,7 @@ export function saveTemplateDraft(db: Dbx, actor: ChecklistActor, templateId: nu
     }).where(eq(checklistTemplate.id, templateId)).run()
 
     recordTemplateEvent(d, {
-      templateId, action: 'saved', revisionNo: row.revisionNo, actor, now,
+      objectId: templateId, action: 'saved', revisionNo: row.revisionNo, actor, now,
       snapshot: { itemCount: items.length },
     })
     return { templateId, code: row.code, revisionNo: row.revisionNo, itemCount: items.length }
@@ -377,7 +379,7 @@ export function publishTemplate(db: Dbx, actor: ChecklistActor, templateId: numb
     if (promoted.changes === 0) reject('模板状态已变化，请刷新后重试')
 
     recordTemplateEvent(d, {
-      templateId, action: 'published', revisionNo: row.revisionNo, actor, now,
+      objectId: templateId, action: 'published', revisionNo: row.revisionNo, actor, now,
       snapshot: { itemCount: parseContent(row.contentJson).items.length, replacedRevisionNo: previous?.revisionNo ?? null },
     })
     return { templateId, code: row.code, revisionNo: row.revisionNo, status: 'published' as const }
@@ -413,7 +415,7 @@ export function disableTemplate(db: Dbx, actor: ChecklistActor, templateId: numb
     }
     for (const revision of affected) {
       recordTemplateEvent(d, {
-        templateId: revision.id,
+        objectId: revision.id,
         action: 'disabled',
         revisionNo: revision.revisionNo,
         actor,
@@ -451,7 +453,7 @@ export function instantiateTemplate(db: Dbx, actor: ChecklistActor, templateId: 
       reject(`${row.code} 第 ${row.revisionNo} 修订不是已发布修订（当前是「${row.status}」），只有已发布模板可以生成检查单`)
     const items = parseContent(row.contentJson).items
 
-    const code = nextCustomCode(d, now) // 编号规则与自制检查单同一份（CK-年-序号）
+    const code = nextCustomCode(d, now) // 编号规则与自制检查单同一份（CK（检查单）-年-序号）
     const [created] = d.insert(checklist).values({
       code,
       name: checklistName,
@@ -479,21 +481,19 @@ export function instantiateTemplate(db: Dbx, actor: ChecklistActor, templateId: 
       d.insert(checklistItem).values({ checklistVersionId: version!.id, ...item }).run()
     }
 
-    // 唯一一条事件：挂在新检查单上；快照写来源模板的编码与修订号（模板自身不另记）
-    d.insert(businessEvent).values({
-      objectType: 'checklist',
+    // 唯一一条事件：挂在新检查单上（objectType 传 checklist）；快照写来源模板的编码与修订号（模板自身不另记）
+    recordTemplateEvent(d, {
       objectId: checklistId,
+      objectType: 'checklist',
       action: 'created',
-      contentRevision: 1,
-      actorId: actor.id,
-      actorSnapshotJson: JSON.stringify({ account: actor.account, displayName: actor.displayName ?? actor.account }),
-      occurredAt: now,
-      state: 'completed',
-      contentSnapshotJson: JSON.stringify({
+      revisionNo: 1,
+      actor,
+      now,
+      snapshot: {
         source: { kind: 'template', templateId: row.id, code: row.code, revisionNo: row.revisionNo },
         itemCount: items.length,
-      }),
-    }).run()
+      },
+    })
     return { checklistId, code, revisionNo: 1, templateCode: row.code, templateRevisionNo: row.revisionNo }
   })
 }
@@ -905,7 +905,7 @@ export function importTemplate(db: Dbx, actor: ChecklistActor, raw: unknown, now
       createdAt: now,
     }).returning({ id: checklistTemplate.id }).all()
     recordTemplateEvent(d, {
-      templateId: created!.id,
+      objectId: created!.id,
       action: 'imported',
       revisionNo: 1,
       actor,
@@ -916,42 +916,3 @@ export function importTemplate(db: Dbx, actor: ChecklistActor, raw: unknown, now
   })
 }
 
-// ---------- 模板修订的业务事件清单（页面「变更记录」用，与检查单的清单同一形状） ----------
-
-/** 模板业务事件清单的一行（动作、修订号、操作人、时间、说明） */
-export interface TemplateEventRow {
-  id: number
-  action: string
-  revisionNo: number | null
-  actorName: string
-  occurredAt: string
-  comment: string | null
-}
-
-/** 一个模板编码全部修订的业务事件清单（按发生顺序，最新修订的标识定位编码）；不存在抛「找不到」 */
-export function listTemplateEvents(db: Dbx, templateId: number): TemplateEventRow[] {
-  const row = db.select({ code: checklistTemplate.code }).from(checklistTemplate)
-    .where(eq(checklistTemplate.id, templateId)).limit(1).all()[0]
-  if (!row) throw new TemplateNotFound(`模板修订 ${templateId} 不存在`)
-  const ids = db.select({ id: checklistTemplate.id }).from(checklistTemplate)
-    .where(eq(checklistTemplate.code, row.code)).all().map((r) => r.id)
-  const events = db.select().from(businessEvent)
-    .where(and(eq(businessEvent.objectType, 'checklist_template'), inArray(businessEvent.objectId, ids)))
-    .orderBy(desc(businessEvent.id)).all()
-  return events.map((event) => {
-    let actorName = ''
-    try {
-      actorName = (JSON.parse(event.actorSnapshotJson) as { displayName?: string }).displayName ?? ''
-    } catch {
-      actorName = ''
-    }
-    return {
-      id: event.id,
-      action: event.action,
-      revisionNo: event.contentRevision,
-      actorName,
-      occurredAt: event.occurredAt,
-      comment: event.comment,
-    }
-  })
-}

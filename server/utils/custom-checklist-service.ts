@@ -200,11 +200,6 @@ export function validateChecklistItemsWithBasis(db: Dbx, basis: CustomKeyBasis, 
   return normalized
 }
 
-/** 一张检查单的键分配基准（existingCustomKeys 的对外出口——工单 10 的模板服务同样需要按「全部版本已用键」取基准） */
-export function customKeyBasisOfChecklist(db: Dbx, checklistId: number): CustomKeyBasis {
-  return existingCustomKeys(db, checklistId)
-}
-
 /** 校验一张检查单的检查项（键基准＝这张检查单全部版本已用键）：工单 07 各调用点的原签名，行为不变 */
 export function validateChecklistItems(db: Dbx, checklistId: number, raw: unknown): ChecklistItemNormalized[] {
   return validateChecklistItemsWithBasis(db, existingCustomKeys(db, checklistId), raw)

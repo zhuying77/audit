@@ -66,8 +66,8 @@ async function reviewAll(batchId: number) {
 }
 const rejectReason = (e: unknown) => JSON.stringify((e as FetchError<any>).data)
 
-// —————————————— 原 M1 工单 10、11（按 process-001 移入 M2 首单元）的模板用例共用状态 ——————————————
-/** 条款 ORG 1.1.1 的库内标识（模板用例数据准备时查出，后面的编辑与落点查询核对用） */
+// —————————————— 原 M1（里程碑 1，检查单）工单 10、11（按 process-001 移入 M2（里程碑 2，计划与执行）首单元）的模板用例共用状态 ——————————————
+/** 条款 ORG（组织）1.1.1 的库内标识（模板用例数据准备时查出，后面的编辑与落点查询核对用） */
 let sourceStdItemIdGlobal = 0
 /** 导出用例拿到的文件与编码（导入用例的往返对象） */
 let exportedTemplateFile: Record<string, unknown> = {}
@@ -605,18 +605,18 @@ describe('M1（里程碑 1）工单 09：审批、修订、停用与版本差异
   })
 })
 
-// —————————————— 原 M1 工单 10、11（按 process-001 移入 M2 首单元）：检查单模板与全链串联 ——————————————
+// —————————————— 原 M1（里程碑 1，检查单）工单 10、11（按 process-001 移入 M2（里程碑 2，计划与执行）首单元）：检查单模板与全链串联 ——————————————
 
 describe('工单 10：模板的建立、编辑、发布、停用与生成检查单', () => {
   it('另存 → 编辑 → 发布 → 生成检查单 → 修改模板并再发布 → 已生成的检查单不变', async () => {
-    // 条款 ORG 1.1.1 的库内标识：编辑模板的标准项与后面的落点查询核对都用它
+    // 条款 ORG（组织）1.1.1 的库内标识：编辑模板的标准项与后面的落点查询核对都用它
     sourceStdItemIdGlobal = (await apiFetch<{ items: { id: number; code: string }[] }>('/api/standard/items?q=ORG 1.1.1&size=10'))
       .items.find((i) => i.code === 'ORG 1.1.1')!.id
     // 来源：一张生效的自制检查单（工单 09 的用例留下的「端到端审批链单」，生效版本第 2 版，2 项）
     const src = await apiFetch<{ items: ChecklistListRow[] }>('/api/checklists?kind=custom_standard&q=端到端审批链单&size=10')
     const source = src.items.find((r) => r.name === '端到端审批链单')!
 
-    // 另存为模板（可指定版本：取第 2 版）：新编号 TP-三位序号、草稿第 1 修订、检查项照搬
+    // 另存为模板（可指定版本：取第 2 版）：新编号 TP（模板）-三位序号、草稿第 1 修订、检查项照搬
     const saved = await apiFetch<{ templateId: number; code: string; revisionNo: number }>('/api/checklist-templates', {
       method: 'POST',
       body: { name: '端到端模板', source: { type: 'checklist', id: source.id, revisionNo: 2 } },
@@ -646,6 +646,15 @@ describe('工单 10：模板的建立、编辑、发布、停用与生成检查�
     // 发布：草稿转 published（列表的 published 落点随之可见——工单 11 的落点核对之一）
     expect(await apiFetch(`/api/checklist-templates/${saved.templateId}/publish`, { method: 'POST' }))
       .toMatchObject({ status: 'published' })
+
+    // 已发布修订的写接口 400 形态（工单 10 验收 8）：不可再保存、不可重复发布
+    const savePublished = await apiFetch(`/api/checklist-templates/${saved.templateId}`, {
+      method: 'PUT', body: { name: '端到端模板（编制后）' },
+    }).catch((e: unknown) => e)
+    expect((savePublished as FetchError<any>).statusCode).toBe(400)
+    const republish = await apiFetch(`/api/checklist-templates/${saved.templateId}/publish`, { method: 'POST' })
+      .catch((e: unknown) => e)
+    expect((republish as FetchError<any>).statusCode).toBe(400)
 
     // 生成检查单：只有已发布修订可用；生成的单是独立身份（草稿第 1 版、来源模板记该发布修订）
     const generated = await apiFetch<{ checklistId: number; code: string; templateCode: string; templateRevisionNo: number }>(
@@ -741,7 +750,7 @@ describe('工单 10：模板的建立、编辑、发布、停用与生成检查�
       await loginAs('admin')
     }
 
-    // 未登录 401（登录门先拦）：五个写接口各试一次
+    // 未登录 401（登录门先拦）：七个写接口各试一次
     clearSession()
     for (const attempt of [
       () => apiFetch('/api/checklist-templates', { method: 'POST', body: { name: 'x' } }),
@@ -895,7 +904,7 @@ describe('工单 11：模板导出、导入与三个落点查询', () => {
     expect((badItemId as FetchError<any>).statusCode).toBe(400)
     expect(rejectReason(badItemId)).toContain('条款标识必须是正整数')
 
-    // standardItemId：引用了 ORG 1.1.1 的检查单——标准单 ORG 1.1 与引用它的自制单都在，草稿单也按生效版本判断
+    // standardItemId：引用了 ORG（组织）1.1.1 的检查单——标准单 ORG（组织）1.1 与引用它的自制单都在，草稿单也按生效版本判断
     const referencing = await apiFetch<{ total: number; items: ChecklistListRow[] }>(
       `/api/checklists?standardItemId=${sourceStdItemIdGlobal}&size=100`)
     const codes = referencing.items.map((r) => r.code)

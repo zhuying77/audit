@@ -46,7 +46,7 @@ const menus = computed<{ label: string; children: { label: string; to: string }[
       { label: '事项清单', to: '/items' },
       { label: '标准检查单', to: '/items/checklists' },
       { label: '自制检查单', to: '/items/custom-checklists' }, // M1（里程碑 1，检查单）工单 07
-      { label: '检查单模板', to: '/items/checklist-templates' }, // 原 M1 工单 10—11，按 process-001 移入 M2（里程碑 2，计划与执行）首单元
+      { label: '检查单模板', to: '/items/checklist-templates' }, // 原 M1（里程碑 1，检查单）工单 10—11，按 process-001 移入 M2（里程碑 2，计划与执行）首单元
     ],
   },
   { label: '审计员资质管理', children: [{ label: '审计员档案', to: '/auditors' }] },

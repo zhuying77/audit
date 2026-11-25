@@ -7,7 +7,7 @@
 // - 通过 / 退回：持审批权限（以版本流程快照为准，接口按快照判）且当前版本审批中；退回要填意见。
 // 页签名「变更记录」而不是需求原文的「操作日志」：它展示的是业务事件，与工单 05 按需求 SYS-08
 // 记录的系统操作日志是两回事，同名会让人找错地方（规格「自制检查单」一节）。
-// 另有「另存为模板」（原 M1 工单 10，按 process-001 移入 M2（里程碑 2，计划与执行）首单元）：
+// 另有「另存为模板」（原 M1（里程碑 1，检查单）工单 10，按 process-001 移入 M2（里程碑 2，计划与执行）首单元）：
 // 持 checklist.template.manage 才显示，可另存任一版本为新模板草稿。
 import type {
   ChecklistDetail, ChecklistVersionItemRow, ChecklistVersionItemsResult,
@@ -25,7 +25,7 @@ const route = useRoute()
 const auth = useAuthStore()
 const canWrite = computed(() => auth.can('checklist.custom.write'))
 const canApprove = computed(() => auth.can('checklist.custom.approve'))
-/** 模板维护权（原 M1 工单 10，按 process-001 移入 M2（里程碑 2，计划与执行）首单元）：「另存为模板」只对持权者显示；服务端校验不依赖它 */
+/** 模板维护权（原 M1（里程碑 1，检查单）工单 10，按 process-001 移入 M2（里程碑 2，计划与执行）首单元）：「另存为模板」只对持权者显示；服务端校验不依赖它 */
 const canManageTemplate = computed(() => auth.can('checklist.template.manage'))
 
 const detail = ref<ChecklistDetail | null>(null)
