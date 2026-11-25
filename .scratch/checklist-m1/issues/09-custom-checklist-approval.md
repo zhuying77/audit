@@ -7,7 +7,7 @@
 Spec: `.scratch/checklist-m1/spec.md`（「自制检查单」一节、待用户裁定 D6、D15、D18）
 
 Category: enhancement
-Status: ready-for-agent
+Status: done
 
 - [ ] 提交：只有最新修订号、且状态为草稿或退回的版本可提交；检查项至少一项且逐项通过工单 07 的校验；提交后状态 `under_review`、记提交时间；不满足条件得 400 并说明原因（证据：服务层测试）
 - [ ] 提交时读取当前生效的流程配置 `checklist_workflow`，把配置标识、修订号、节点写进版本的流程快照；库里没有生效配置、或配置不是单节点时拒绝提交并说明原因（证据：服务层测试）

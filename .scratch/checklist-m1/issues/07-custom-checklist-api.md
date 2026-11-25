@@ -7,7 +7,7 @@
 Spec: `.scratch/checklist-m1/spec.md`（「自制检查单」一节、「数据约定」、待用户裁定 D5、D16、D17）
 
 Category: enhancement
-Status: ready-for-agent
+Status: done
 
 - [ ] 新建三种来源都生成种类 `custom_standard` 的新检查单：编号 CK（检查单）-<年>-<三位序号>（年按中国时区取）、草稿第 1 版；引用标准检查单或复制自制检查单时，来源版本的检查项（键、顺序、检查说明）照搬（证据：服务层测试）
 - [ ] 编号在同一年内递增、不重复（证据：服务层测试）

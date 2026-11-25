@@ -7,7 +7,7 @@
 Spec: `.scratch/checklist-m1/spec.md`（「自制检查单」一节、待用户裁定 D5、D16）
 
 Category: enhancement
-Status: ready-for-agent
+Status: done
 
 - [ ] 版本为草稿或退回、检查单在用、且持 `checklist.custom.write` 时可编辑；其他状态或没有权限时只读，页面上没有编辑控件（证据：冒烟清单）
 - [ ] 从事项库引用：对话框可按标准版本、专业、子部分、关键词筛选，多选加入；已在检查项里的条款不可再选；已引用某标准版本的条款后只能继续选同一版本（证据：冒烟清单）
