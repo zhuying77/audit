@@ -54,3 +54,5 @@ Status: ready-for-agent
 不导出检查单（只导出模板）；不做 Excel（表格软件格式）或 PDF（便携文档格式）导出；不保存导入的源文件；不做离线文件的导出与回传（属 M2（里程碑 2，计划与执行））。
 
 ## Comments
+
+- 2026-11-25 用户裁定（编排会话转达，decision-log process-001 第 2 条）：本票移至 M2（里程碑 2，计划与执行）开工首单元；Status 保持 ready-for-agent，票面内容不改。
