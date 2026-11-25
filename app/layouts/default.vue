@@ -3,7 +3,8 @@
 // 登录页不套这个壳。顶栏右侧显示当前用户（姓名、岗位与角色）与退出入口；没有当前用户时显示「登录」入口（兜底，见模板里的说明）。
 // M1（里程碑 1，检查单）工单 01 的登录门不在这个壳里：未登录的请求在服务端就被送到登录页，应用内跳转由路由中间件 app/middleware/auth.global.ts 改道，
 // 所以套着这个壳的页面都是已登录之后才渲染的。侧栏按真实功能组织，只列已经有的页面；
-// M1 工单 02 起，侧栏的五个菜单项对任何登录用户都显示（规格「菜单访问」：受权限控制的只是页面内的操作入口），
+// M1（里程碑 1）工单 02 起，侧栏的菜单项对任何登录用户都显示（规格「菜单访问」：受权限控制的只是页面内的操作入口）；
+// 工单 05 加的「操作日志」是唯一例外——按 log.operation.view 显示，见下方 menus 的注释。
 // 已登录但没有任何角色的账号在内容区顶部看到提示条。
 import { storeToRefs } from 'pinia'
 import { authorizedDisciplineText, todayInChina } from '~/utils/china-time'
@@ -35,7 +36,7 @@ const rolesText = computed(() =>
   (user.value?.roles ?? []).map((code) => ROLE_LABELS[code] ?? code).join('、') || '无')
 
 /** 侧栏菜单（规格「菜单访问」一节）：M1（里程碑 1，检查单）工单 05 起按权限显示的只有「操作日志」——
- *  需 log.operation.view（种子只绑给系统管理员），没有的人不显示这一项；其余七项对任何登录用户都显示。
+ *  需 log.operation.view（种子只绑给系统管理员），没有的人不显示这一项；其余菜单项对任何登录用户都显示。
  *  服务端校验不依赖菜单是否显示：没有权限的人直接调日志接口 403 */
 const menus = computed<{ label: string; children: { label: string; to: string }[] }[]>(() => [
   {
@@ -117,7 +118,7 @@ async function onCommand(command: string | number | object) {
         </nav>
       </el-aside>
       <el-main class="content">
-        <!-- M1 工单 02：已登录但没有任何角色（开发库尚未重跑种子，或这个账号本就不绑角色）时的全站提示条。
+        <!-- M1（里程碑 1）工单 02：已登录但没有任何角色（开发库尚未重跑种子，或这个账号本就不绑角色）时的全站提示条。
              服务端的受控接口对这种账号一律 403，这里如实说明原因与出路 -->
         <el-alert v-if="user && user.roles.length === 0" type="warning" :closable="false" class="no-role-banner"
           title="当前账号没有绑定任何角色，受权限控制的操作不可用。这个库若还没重跑种子，请重跑种子装入角色数据。" />

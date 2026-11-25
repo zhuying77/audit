@@ -21,7 +21,6 @@ const ACTION_OPTIONS: { value: string; label: string }[] = [
   { value: 'permission.denied', label: '权限拒绝' },
   { value: 'template.export', label: '模板导出' },
 ]
-const ACTION_NAMES: Record<string, string> = Object.fromEntries(ACTION_OPTIONS.map((o) => [o.value, o.label]))
 /** 对象类型的中文名（规格「数据约定」：操作日志的对象类型是批次与模板两种；别的值照原样显示） */
 const OBJECT_TYPE_NAMES: Record<string, string> = { import_batch: '批次', checklist_template: '模板' }
 const RESULT_TAGS: Record<OperationLogRow['result'], { type: 'success' | 'danger'; label: string }> = {
@@ -100,7 +99,8 @@ const rows = computed(() => items.value.map((row) => ({
   /** 操作人：有姓名显示姓名；登录失败（操作人标识为空、快照里只有被尝试的账号）显示被尝试的账号 */
   actorName: row.actor.displayName ?? row.actor.account ?? '',
   account: row.actor.account || '',
-  actionName: ACTION_NAMES[row.action] ?? row.action,
+  // 动作中文名直接用服务端返回的 actionName（服务端已按动作清单映射；R14 规范轴建议 4——页面不再自算一份，防两处漂移）
+  actionName: row.actionName,
   objectText: row.objectType
     ? `${OBJECT_TYPE_NAMES[row.objectType] ?? row.objectType}${row.objectId === null ? '' : ` #${row.objectId}`}`
     : '',
