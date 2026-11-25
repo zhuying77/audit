@@ -6,9 +6,14 @@ import type { DiffReport, PublishOutcome, PublishPreview, PublishSummary } from 
 import type { PdfCheckReport } from '~~/server/utils/pdf-check-service'
 import { confidenceTag, fmtTime, markerLabel, natureLabel, natureTag, reviewStatusTag } from '~/utils/standard-labels'
 import { errorReason } from '~/utils/error-reason'
+import { useAuthStore } from '~/stores/auth'
 
 const route = useRoute()
 useHead({ title: '标准导入' })
+const auth = useAuthStore()
+/** 批次原件下载的按人授权（M1 工单 02）：链接只对持有 standard.archive.download 权限的人显示；
+ *  服务端校验不依赖链接是否显示 */
+const canDownloadArchive = computed(() => auth.can('standard.archive.download'))
 const step = ref<1 | 2 | 4>(1)
 const uploading = ref(false)
 const batchId = ref<number | null>(null)
@@ -396,8 +401,9 @@ const criterionCount = (m: BatchItemRow['provision']['maturity']) =>
         title="该批次的原件存档缺失：记录中没有存档路径，或存档文件已不在。引用原件前请重新导入。" />
       <p v-else class="muted archive-ok">
         原件存档在位。
-        <a :href="`/api/import/batches/${detail.batch.id}/archive`" download>下载批次原件</a>
-        <span>（按人授权未完成：延期至权限体系实施时补做）</span>
+        <!-- M1 工单 02：下载按人授权——链接只对持有「下载标准导入批次原件」权限的人显示，没有权限的看到一句说明 -->
+        <a v-if="canDownloadArchive" :href="`/api/import/batches/${detail.batch.id}/archive`" download>下载批次原件</a>
+        <span v-else>下载批次原件需质量审计管理人员权限。</span>
       </p>
 
       <div class="toolbar">

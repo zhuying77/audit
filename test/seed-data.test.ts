@@ -1,4 +1,5 @@
-// 种子数据测试（M0 工单 02）：内存库跑完整条迁移链后执行种子，验证幂等与内容。
+// 种子数据测试（M0 工单 02；角色权限、用户角色绑定、checklist_workflow 配置、配置键改名随 M1 工单 02）：
+// 内存库跑完整条迁移链后执行种子，验证幂等与内容。
 // 全程只用内存库，不触碰开发库 data/audit.db 与真实存档 data/uploads。
 import { join } from 'node:path'
 import Database from 'better-sqlite3'
@@ -15,10 +16,11 @@ import {
   seed,
 } from '../server/db/seed'
 import { DISCIPLINE_CODES } from '../server/utils/disciplines'
+import { PERMISSIONS } from '../server/utils/permission-service'
 
 const repoRoot = join(import.meta.dirname, '..')
 const SEEDED_TABLES = [
-  'organization', 'app_user', 'role', 'standard_discipline',
+  'organization', 'app_user', 'role', 'user_role', 'standard_discipline',
   'app_setting', 'calendar_day', 'auditor_authorization',
 ] as const
 const FIRST_RUN_AT = '2026-11-23T12:00:00.000Z'
@@ -67,8 +69,8 @@ function buildSeededDb() {
 const rows = (sqlite: Database.Database, table: (typeof SEEDED_TABLES)[number]): Row[] =>
   sqlite.prepare(`select * from ${table} order by id`).all() as Row[]
 
-const one = (sqlite: Database.Database, sql: string): Row | undefined =>
-  sqlite.prepare(sql).get() as Row | undefined
+const one = (sqlite: Database.Database, sql: string, ...params: unknown[]): Row | undefined =>
+  sqlite.prepare(sql).get(...params) as Row | undefined
 
 const snapshot = (sqlite: Database.Database) =>
   Object.fromEntries(SEEDED_TABLES.map((table) => [table, rows(sqlite, table)]))
@@ -87,18 +89,30 @@ describe('种子数据（M0 工单 02）', () => {
     expect(second).toEqual(summary)
   })
 
-  it('重跑不复活已停用的账号、组织与角色，也不重建已撤销的授权', () => {
+  it('重跑不复活已停用的账号、组织与角色，也不重建已撤销的授权与绑定；权限仍会重新写进已有角色', () => {
     const { sqlite, db } = buildSeededDb()
     sqlite.prepare("update app_user set status = 'inactive' where account = 'admin'").run()
     sqlite.prepare("update organization set status = 'inactive' where code = 'NJFGS'").run()
     sqlite.prepare("update role set status = 'inactive' where code = 'viewer'").run()
     sqlite.prepare("update auditor_authorization set status = 'revoked' where id = (select min(id) from auditor_authorization)").run()
+    // 撤销第一条绑定（演示管理员的 qa_manager）；再把一个角色的权限集合清空，模拟「权限被改动过的旧库」
+    sqlite.prepare("update user_role set status = 'revoked' where id = (select min(id) from user_role)").run()
+    sqlite.prepare("update role set permissions_json = '[]' where code = 'qa_manager'").run()
     seed(db, SECOND_RUN_AT)
     expect(one(sqlite, "select status from app_user where account = 'admin'")?.status).toBe('inactive')
     expect(one(sqlite, "select status from organization where code = 'NJFGS'")?.status).toBe('inactive')
     expect(one(sqlite, "select status from role where code = 'viewer'")?.status).toBe('inactive')
     expect(one(sqlite, 'select count(*) as n from auditor_authorization')?.n).toBe(27)
     expect(one(sqlite, "select count(*) as n from auditor_authorization where status = 'active'")?.n).toBe(26)
+    // 已撤销的绑定不重建：行数不变（25），状态仍是已撤销（在用 24）
+    expect(one(sqlite, 'select count(*) as n from user_role')?.n).toBe(25)
+    expect(one(sqlite, "select count(*) as n from user_role where status = 'active'")?.n).toBe(24)
+    // 权限以种子为准：重跑把权限写回已有角色；角色状态列不动（viewer 仍是停用）
+    expect(one(sqlite, "select permissions_json from role where code = 'qa_manager'")?.permissions_json).toBe(JSON.stringify([
+      'standard.import.write', 'standard.archive.download', 'standard.checklist.sync',
+      'checklist.custom.write', 'checklist.custom.disable', 'checklist.template.manage',
+    ]))
+    expect(one(sqlite, "select status from role where code = 'viewer'")?.status).toBe('inactive')
   })
 
   it('组织树：公司根节点加八个计划实证单位，编码唯一，单位全部挂在公司下', () => {
@@ -174,11 +188,63 @@ describe('种子数据（M0 工单 02）', () => {
     expect(roles.every((r) => r.status === 'active')).toBe(true)
   })
 
-  it('七类配置：键名与规格登记一致，各只有一个当前生效版本（修订号 1）', () => {
+  it('角色权限（M1 工单 02）：八个权限码按规格「按人授权」的矩阵写进角色（矩阵独立抄录，不引用种子常量自推）', () => {
+    const { sqlite } = buildSeededDb()
+    // 规格「按人授权」矩阵的独立抄录（角色编码 → 该角色持有的权限码；「—」= 空）
+    const MATRIX: Record<string, string[]> = {
+      qa_manager: ['standard.import.write', 'standard.archive.download', 'standard.checklist.sync', 'checklist.custom.write', 'checklist.custom.disable', 'checklist.template.manage'],
+      planner: [],
+      approver: ['checklist.custom.approve'],
+      audit_lead: [],
+      auditor: ['checklist.custom.write'],
+      unit_signer: [],
+      rectifier: [],
+      verifier: [],
+      viewer: [],
+      sys_admin: ['log.operation.view'],
+    }
+    const roles = rows(sqlite, 'role')
+    expect(roles.map((r) => r.code)).toEqual(Object.keys(MATRIX))
+    for (const r of roles) {
+      expect(JSON.parse(String(r.permissions_json)), String(r.code)).toEqual(MATRIX[String(r.code)] ?? [])
+    }
+    // 十个角色合计写进的权限码正好八个，与判权服务定义的八个一致（中文名在服务里定义一处）
+    const codes = new Set(roles.flatMap((r) => JSON.parse(String(r.permissions_json)) as string[]))
+    expect(codes.size).toBe(8)
+    expect([...codes].sort()).toEqual(Object.keys(PERMISSIONS).sort())
+  })
+
+  it('用户角色绑定（M1 工单 02）：演示管理员绑三个角色、22 名审计员各绑审计员，其余角色不绑人；数据范围「全部」、生效日 2026-01-01、不设到期', () => {
+    const { sqlite, summary } = buildSeededDb()
+    const users = rows(sqlite, 'app_user')
+    const idByAccount = new Map(users.map((u) => [String(u.account), Number(u.id)]))
+    const roleCodeById = new Map(rows(sqlite, 'role').map((r) => [Number(r.id), String(r.code)]))
+    const bindings = rows(sqlite, 'user_role')
+    expect(bindings).toHaveLength(25)
+    expect(summary.roleBindings).toBe(25)
+    const roleCodesOf = (account: string) =>
+      bindings.filter((b) => b.user_id === idByAccount.get(account)).map((b) => roleCodeById.get(Number(b.role_id)))
+    // 演示管理员：qa_manager、approver、sys_admin 三个角色，按绑定写入顺序
+    expect(roleCodesOf('admin')).toEqual(['qa_manager', 'approver', 'sys_admin'])
+    // 22 名审计员各绑一个「审计员」
+    for (const a of SEED_AUDITORS) {
+      expect(roleCodesOf(a.account), a.account).toEqual(['auditor'])
+    }
+    // 其余六个角色不绑人：出现过的角色编码只有这四个
+    expect([...new Set(bindings.map((b) => roleCodeById.get(Number(b.role_id))))].sort())
+      .toEqual(['approver', 'auditor', 'qa_manager', 'sys_admin'])
+    // 每条绑定：数据范围「全部」、不挂组织、生效日 2026-01-01、不设到期、在用，授权人是演示管理员
+    for (const b of bindings) {
+      expect([b.scope_mode, b.organization_id, b.valid_from, b.valid_until, b.status]).toEqual(['all', null, '2026-01-01', null, 'active'])
+      expect(b.granted_by).toBe(idByAccount.get('admin'))
+    }
+  })
+
+  it('八类配置：键名与规格登记一致，各只有一个当前生效版本（修订号 1）', () => {
     const { sqlite } = buildSeededDb()
     const settings = rows(sqlite, 'app_setting')
     expect([...new Set(settings.map((s) => s.code))].sort()).toEqual([...SEED_SETTING_CODES].sort())
-    expect(SEED_SETTING_CODES).toHaveLength(7)
+    expect(SEED_SETTING_CODES).toHaveLength(8)
     for (const code of SEED_SETTING_CODES) {
       const active = settings.filter((s) => s.code === code && s.status === 'active')
       expect(active, code).toHaveLength(1)
@@ -207,8 +273,11 @@ describe('种子数据（M0 工单 02）', () => {
     expect(deadline.startRule).toBe('next_workday_after_confirmation_effective')
     const frequency = valueOf('audit_frequency')
     expect(frequency.tiers.map((t: { intervalMonths: number }) => t.intervalMonths)).toEqual([12, 24, 36])
-    expect(frequency.dueWarnDays).toEqual([60])
-    expect(frequency.overdueEscalationDays).toEqual([3, 7])
+    // M1 工单 02（D9）：键名采长风格；新装的库里没有短风格旧键
+    expect(frequency.auditDueRemindDays).toEqual([60])
+    expect(frequency.auditOverdueEscalationDays).toEqual([3, 7])
+    expect(frequency.dueWarnDays).toBeUndefined()
+    expect(frequency.overdueEscalationDays).toBeUndefined()
     expect(valueOf('numbering').kinds).toEqual({ AR: '审计报告', FO: '问题编号（发现项与观察项）' })
     expect(valueOf('notification_thresholds')).toEqual({
       taskDueRemindDays: [3, 7],
@@ -218,6 +287,58 @@ describe('种子数据（M0 工单 02）', () => {
     })
     expect(valueOf('calendar').year).toBe(2026)
     expect(valueOf('company_profile').nameZh).toBe('中国邮政航空有限责任公司')
+    // M1 工单 02 新增：自制检查单审批流程（单节点，审批权限 = 审批人员持有的 checklist.custom.approve）
+    expect(valueOf('checklist_workflow')).toEqual({
+      nodes: [{ code: 'approve', name: '审批', permission: 'checklist.custom.approve' }],
+    })
+  })
+
+  it('配置键改名（M1 工单 02 / D9）：带旧键的库重跑种子后被就地改名——同一行、同一修订号，其余键不动；新旧键都在时以新键为准；再跑不变', () => {
+    const { sqlite, db } = buildSeededDb()
+    // 把现行修订号 1 的取值改回旧键（模拟键名统一之前的旧库），并另加一个带旧键的修订号 2（草稿）——改名要管到各个修订
+    sqlite.prepare(`update app_setting set value_json = replace(replace(value_json,
+        '"auditDueRemindDays"', '"dueWarnDays"'), '"auditOverdueEscalationDays"', '"overdueEscalationDays"')
+      where code = 'audit_frequency' and revision_no = 1`).run()
+    sqlite.prepare(`insert into app_setting (code, revision_no, name, value_json, status, effective_at, created_by, created_at)
+      values ('audit_frequency', 2, '审计频次', '{"tiers":[],"dueWarnDays":[90],"overdueEscalationDays":[5]}', 'draft', null,
+              (select id from app_user where account = 'admin'), '2026-11-25T00:00:00.000Z')`).run()
+    expect(JSON.parse(String(one(sqlite, "select value_json from app_setting where code = 'audit_frequency' and revision_no = 1")?.value_json)).dueWarnDays).toEqual([60])
+
+    seed(db, SECOND_RUN_AT)
+    const readBack = (revision: number) =>
+      JSON.parse(String(one(sqlite, 'select value_json from app_setting where code = ? and revision_no = ?', 'audit_frequency', revision)?.value_json))
+    // 修订号 1：就地改名，tiers 与 defaults 不动，状态仍是当前生效、修订号不变
+    expect(readBack(1)).toEqual({
+      tiers: [
+        { code: 'annual', name: '年度', intervalMonths: 12 },
+        { code: 'registration_period', name: '注册期', intervalMonths: 24 },
+        { code: 'triennial', name: '三年', intervalMonths: 36 },
+      ],
+      defaults: [
+        { target: 'management_system', tier: 'annual', minTimes: 1 },
+        { target: 'iosa_full_audit', tier: 'registration_period', minTimes: 1 },
+        { target: 'office', tier: 'triennial', minTimes: 1 },
+        { target: 'contractor', tier: 'triennial', minTimes: 1 },
+      ],
+      auditDueRemindDays: [60],
+      auditOverdueEscalationDays: [3, 7],
+    })
+    expect(one(sqlite, "select status from app_setting where code = 'audit_frequency' and revision_no = 1")?.status).toBe('active')
+    // 修订号 2（草稿）同样就地改名
+    expect(readBack(2)).toEqual({ tiers: [], auditDueRemindDays: [90], auditOverdueEscalationDays: [5] })
+    expect(one(sqlite, "select status from app_setting where code = 'audit_frequency' and revision_no = 2")?.status).toBe('draft')
+
+    // 再跑一遍：已经没有旧键可改，整个库不再变化（幂等）
+    const afterRename = snapshot(sqlite)
+    seed(db, SECOND_RUN_AT)
+    expect(snapshot(sqlite)).toEqual(afterRename)
+
+    // 新旧键都在时以新键为准：再造一个同时带两组键的修订，重跑后旧键丢弃、新键的值不动
+    sqlite.prepare(`insert into app_setting (code, revision_no, name, value_json, status, effective_at, created_by, created_at)
+      values ('audit_frequency', 3, '审计频次', '{"auditDueRemindDays":[45],"dueWarnDays":[30]}', 'draft', null,
+              (select id from app_user where account = 'admin'), '2026-11-25T00:00:00.000Z')`).run()
+    seed(db, SECOND_RUN_AT)
+    expect(readBack(3)).toEqual({ auditDueRemindDays: [45] })
   })
 
   it('2026 年日历：只记例外日——工作日放假记休息、周末补班记上班', () => {

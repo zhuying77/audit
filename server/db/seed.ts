@@ -1,13 +1,18 @@
-// 幂等种子数据（M0 工单 02）：组织树、审计员名册、业务角色、专业字典与整专业授权、七类配置、2026 年工作日历。
+// 幂等种子数据（M0 工单 02；角色权限与绑定、checklist_workflow 配置、配置键改名随 M1 工单 02）：
+// 组织树、审计员名册、业务角色与权限、用户角色绑定、专业字典与整专业授权、八类配置、2026 年工作日历。
 // 来源与边界：
 // - 审计员名册逐行取自符合性报告（CR）样例 `materials/sample/IOSAConformanceReport (2025年).pdf` 第 3 页
 //   （姓名去掉排版空格）。样例没有「等级」与所属部门：等级留空、全部挂公司根节点，不替真人编造。
-// - 业务角色取自需求说明书 4.1 节；权限集合随 M1 起逐模块落实，此处预置为空。
+// - 业务角色取自需求说明书 4.1 节；权限集合按 M1（里程碑 1，检查单）规格「按人授权」的矩阵随工单 02 一次装齐
+//   （八个权限码，中文名定义在 server/utils/permission-service.ts 一处）；用户角色绑定也随工单 02 装入
+//   （演示管理员绑三个角色、22 名审计员各绑审计员，其余六个角色不绑人）。
 // - 配置取值是演示默认值（需求说明书 1.5 节：演示默认值不作为正式制度），正式值由公司维护。
 // - 2026 年日历按国务院办公厅节假日安排摘录，只记例外日（工作日放假、非工作日补班）。
 // 幂等：全部按稳定业务键写入——组织编码、账号、角色编码、专业编码、配置编码+修订号、日历日期；
-// 授权表没有唯一键，按（用户, 专业）先查后插。重复执行不新增行：组织、账号、角色、日历例外重置为
-// 本文件的值（状态列不动，已停用的不复活）；配置修订号 1、专业字典、已有授权已存在则不动。
+// 授权表与用户角色表都没有唯一键，按（用户, 专业）、（用户, 角色）先查后插。重复执行不新增行：
+// 组织、账号、角色、日历例外重置为本文件的值（状态列不动，已停用的不复活；角色的权限集合以种子为准，
+// 重跑会把权限写进已有角色）；配置修订号 1、专业字典、已有授权与已有绑定已存在则不动（已撤销的不重建）；
+// audit_frequency 各修订取值里的两个短风格键被就地改名为长风格键，改过一遍后再跑不变。
 // 安全：命令行入口只认显式的 DATABASE_URL，不默认指向开发库 data/audit.db；目标正是开发库时还须另设
 // SEED_ALLOW_REAL_DATA=1 才执行（运行手册硬约束：脚本不得触碰真实数据；该开关须经用户确认后才设置）。
 import { resolve } from 'node:path'
@@ -24,8 +29,10 @@ import {
   organization,
   role,
   standardDiscipline,
+  userRole,
 } from './schema'
 import { DISCIPLINE_CODES, DISCIPLINE_NAMES } from '../utils/disciplines'
+import type { PermissionCode } from '../utils/permission-service'
 
 type Db = BetterSQLite3Database<typeof import('./schema')>
 
@@ -72,21 +79,22 @@ export const SEED_AUDITORS = [
 /** 演示管理员：不代表真实人员，只作种子数据的录入人与授权人，并供演示登录选用 */
 const DEMO_ADMIN = { account: 'admin', name: '演示管理员', jobTitle: '系统管理员' } as const
 
-/** 业务角色（需求说明书 4.1 节十类） */
+/** 业务角色（需求说明书 4.1 节十类）。permissions 是规格「按人授权」矩阵里该角色持有的权限码
+ *  （M1 工单 02；中文名与判定口径在 server/utils/permission-service.ts 定义一处，写错编码这里类型检查会拦） */
 export const SEED_ROLES = [
-  { code: 'qa_manager', name: '质量审计管理人员' },
-  { code: 'planner', name: '计划编制人员' },
-  { code: 'approver', name: '审批人员' },
-  { code: 'audit_lead', name: '审计组长' },
-  { code: 'auditor', name: '审计员' },
-  { code: 'unit_signer', name: '被审计单位授权签认人员' },
-  { code: 'rectifier', name: '整改责任人' },
-  { code: 'verifier', name: '验证人员' },
-  { code: 'viewer', name: '管理层 / 查询人员' },
-  { code: 'sys_admin', name: '系统管理员' },
-] as const
+  { code: 'qa_manager', name: '质量审计管理人员', permissions: ['standard.import.write', 'standard.archive.download', 'standard.checklist.sync', 'checklist.custom.write', 'checklist.custom.disable', 'checklist.template.manage'] },
+  { code: 'planner', name: '计划编制人员', permissions: [] },
+  { code: 'approver', name: '审批人员', permissions: ['checklist.custom.approve'] },
+  { code: 'audit_lead', name: '审计组长', permissions: [] },
+  { code: 'auditor', name: '审计员', permissions: ['checklist.custom.write'] },
+  { code: 'unit_signer', name: '被审计单位授权签认人员', permissions: [] },
+  { code: 'rectifier', name: '整改责任人', permissions: [] },
+  { code: 'verifier', name: '验证人员', permissions: [] },
+  { code: 'viewer', name: '管理层 / 查询人员', permissions: [] },
+  { code: 'sys_admin', name: '系统管理员', permissions: ['log.operation.view'] },
+] as const satisfies readonly { code: string; name: string; permissions: readonly PermissionCode[] }[]
 
-/** 七类配置（键名在规格登记，后续模块统一引用）：修订号 1、当前生效；值为演示默认值 */
+/** 八类配置（键名在规格登记，后续模块统一引用）：修订号 1、当前生效；值为演示默认值 */
 const SEED_SETTINGS = [
   {
     code: 'risk_matrix', name: '风险矩阵',
@@ -119,7 +127,9 @@ const SEED_SETTINGS = [
     code: 'audit_frequency', name: '审计频次',
     // 三档间隔：年度十二个月、注册期二十四个月、三年三十六个月；
     // 审计的临期、逾期提醒阈值随频次配置存放（设计文档 8.4 节）：临期提醒的提前天数（由近及远）、
-    // 逾期后第几天升级提醒；天数为演示值
+    // 逾期后第几天升级提醒；天数为演示值。
+    // 键名采长风格（用户 2026-11-24 裁定；M1 工单 02）：auditDueRemindDays、auditOverdueEscalationDays——
+    // 带旧键（dueWarnDays、overdueEscalationDays）的库重跑种子时会在原修订号上就地改名，见 seed() 内的改名步骤
     value: {
       tiers: [
         { code: 'annual', name: '年度', intervalMonths: 12 },
@@ -132,8 +142,8 @@ const SEED_SETTINGS = [
         { target: 'office', tier: 'triennial', minTimes: 1 },
         { target: 'contractor', tier: 'triennial', minTimes: 1 },
       ],
-      dueWarnDays: [60],
-      overdueEscalationDays: [3, 7],
+      auditDueRemindDays: [60],
+      auditOverdueEscalationDays: [3, 7],
     },
   },
   {
@@ -168,14 +178,23 @@ const SEED_SETTINGS = [
     // 正式编号、证书等属阶段待办，不预置
     value: { nameZh: '中国邮政航空有限责任公司', nameEn: 'China Postal Airlines Co. Ltd', shortName: '邮航' },
   },
+  {
+    code: 'checklist_workflow', name: '自制检查单审批流程',
+    // M1 工单 02 新增（配置编码从此八个）。自制检查单的审批流程用配置驱动（架构决策记录第 1 号裁剪 2）：
+    // 本切片是单节点——提交 → 审批人通过或退回（规格待用户裁定 D15，2026-11-25 裁定同意），
+    // 审批权限由本配置指定（审批人员持有的 checklist.custom.approve），提交审批时把流程写进快照
+    value: { nodes: [{ code: 'approve', name: '审批', permission: 'checklist.custom.approve' }] },
+  },
 ] as const
 
-/** 七类配置键名（规格登记顺序） */
+/** 八类配置键名（规格登记顺序） */
 export const SEED_SETTING_CODES = SEED_SETTINGS.map((s) => s.code)
 
-/** 配置生效日期与授权有效期都是演示默认区间 */
+/** 配置生效日期与授权有效期、角色绑定生效日都是演示默认区间 */
 const SETTING_EFFECTIVE_FROM = '2026-01-01'
 const AUTHORIZATION_VALID_FROM = '2026-01-01'
+/** 角色绑定的生效日：一律 2026-01-01、不设到期（规格待用户裁定 D4/D7，2026-11-25 裁定同意） */
+const BINDING_VALID_FROM = '2026-01-01'
 const AUTHORIZATION_VALID_UNTIL = '2027-12-31'
 const AUTHORIZATION_BASIS = '演示种子：按符合性报告样例名册的检查单范围折算为整专业授权'
 
@@ -253,13 +272,15 @@ export type SeedSummary = {
   users: number
   auditors: number
   roles: number
+  roleBindings: number
   disciplines: number
   authorizations: number
   settings: number
   calendarExceptions: number
 }
 
-/** 写入全套种子数据并返回种子行数（授权数是种子审计员名下的授权行总数，含库里已有的）；同一库重复执行结果不变 */
+/** 写入全套种子数据并返回种子行数（授权数是种子审计员名下的授权行总数、绑定数是种子绑定对象名下的绑定行总数，
+ *  都含库里已有的，已撤销的也算行）；同一库重复执行结果不变 */
 export function seed(db: Db, now: string = new Date().toISOString()): SeedSummary {
   return db.transaction((tx) => {
     // 1. 组织树（数组顺序保证父节点先于子节点）
@@ -284,16 +305,24 @@ export function seed(db: Db, now: string = new Date().toISOString()): SeedSummar
     const companyId = orgIds.get(SEED_ORGANIZATIONS[0].code)
     if (companyId === undefined) throw new Error('公司根节点缺失')
 
-    // 2. 业务角色
+    // 2. 业务角色：权限集合按 M1 规格的矩阵写进 roles（工单 02）。本切片没有角色编辑界面，权限以种子为准——
+    //    重跑会把权限写进已有角色；状态列照旧不动，已停用的角色不复活
+    const roleIds = new Map<string, number>()
     for (const r of SEED_ROLES) {
-      tx.insert(role).values({
+      const permissionsJson = JSON.stringify(r.permissions)
+      const row = tx.insert(role).values({
         code: r.code,
         name: r.name,
-        permissionsJson: '[]',
+        permissionsJson,
         status: 'active',
         createdAt: now,
         updatedAt: now,
-      }).onConflictDoUpdate({ target: role.code, set: { name: r.name } }).run()
+      }).onConflictDoUpdate({
+        target: role.code,
+        set: { name: r.name, permissionsJson },
+      }).returning({ id: role.id, code: role.code }).get()
+      if (!row) throw new Error(`角色写入失败：${r.code}`)
+      roleIds.set(row.code, row.id)
     }
 
     // 3. 专业字典：与发布入库同一口径（只补缺失，不改已有行）
@@ -343,7 +372,43 @@ export function seed(db: Db, now: string = new Date().toISOString()): SeedSummar
       }),
     }))
 
-    // 5. 七类配置：修订号 1、当前生效。已有的修订号 1 不动（否则可能与已发布的更高修订撞「同编码仅一个生效版本」）
+    // 5. 用户角色绑定（M1 工单 02）：演示管理员绑质量审计管理人员、审批人员、系统管理员三个角色；
+    //    档案里带种子审计员标记的用户各绑「审计员」；其余六个角色不绑人（规格待用户裁定 D4，2026-11-25 裁定同意）。
+    //    数据范围一律记「全部」，本切片不生效（D7）；生效日 2026-01-01、不设到期；授权人记演示管理员。
+    //    user_role 没有唯一键：按（用户, 角色）先查后插，已有记录（含已撤销的）不动——重跑不重复建、已撤销的绑定不重建
+    const bindTargets: { userId: number; roleCode: string }[] = [
+      { userId: adminId, roleCode: 'qa_manager' },
+      { userId: adminId, roleCode: 'approver' },
+      { userId: adminId, roleCode: 'sys_admin' },
+      ...auditorIds.map(({ id }) => ({ userId: id, roleCode: 'auditor' })),
+    ]
+    const bindKey = (userId: number, roleId: number): string => `${userId}|${roleId}`
+    const boundUserIds = [...new Set(bindTargets.map((b) => b.userId))]
+    const existingBindings = new Set<string>()
+    for (const row of tx.select({ userId: userRole.userId, roleId: userRole.roleId }).from(userRole)
+      .where(inArray(userRole.userId, boundUserIds)).all()) {
+      existingBindings.add(bindKey(row.userId, row.roleId))
+    }
+    const bindings: { userId: number; roleId: number }[] = []
+    for (const t of bindTargets) {
+      const roleId = roleIds.get(t.roleCode)
+      if (roleId === undefined) throw new Error(`角色不存在，无法绑定：${t.roleCode}`)
+      if (!existingBindings.has(bindKey(t.userId, roleId))) bindings.push({ userId: t.userId, roleId })
+    }
+    if (bindings.length > 0) {
+      tx.insert(userRole).values(bindings.map((b) => ({
+        ...b,
+        scopeMode: 'all',
+        organizationId: null,
+        validFrom: BINDING_VALID_FROM,
+        validUntil: null,
+        status: 'active',
+        grantedBy: adminId,
+        grantedAt: now,
+      }))).run()
+    }
+
+    // 6. 八类配置：修订号 1、当前生效。已有的修订号 1 不动（否则可能与已发布的更高修订撞「同编码仅一个生效版本」）
     const settingIds = new Map<string, number>()
     for (const s of SEED_SETTINGS) {
       tx.insert(appSetting).values({
@@ -362,7 +427,28 @@ export function seed(db: Db, now: string = new Date().toISOString()): SeedSummar
       settingIds.set(s.code, row.id)
     }
 
-    // 6. 2026 年日历例外，挂到「工作日历」配置的修订号 1
+    // 6b. 配置键改名（M1 工单 02，规格待用户裁定 D9：在原修订号上就地改，不出新修订号）：
+    //     audit_frequency 各个修订的取值里，两个短风格键改成长风格——dueWarnDays → auditDueRemindDays、
+    //     overdueEscalationDays → auditOverdueEscalationDays。同一行、同一修订号，其余键不动；
+    //     新旧键都在时以新键为准（旧键丢弃）；没有旧键的修订不动——重复执行不再改写。
+    //     新装的库直接就是长风格键，本步对它没有可改的
+    const LEGACY_FREQUENCY_KEYS = { dueWarnDays: 'auditDueRemindDays', overdueEscalationDays: 'auditOverdueEscalationDays' } as const
+    for (const row of tx.select({ id: appSetting.id, valueJson: appSetting.valueJson })
+      .from(appSetting).where(eq(appSetting.code, 'audit_frequency')).all()) {
+      const value = JSON.parse(row.valueJson) as Record<string, unknown>
+      let renamed = false
+      for (const [legacyKey, modernKey] of Object.entries(LEGACY_FREQUENCY_KEYS)) {
+        if (!(legacyKey in value)) continue
+        if (!(modernKey in value)) value[modernKey] = value[legacyKey]
+        delete value[legacyKey]
+        renamed = true
+      }
+      if (renamed) {
+        tx.update(appSetting).set({ valueJson: JSON.stringify(value) }).where(eq(appSetting.id, row.id)).run()
+      }
+    }
+
+    // 7. 2026 年日历例外，挂到「工作日历」配置的修订号 1
     const calendarSettingId = settingIds.get('calendar')
     if (calendarSettingId === undefined) throw new Error('工作日历配置缺失')
     const exceptions = calendarExceptions2026()
@@ -377,7 +463,7 @@ export function seed(db: Db, now: string = new Date().toISOString()): SeedSummar
       set: { isWorkday: sql`excluded.is_workday`, reason: sql`excluded.reason` },
     }).run()
 
-    // 7. 整专业授权：按（用户, 专业）先查后插，已有记录（含已撤销的）不重复建
+    // 8. 整专业授权：按（用户, 专业）先查后插，已有记录（含已撤销的）不重复建
     const userIds = auditorIds.map((a) => a.id)
     const existing = new Set<string>()
     for (const row of tx.select({ userId: auditorAuthorization.userId, disciplineCode: auditorAuthorization.disciplineCode })
@@ -407,6 +493,7 @@ export function seed(db: Db, now: string = new Date().toISOString()): SeedSummar
       users: auditorIds.length + 1,
       auditors: auditorIds.length,
       roles: SEED_ROLES.length,
+      roleBindings: existingBindings.size + bindings.length,
       disciplines: DISCIPLINE_CODES.length,
       authorizations: existing.size + grants.length,
       settings: SEED_SETTINGS.length,

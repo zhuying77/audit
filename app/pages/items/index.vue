@@ -358,7 +358,7 @@ onMounted(() => {
         <h4>附件</h4>
         <p v-if="drawer.annex.hasAnnex" class="muted">
           本条款带附件（见原文）：请到「标准导入」页打开批次 {{ drawer.annex.batchId }} 下载批次原件核对。
-          按人授权的下载控制未完成（延期至权限体系实施，ADR（架构决策记录第 2 号）修订 3）。
+          批次原件的下载已按人授权控制（M1 工单 02）：需持有「下载标准导入批次原件」权限（standard.archive.download）。
         </p>
         <p v-else class="muted">无</p>
 

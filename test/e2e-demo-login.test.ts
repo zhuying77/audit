@@ -1,6 +1,8 @@
 // 演示登录、登录门与基础查询接口的端到端测试（M0（里程碑 0）工单 03 验收；登录门是 M1（里程碑 1，检查单）工单 01）：登录 → 当前用户 → 退出；名册（组织树、按专业与单位筛选）；配置版本；登录门。
-// 期望值来自独立真值源：样例名册的独立抄录（姓名、职务、折算后的整专业，不引用种子常量自推）、规格登记的七个配置键名、
+// 期望值来自独立真值源：样例名册的独立抄录（姓名、职务、折算后的整专业，不引用种子常量自推）、规格登记的八个配置键名、
 // 规格登记的公开接口清单与未登录文案。
+// M1（里程碑 1，检查单）工单 02：会话用户多带 roles（角色编码）与 permissions（权限码）——期望值按规格「按人授权」
+// 的矩阵独立给定；配置编码从七个变八个（新增 checklist_workflow）。
 //
 // 隔离约定同既有端到端文件：只用 data/test-m0 前缀的专属库与存档目录（本文件不上传文件，存档目录只是占位）；
 // 专属库先跑完整条迁移链再执行种子；结束时比对真实存档目录 data/uploads 与开发库 data/audit.db 的快照，证明测试没有触碰它们。
@@ -63,10 +65,11 @@ const DISCIPLINE_NAMES: Record<string, string> = {
   ORG: '组织与管理', FLT: '飞行', DSP: '签派', CAB: '客舱',
   MNT: '维修', GRH: '地面保障', CGO: '货运', SEC: '安保',
 }
-/** 规格登记的七个配置键名与种子里的中文名 */
+/** 规格登记的八个配置键名与种子里的中文名 */
 const SETTING_NAMES: Record<string, string> = {
   risk_matrix: '风险矩阵', deadline_rule: '期限规则', audit_frequency: '审计频次', numbering: '编号样式',
   notification_thresholds: '通知阈值', calendar: '工作日历', company_profile: '公司资料',
+  checklist_workflow: '自制检查单审批流程',
 }
 /** 规格与种子票面列出的八个计划实证单位 */
 const UNITS = ['机务工程部', '飞机维修部', '飞行技术部', '飞行部', '运行控制中心', '网络保障部', '保卫部', '南京分公司']
@@ -226,6 +229,9 @@ describe('演示登录（M0 工单 03）', () => {
     expect([...user.disciplines].sort((a, b) => a.code.localeCompare(b.code))).toEqual([
       { code: 'GRH', name: '地面保障', validUntil: '2027-12-31' }, { code: 'ORG', name: '组织与管理', validUntil: '2027-12-31' },
     ])
+    // M1 工单 02：会话用户带角色与权限——审计员绑「审计员」，只持有自制检查单的编制权
+    expect(user.roles).toEqual(['auditor'])
+    expect(user.permissions).toEqual(['checklist.custom.write'])
     expect(user).not.toHaveProperty('status')
     expect(user).not.toHaveProperty('authorizations')
 
@@ -239,6 +245,22 @@ describe('演示登录（M0 工单 03）', () => {
     expect(attributes).toContain('path=/')
     expect(attributes).toContain('max-age=604800')
     expect(currentSession()).toBe('zhangzhiming')
+  })
+
+  it('演示管理员的角色与权限（M1 工单 02）：绑三个角色、并集持有全部八个权限码；「当前用户」接口返回同一份', async () => {
+    clearSession()
+    const admin = (await (await postJson('/api/auth/login', { account: DEMO_ADMIN })).json()) as SessionUser
+    // 三个角色按绑定写入顺序；八个权限码 = qa_manager（6 个）∪ approver（1 个）∪ sys_admin（1 个），恰好全表
+    expect(admin.roles).toEqual(['qa_manager', 'approver', 'sys_admin'])
+    expect([...admin.permissions].sort()).toEqual([
+      'checklist.custom.approve', 'checklist.custom.disable', 'checklist.custom.write',
+      'checklist.template.manage', 'log.operation.view', 'standard.archive.download',
+      'standard.checklist.sync', 'standard.import.write',
+    ])
+    // 「当前用户」接口据此取到同一份角色与权限
+    const meUser = await me()
+    expect(meUser?.roles).toEqual(admin.roles)
+    expect(meUser?.permissions).toEqual(admin.permissions)
   })
 
   it('会话保持有效：之后的请求只带着会话标识，查到的仍是这位用户；换一个账号登录后才换成另一个人', async () => {
@@ -527,9 +549,9 @@ describe('审计员名册（M0 工单 03）', () => {
 })
 
 describe('配置版本（M0 工单 03）', () => {
-  it('七个编码各一个版本，都是当前生效（修订号 1）；录入人与录入时间照种子；取值已解析成对象', async () => {
+  it('八个编码各一个版本，都是当前生效（修订号 1）；录入人与录入时间照种子；取值已解析成对象', async () => {
     const items = await settings()
-    expect(items).toHaveLength(7)
+    expect(items).toHaveLength(8)
     expect([...new Set(items.map((s) => s.code))].sort()).toEqual(Object.keys(SETTING_NAMES).sort())
     for (const s of items) {
       expect([s.name, s.status, s.revisionNo], s.code).toEqual([SETTING_NAMES[s.code], 'active', 1])
@@ -556,17 +578,17 @@ describe('配置版本（M0 工单 03）', () => {
               (select id from app_user where account = 'admin'), '2026-11-24T01:00:00.000Z')`)
     try {
       const items = await settings()
-      expect(items).toHaveLength(8)
+      expect(items).toHaveLength(9)
       const numbering = items.filter((s) => s.code === 'numbering')
       expect(numbering.map((s) => [s.revisionNo, s.status, s.effectiveAt])).toEqual([[2, 'draft', null], [1, 'active', '2026-01-01']])
       expect(numbering.map((s) => s.value)).toEqual([{ pattern: 'demo' }, expect.any(Object)])
       const active = items.filter((s) => s.status === 'active')
-      expect(active).toHaveLength(7)
-      expect(new Set(active.map((s) => s.code)).size).toBe(7)
+      expect(active).toHaveLength(8)
+      expect(new Set(active.map((s) => s.code)).size).toBe(8)
     } finally {
       testDb.run(sql`delete from app_setting where code = 'numbering' and revision_no = 2`)
     }
-    expect(await settings()).toHaveLength(7)
+    expect(await settings()).toHaveLength(8)
   })
 
   it('只读：配置接口没有写入口，写请求进不了任何处理器，版本列表不变', async () => {

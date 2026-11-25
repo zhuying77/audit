@@ -11,13 +11,18 @@ import type { BatchDetail } from '~~/server/utils/import-service'
 import { RESIDUAL_TARGET_OPTIONS, toForm, toProvision, type ProvisionForm } from '~/utils/review-form'
 import { confidenceTag, fmtTime, markerLabel, MARKER_OPTIONS, natureLabel, reviewStatusTag } from '~/utils/standard-labels'
 import { errorReason as reason } from '~/utils/error-reason'
+import { useAuthStore } from '~/stores/auth'
 
 const route = useRoute()
 useHead({ title: '标准导入 · 人工校核' })
+const auth = useAuthStore()
 const batchId = computed(() => Number(route.query.batch))
 const reviewUrl = computed(() => `/api/import/batches/${batchId.value}/review`)
 /** 批次原件存档的下载地址：只带批次号，存档路径由服务端从库里取 */
 const archiveUrl = computed(() => `/api/import/batches/${batchId.value}/archive`)
+/** 批次原件下载的按人授权（M1 工单 02）：链接只对持有 standard.archive.download 权限的人显示；
+ *  服务端校验不依赖链接是否显示 */
+const canDownloadArchive = computed(() => auth.can('standard.archive.download'))
 
 const overview = ref<ReviewOverview | null>(null)
 const batchInfo = ref<BatchDetail | null>(null)
@@ -321,9 +326,10 @@ onMounted(async () => {
           <div>
             <b>批次 {{ batchInfo.batch.id }}</b> · {{ batchInfo.batch.fileName }} · 导入人 {{ batchInfo.batch.importer }} · {{ fmtTime(batchInfo.batch.importTime) }}
             <el-tag v-if="!batchInfo.archiveExists" type="danger" size="small">原件存档缺失</el-tag>
+            <!-- M1 工单 02：下载按人授权——链接只对持有「下载标准导入批次原件」权限的人显示，没有权限的看到一句说明 -->
             <template v-else-if="batchId">
-              <a class="archive-link" :href="archiveUrl" download>下载批次原件</a>
-              <span class="muted">（按人授权未完成：延期至权限体系实施时补做）</span>
+              <a v-if="canDownloadArchive" class="archive-link" :href="archiveUrl" download>下载批次原件</a>
+              <span v-else class="muted">下载批次原件需质量审计管理人员权限。</span>
             </template>
           </div>
           <div class="overview-actions">
@@ -395,10 +401,10 @@ onMounted(async () => {
               <b class="code">{{ detail.code }}</b>
               <el-tag size="small" :type="reviewStatusTag(detail.reviewStatus).type" class="gap">{{ reviewStatusTag(detail.reviewStatus).label }}</el-tag>
               <el-tag size="small" :type="confidenceTag(detail.confidence).type" class="gap">{{ confidenceTag(detail.confidence).label }}</el-tag>
-              <el-tooltip v-if="detail.hasAnnex" content="条款主表里有图片或嵌入对象，未提取内容；点此打开批次原件核对。下载未做按人授权校验（延期，未完成）" placement="bottom">
+              <el-tooltip v-if="detail.hasAnnex && canDownloadArchive" content="条款主表里有图片或嵌入对象，未提取内容；点此打开批次原件核对。" placement="bottom">
                 <a class="archive-link gap" :href="archiveUrl" download>有附件，见批次原件</a>
               </el-tooltip>
-              <span v-if="detail.hasAnnex" class="muted gap">（按人授权未完成：延期至权限体系实施时补做）</span>
+              <span v-if="detail.hasAnnex && !canDownloadArchive" class="muted gap">下载批次原件需质量审计管理人员权限。</span>
               <span v-if="detail.reviewer" class="muted gap">校核人 {{ detail.reviewer }} · {{ fmtTime(detail.reviewedAt) }}</span>
             </div>
             <div>

@@ -6,16 +6,20 @@
 // 并在结束时比对真实存档目录 data/uploads 与开发库 data/audit.db 的快照，证明测试没有触碰它们。
 // M1（里程碑 1，检查单）工单 01 的登录门之后，这些接口都要求登录：专属库先装种子，服务起来后以演示管理员真实登录取得会话标识，
 // 之后的请求经 test/helpers/api-session.ts 的包装自动带上它；用例的断言不变。
+// M1 工单 02：批次原件下载加按人授权——审计员会话 403 并带可读原因、库里没有在用绑定时提示重跑种子、未登录 401；
+// 用例沿用工单 01 的会话辅助换账号登录，结束时恢复演示管理员会话与种子绑定。
 // 库、种子、服务与登录的引导收在 test/helpers/api-session.ts 的 setupSeededServer 里，在文件顶层 await 它
 //（@nuxt/test-utils 的 setup 内部挂 vitest 钩子，必须在文件顶层求值期间调用，不能放进 beforeAll）。
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, readdirSync } from 'node:fs'
 import { afterAll, describe, expect, it } from 'vitest'
+import { fetch } from '@nuxt/test-utils/e2e'
 import { FetchError } from 'ofetch'
 import { sql } from 'drizzle-orm'
 import { useDb } from '../server/db'
+import { seed } from '../server/db/seed'
 import type { ConfirmManyResult } from '../server/utils/review-service'
-import { apiFetch, apiRequest, setupSeededServer } from './helpers/api-session'
+import { DEMO_ADMIN, SEEDED_AT, apiFetch, apiRequest, loginAs, setupSeededServer } from './helpers/api-session'
 import { FIVE, buildDocx, drawing, headRows, main, p, subsectionHeading, tc, tr } from './helpers/docx-fixture'
 import { createTestIsolation } from './helpers/test-isolation'
 
@@ -50,8 +54,9 @@ const realDbBefore = fileStamp(REAL_DB)
 
 // 引导（收在 test/helpers/api-session.ts 的 setupSeededServer 里）：清掉上一次留下的专属库与存档目录，
 // 专属库跑完整条迁移链、装入种子（登录要有账号可登），起真实构建的服务，
-// 服务起来后以演示管理员真实登录——登录门之后受保护接口都要会话标识，之后不带会话选项的调用都带着它
-await setupSeededServer({ dbPath: TEST_DB, uploadsPath: TEST_UPLOADS, isolationPrefix: 'data/test-e2e' })
+// 服务起来后以演示管理员真实登录——登录门之后受保护接口都要会话标识，之后不带会话选项的调用都带着它。
+// testDb：按人授权用例要在库里删除并重装角色绑定（M1 工单 02）
+const { db: testDb } = await setupSeededServer({ dbPath: TEST_DB, uploadsPath: TEST_UPLOADS, isolationPrefix: 'data/test-e2e' })
 
 async function uploadFile(name: string, data: Buffer, extra: Record<string, string> = {}) {
   const fd = new FormData()
@@ -189,6 +194,38 @@ describe('T2 受控导入 API（应用程序接口）端到端', () => {
     await expect(apiFetch(archiveUrl)).rejects.toMatchObject({ statusCode: 404 })
     db.run(sql`update import_batch set upload_path = ${'package.json'} where id = ${id}`)
     await expect(apiFetch(archiveUrl)).rejects.toMatchObject({ statusCode: 404 })
+  })
+
+  it('批次原件下载的按人授权（M1 工单 02）：审计员会话 403 并带可读原因；库里没有在用绑定时提示重跑种子；未登录 401；管理员放行', async () => {
+    const id = await ensureGoldenBatch()
+    const archiveUrl = `/api/import/batches/${id}/archive`
+
+    // 换审计员登录（会话辅助记录新标识，之后的请求自动带上它）：审计员只有自制检查单的编制权，没有下载权限。
+    // 权限闸在取批次之前：就算批次不存在，无权者也得到 403 而不是 404
+    await loginAs('zhangzhiming')
+    const denied = await apiRequest(archiveUrl)
+    expect(denied.status).toBe(403)
+    // 期望值按规格「按人授权」矩阵独立抄录（standard.archive.download 的中文名）；库里在用绑定非零，不提示重跑种子
+    expect(((await denied.json()) as { message?: string }).message).toBe('没有「下载标准导入批次原件」权限')
+    await expect(apiFetch('/api/import/batches/999999/archive')).rejects.toMatchObject({ statusCode: 403 })
+
+    // 库里完全没有在用的角色绑定（开发库尚未重跑种子的情形）：403 原因里提示重跑种子
+    testDb.run(sql`delete from user_role`)
+    const noRole = await apiRequest(archiveUrl)
+    expect(noRole.status).toBe(403)
+    expect(((await noRole.json()) as { message?: string }).message)
+      .toBe('没有「下载标准导入批次原件」权限。这个库还没有装入角色数据，请重跑种子后再试')
+    // 重装种子恢复绑定：绑定按（用户, 角色）先查后插，删除掉的行会被重建（删除不是撤销）
+    seed(testDb, SEEDED_AT)
+    expect((testDb.all(sql`select count(*) as n from user_role where status = 'active'`) as { n: number }[])[0]?.n).toBe(25)
+
+    // 换回演示管理员：放行（内容与原件逐字节一致已在上一个用例断言）
+    await loginAs(DEMO_ADMIN)
+    expect((await apiRequest(archiveUrl)).status).toBe(200)
+
+    // 未登录：登录门先拦（不携带会话标识的裸请求），401 与原因和登录门一致，到不了判权这一层
+    const anon = await fetch(archiveUrl)
+    expect([anon.status, ((await anon.json()) as { message?: string }).message]).toEqual([401, '未登录或登录已失效，请重新登录'])
   })
 
   it('原件存档归位失败 → 返回可读的原因、库里不留批次；排除故障后重传同一文件正常入库，不留临时文件', async () => {

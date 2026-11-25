@@ -1,8 +1,10 @@
 <script setup lang="ts">
 // 框架壳：蓝色顶栏 + 深色窄侧栏 + 内容区（邮航蓝界面规范：设计交接第 5 节；取值对齐原型共享框架 sms-frame.css）。
-// 登录页不套这个壳。顶栏右侧显示当前用户（姓名与岗位）与退出入口；没有当前用户时显示「登录」入口（兜底，见模板里的说明）。
+// 登录页不套这个壳。顶栏右侧显示当前用户（姓名、岗位与角色）与退出入口；没有当前用户时显示「登录」入口（兜底，见模板里的说明）。
 // M1（里程碑 1，检查单）工单 01 的登录门不在这个壳里：未登录的请求在服务端就被送到登录页，应用内跳转由路由中间件 app/middleware/auth.global.ts 改道，
-// 所以套着这个壳的页面都是已登录之后才渲染的。侧栏按真实功能组织，只列已经有的页面。
+// 所以套着这个壳的页面都是已登录之后才渲染的。侧栏按真实功能组织，只列已经有的页面；
+// M1 工单 02 起，侧栏的五个菜单项对任何登录用户都显示（规格「菜单访问」：受权限控制的只是页面内的操作入口），
+// 已登录但没有任何角色的账号在内容区顶部看到提示条。
 import { storeToRefs } from 'pinia'
 import { authorizedDisciplineText, todayInChina } from '~/utils/china-time'
 import { errorReason } from '~/utils/error-reason'
@@ -13,6 +15,24 @@ const auth = useAuthStore()
 const { user } = storeToRefs(auth) // 模板里的当前用户：从 store 里取出来，仍是响应式的
 /** 用户卡里「授权专业」的文本：与名册页、首页档案卡同一套显示（过了有效期的标「已过期」） */
 const disciplineText = computed(() => authorizedDisciplineText(user.value?.disciplines ?? [], todayInChina()))
+
+/** 角色编码 → 显示中文名：与种子（server/db/seed.ts 的 SEED_ROLES，需求说明书 4.1 节十类）一致，只作显示；
+ *  出现这份清单之外的编码时照原样显示编码（数据以库为准） */
+const ROLE_LABELS: Record<string, string> = {
+  qa_manager: '质量审计管理人员',
+  planner: '计划编制人员',
+  approver: '审批人员',
+  audit_lead: '审计组长',
+  auditor: '审计员',
+  unit_signer: '被审计单位授权签认人员',
+  rectifier: '整改责任人',
+  verifier: '验证人员',
+  viewer: '管理层 / 查询人员',
+  sys_admin: '系统管理员',
+}
+/** 用户卡里「角色」一行的文本：中文名顿号连接；一个角色都没有时显示「无」（含义由下方提示条说明） */
+const rolesText = computed(() =>
+  (user.value?.roles ?? []).map((code) => ROLE_LABELS[code] ?? code).join('、') || '无')
 
 const menus: { label: string; children: { label: string; to: string }[] }[] = [
   {
@@ -62,9 +82,10 @@ async function onCommand(command: string | number | object) {
               <li class="user-card">
                 <p><b>{{ user.displayName }}</b><span class="user-card-muted">（账号 {{ user.account }}）</span></p>
                 <p>岗位：{{ user.jobTitle ?? '未登记' }}</p>
+                <p>角色：{{ rolesText }}</p>
                 <p>资质等级：{{ user.grade ?? '未登记' }}</p>
                 <p>授权专业：{{ disciplineText }}</p>
-                <p class="user-card-muted">资质等级与专业授权仅作档案展示，不绑定操作权限。</p>
+                <p class="user-card-muted">资质等级与专业授权仅作档案展示，不绑定操作权限；操作权限来自角色绑定。</p>
               </li>
               <el-dropdown-item command="logout" divided>退出登录</el-dropdown-item>
             </el-dropdown-menu>
@@ -88,6 +109,10 @@ async function onCommand(command: string | number | object) {
         </nav>
       </el-aside>
       <el-main class="content">
+        <!-- M1 工单 02：已登录但没有任何角色（开发库尚未重跑种子，或这个账号本就不绑角色）时的全站提示条。
+             服务端的受控接口对这种账号一律 403，这里如实说明原因与出路 -->
+        <el-alert v-if="user && user.roles.length === 0" type="warning" :closable="false" class="no-role-banner"
+          title="当前账号没有绑定任何角色，受权限控制的操作不可用。这个库若还没重跑种子，请重跑种子装入角色数据。" />
         <NuxtPage />
       </el-main>
     </el-container>
@@ -134,4 +159,5 @@ async function onCommand(command: string | number | object) {
 }
 .menu-item:hover { background: var(--audit-nav-hover); color: #fff; }
 .menu-item.selected { background: var(--audit-nav-selected); border-left-color: #17b8dd; color: #fff; }
+.no-role-banner { margin-bottom: 8px; }
 </style>

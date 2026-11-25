@@ -1,13 +1,11 @@
 // 中国时区（东八区）的时间显示辅助（M0 工单 03）：设计文档第 5 节要求「界面按中国时区展示」。
 // 库里的时间是零时区的时间串、日期是「年-月-日」；这里只做显示层的换算，不改库里的值。
+// M1 工单 02 起，「今天」的函数前后端只有一份：todayInChina 的实现搬到 shared/utils/china-date.ts
+// （服务端不允许引用 app/ 下的代码，共用代码只能住在 shared/），这里转出同一个函数——
+// 页面与既有测试的导入路径都不用改，服务端也从 shared/ 那份导入，不另写第二份。
+import { CHINA_OFFSET_MS } from '#shared/utils/china-date'
 
-/** 中国标准时间比零时区快八小时 */
-const CHINA_OFFSET_MS = 8 * 60 * 60 * 1000
-
-/** 中国时区的「今天」，形如 2026-11-24。判断有效期是否已过一律用它，不用浏览器本地时区 */
-export function todayInChina(now: Date = new Date()): string {
-  return new Date(now.getTime() + CHINA_OFFSET_MS).toISOString().slice(0, 10)
-}
+export { todayInChina } from '#shared/utils/china-date'
 
 /** 把零时区的时间串按中国时区（东八区）显示成「年-月-日 时:分:秒」。
  *  没有时区标记的串（如 2026-11-24T08:00:00）无从换算，照原样截取日期与时间 */
