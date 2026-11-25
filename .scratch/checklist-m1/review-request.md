@@ -1,11 +1,9 @@
-# 评审请求 R06：checklist-m1 工单 01（登录门，首轮）
+# 评审请求 R07：checklist-m1 工单 01（登录门，确认轮）
 
-- 评审范围：git diff 5ea9579...8dafe80 的代码部分（`app/`、`server/`、`test/`，14 个文件：新增 4 个、修改 10 个；当前 HEAD（最新提交）：8dafe80）。同一提交里的工单 Comments、状态文件与延后账本不在评审范围
-- 规格来源：
-  - `.scratch/checklist-m1/issues/01-auth-gate.md`（What to build、12 条验收项、「实施说明」「不做」；Comments 里有实施子代理的自测与冒烟清单、替用户先做的取舍 5 条、票面与代码对不上的 3 处，以及执行窗口的独立验证记录）
-  - `.scratch/checklist-m1/spec.md` 的「登录门」一节、待用户裁定 D1、「Testing Decisions」、「每张票的共同约定」
-- 规范来源：AGENTS.md（写作规范、「开发阶段入口」）、docs/adr/0001-demo-tech-stack.md、docs/adr/0002-doc-and-ancillary-stack.md、docs/agents/multi-agent.md、.scratch/autopilot/runbook.md「硬约束」节、周边既有代码的写法（`server/utils/session.ts`、`server/utils/http-errors.ts`、`app/stores/auth.ts` 的原有部分、既有的端到端测试）
-- 替用户先做的取舍：`.scratch/autopilot/deferred.md` 第 50—54 条（工单 01 实施时的 5 条）
-- 上一轮报告：无（本票首轮）
-- 重点：①安全性——有没有绕过登录门的途径（路径变体、公开接口白名单的匹配、重定向地址的构造、回跳地址的校验）；②与票面的符合度——12 条验收项是否都有对应的实现与证据；票面「实施说明」与代码不一致的 3 处，实施子代理按实测调整得对不对；③测试改动的质量——三个既有端到端文件的断言是否确实一行没动，真实数据守卫是否还在，新增用例是否真的在检验登录门；④写作规范与注释是否如实（全大写英文缩写的括注、注释与新行为一致）；⑤有没有越界（做了工单 02 或 03 的事）
-- 输出：按协议第 5 节格式落盘 .scratch/checklist-m1/reviews/R06-review.md，每轴 400 字以内
+- 评审范围：工单 01 的全部实现——git diff 5ea9579...4f3276f 的代码部分（`app/`、`server/`、`test/`；当前 HEAD（最新提交）：4f3276f。相对上一轮被评的提交 8dafe80，增量在提交 4f3276f：R06 六条处置——引导段收敛、常量收敛、注释如实化、解码核实、新增路径变体用例，共 429 行差异）
+- 规格来源、规范来源：同 R06（见 `reviews/R06-review.md` 头部所列）
+- 替用户先做的取舍：`.scratch/autopilot/deferred.md` 第 50—54 条（不变）
+- 上一轮报告：reviews/R06-review.md（有条件通过；条件已由窗口补核成立——八种旧表述全局搜索 0 命中；六条处置见报告 Comments 与工单 Comments「实施子代理：R06 六条的处置」）
+- 重点：①R06 各条（四条判断题、解码核实、路径变体用例）是否处置到位、处置有没有引入新问题——尤其 `setupSeededServer` 收敛后四个端到端文件的引导是否等价（用例数与断言不变：16、18、11、25→26）；②解码核实的结论与新注释是否自洽；③增量里有没有新的违规或越界
+- 输出：按协议第 5 节格式落盘 .scratch/checklist-m1/reviews/R07-review.md，每轴 400 字以内
+- 计数说明：按 2026-11-25 用户裁定的分级制（decision-log process-001），本票为高风险票，R06「有条件通过」的处置已提交——本轮「通过」即视为达成连续两轮、关票
