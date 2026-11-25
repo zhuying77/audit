@@ -49,6 +49,7 @@ const menus = computed<{ label: string; children: { label: string; to: string }[
       { label: '检查单模板', to: '/items/checklist-templates' }, // 原 M1（里程碑 1，检查单）工单 10—11，按 process-001 移入 M2（里程碑 2，计划与执行）首单元
     ],
   },
+  { label: '审计计划管理', children: [{ label: '年度审计计划', to: '/plans/annual' }] }, // M2（里程碑 2，计划与执行）工单 01、02；登录即可（只读），编制、提交、发布需 plan.write，审批动作需 plan.approve
   { label: '审计员资质管理', children: [{ label: '审计员档案', to: '/auditors' }] },
   {
     label: '系统管理',

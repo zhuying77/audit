@@ -1,5 +1,6 @@
-// 幂等种子数据（M0（里程碑 0）工单 02；角色权限与绑定、checklist_workflow 配置、配置键改名随 M1（里程碑 1）工单 02）：
-// 组织树、审计员名册、业务角色与权限、用户角色绑定、专业字典与整专业授权、八类配置、2026 年工作日历。
+// 幂等种子数据（M0（里程碑 0）工单 02；角色权限与绑定、checklist_workflow 配置、配置键改名随 M1（里程碑 1）工单 02；
+// M2（里程碑 2，计划与执行）工单 01 并入四个计划侧权限码与 plan_workflow 配置）：
+// 组织树、审计员名册、业务角色与权限、用户角色绑定、专业字典与整专业授权、九类配置、2026 年工作日历。
 // 来源与边界：
 // - 审计员名册逐行取自符合性报告（CR）样例 `materials/sample/IOSAConformanceReport (2025年).pdf` 第 3 页
 //   （姓名去掉排版空格）。样例没有「等级」与所属部门：等级留空、全部挂公司根节点，不替真人编造。
@@ -79,14 +80,16 @@ export const SEED_AUDITORS = [
 /** 演示管理员：不代表真实人员，只作种子数据的录入人与授权人，并供演示登录选用 */
 const DEMO_ADMIN = { account: 'admin', name: '演示管理员', jobTitle: '系统管理员' } as const
 
-/** 业务角色（需求说明书 4.1 节十类）。permissions 是规格「按人授权」矩阵里该角色持有的权限码
- *  （M1（里程碑 1）工单 02；中文名与判定口径在 server/utils/permission-service.ts 定义一处，写错编码这里类型检查会拦） */
+/** 业务角色（需求说明书 4.1 节十类）。permissions 是规格矩阵里该角色持有的权限码
+ *  （M1（里程碑 1）工单 02 八个＋M2（里程碑 2，计划与执行）工单 01 并入四个——plan.write 给质量审计管理人员
+ *  与计划编制人员、plan.approve 给审批人员、offline.transfer 与 evidence.download 给质量审计管理人员与审计员；
+ *  中文名与判定口径在 server/utils/permission-service.ts 定义一处，写错编码这里类型检查会拦） */
 export const SEED_ROLES = [
-  { code: 'qa_manager', name: '质量审计管理人员', permissions: ['standard.import.write', 'standard.archive.download', 'standard.checklist.sync', 'checklist.custom.write', 'checklist.custom.disable', 'checklist.template.manage'] },
-  { code: 'planner', name: '计划编制人员', permissions: [] },
-  { code: 'approver', name: '审批人员', permissions: ['checklist.custom.approve'] },
+  { code: 'qa_manager', name: '质量审计管理人员', permissions: ['standard.import.write', 'standard.archive.download', 'standard.checklist.sync', 'checklist.custom.write', 'checklist.custom.disable', 'checklist.template.manage', 'plan.write', 'offline.transfer', 'evidence.download'] },
+  { code: 'planner', name: '计划编制人员', permissions: ['plan.write'] },
+  { code: 'approver', name: '审批人员', permissions: ['checklist.custom.approve', 'plan.approve'] },
   { code: 'audit_lead', name: '审计组长', permissions: [] },
-  { code: 'auditor', name: '审计员', permissions: ['checklist.custom.write'] },
+  { code: 'auditor', name: '审计员', permissions: ['checklist.custom.write', 'offline.transfer', 'evidence.download'] },
   { code: 'unit_signer', name: '被审计单位授权签认人员', permissions: [] },
   { code: 'rectifier', name: '整改责任人', permissions: [] },
   { code: 'verifier', name: '验证人员', permissions: [] },
@@ -185,9 +188,16 @@ const SEED_SETTINGS = [
     // 审批权限由本配置指定（审批人员持有的 checklist.custom.approve），提交审批时把流程写进快照
     value: { nodes: [{ code: 'approve', name: '审批', permission: 'checklist.custom.approve' }] },
   },
+  {
+    code: 'plan_workflow', name: '计划审批流程（年度批次、专项立项与计划变更）',
+    // M2（里程碑 2，计划与执行）工单 01 新增（配置编码从此九类）。计划审批流程同样配置驱动（D1，2026-11-25 裁定同意）：
+    // 单节点——提交 → 审批人通过或退回 → 编制侧发布；审批权限由本配置指定（审批人员持有的 plan.approve），
+    // 适用年度批次、专项立项与计划变更三类；提交审批时把流程写进批次（或条目、变更单）的流程快照
+    value: { nodes: [{ code: 'approve', name: '审批', permission: 'plan.approve' }] },
+  },
 ] as const
 
-/** 八类配置键名（规格登记顺序） */
+/** 九类配置键名（规格登记顺序） */
 export const SEED_SETTING_CODES = SEED_SETTINGS.map((s) => s.code)
 
 /** 配置生效日期与授权有效期、角色绑定生效日都是演示默认区间 */
@@ -408,7 +418,7 @@ export function seed(db: Db, now: string = new Date().toISOString()): SeedSummar
       }))).run()
     }
 
-    // 6. 八类配置：修订号 1、当前生效。已有的修订号 1 不动（否则可能与已发布的更高修订撞「同编码仅一个生效版本」）
+    // 6. 九类配置：修订号 1、当前生效。已有的修订号 1 不动（否则可能与已发布的更高修订撞「同编码仅一个生效版本」）
     const settingIds = new Map<string, number>()
     for (const s of SEED_SETTINGS) {
       tx.insert(appSetting).values({

@@ -44,14 +44,16 @@ describe('权限判定（M1（里程碑 1）工单 02）', () => {
     const admin = permissionsOf(db, userIdOf('admin'), '2026-11-25')
     // 三个角色按绑定录入先后；权限码并集按角色（qa_manager → approver → sys_admin）里矩阵的顺序去重展开
     expect(admin.roles).toEqual(['qa_manager', 'approver', 'sys_admin'])
+    // M2（里程碑 2，计划与执行）工单 01 起：四个计划侧权限码并入角色——qa_manager 九个、approver 两个、sys_admin 一个，并集十二个
     expect(admin.permissions).toEqual([
       'standard.import.write', 'standard.archive.download', 'standard.checklist.sync',
       'checklist.custom.write', 'checklist.custom.disable', 'checklist.template.manage',
-      'checklist.custom.approve', 'log.operation.view',
+      'plan.write', 'offline.transfer', 'evidence.download',
+      'checklist.custom.approve', 'plan.approve', 'log.operation.view',
     ])
     const auditor = permissionsOf(db, userIdOf('zhangzhiming'), '2026-11-25')
     expect(auditor.roles).toEqual(['auditor'])
-    expect(auditor.permissions).toEqual(['checklist.custom.write'])
+    expect(auditor.permissions).toEqual(['checklist.custom.write', 'offline.transfer', 'evidence.download'])
     // 演示种子装了 25 条在用绑定（管理员 3 条 + 审计员 22 条）：403 原因不必提示重跑种子
     expect(admin.activeBindings).toBe(25)
     expect(auditor.activeBindings).toBe(25)
@@ -63,13 +65,13 @@ describe('权限判定（M1（里程碑 1）工单 02）', () => {
     sqlite.prepare('update user_role set valid_from = ?, valid_until = ? where id = ?').run('2026-06-02', '2026-06-30', bindingId)
     try {
       expect(permissionsOf(db, id, '2026-06-01').permissions).toEqual([]) // 生效日的前一天：不在有效期内
-      expect(permissionsOf(db, id, '2026-06-02').permissions).toEqual(['checklist.custom.write']) // 生效日当天
-      expect(permissionsOf(db, id, '2026-06-30').permissions).toEqual(['checklist.custom.write']) // 截止日当天仍算有效
+      expect(permissionsOf(db, id, '2026-06-02').permissions).toEqual(['checklist.custom.write', 'offline.transfer', 'evidence.download']) // 生效日当天
+      expect(permissionsOf(db, id, '2026-06-30').permissions).toEqual(['checklist.custom.write', 'offline.transfer', 'evidence.download']) // 截止日当天仍算有效
       expect(permissionsOf(db, id, '2026-07-01').permissions).toEqual([]) // 截止日的次日：已过期
     } finally {
       sqlite.prepare('update user_role set valid_from = ?, valid_until = ? where id = ?').run('2026-01-01', null, bindingId)
     }
-    expect(permissionsOf(db, id, '2026-11-25').permissions).toEqual(['checklist.custom.write']) // 恢复后照旧
+    expect(permissionsOf(db, id, '2026-11-25').permissions).toEqual(['checklist.custom.write', 'offline.transfer', 'evidence.download']) // 恢复后照旧
   })
 
   it('撤销：绑定已撤销就不计入，恢复后重新计入', () => {
@@ -81,7 +83,7 @@ describe('权限判定（M1（里程碑 1）工单 02）', () => {
     expect(revoked.permissions).toEqual([])
     expect(revoked.activeBindings).toBe(24) // 全库在用绑定少了一条（其余 24 条与这个人无关，照实合计）
     sqlite.prepare("update user_role set status = 'active' where id = ?").run(bindingId)
-    expect(permissionsOf(db, id, '2026-11-25').permissions).toEqual(['checklist.custom.write'])
+    expect(permissionsOf(db, id, '2026-11-25').permissions).toEqual(['checklist.custom.write', 'offline.transfer', 'evidence.download'])
   })
 
   it('角色停用：角色已停用，绑定再在用、日期再有效也不计入；恢复后重新计入', () => {
@@ -89,7 +91,7 @@ describe('权限判定（M1（里程碑 1）工单 02）', () => {
     sqlite.prepare("update role set status = 'inactive' where code = 'auditor'").run()
     expect(permissionsOf(db, id, '2026-11-25').permissions).toEqual([])
     sqlite.prepare("update role set status = 'active' where code = 'auditor'").run()
-    expect(permissionsOf(db, id, '2026-11-25').permissions).toEqual(['checklist.custom.write'])
+    expect(permissionsOf(db, id, '2026-11-25').permissions).toEqual(['checklist.custom.write', 'offline.transfer', 'evidence.download'])
   })
 
   it('库里没有任何在用的绑定时 activeBindings 为零（403 原因据此提示「请重跑种子」）', () => {

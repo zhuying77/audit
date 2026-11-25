@@ -111,6 +111,7 @@ describe('种子数据（M0（里程碑 0）工单 02）', () => {
     expect(one(sqlite, "select permissions_json from role where code = 'qa_manager'")?.permissions_json).toBe(JSON.stringify([
       'standard.import.write', 'standard.archive.download', 'standard.checklist.sync',
       'checklist.custom.write', 'checklist.custom.disable', 'checklist.template.manage',
+      'plan.write', 'offline.transfer', 'evidence.download',
     ]))
     expect(one(sqlite, "select status from role where code = 'viewer'")?.status).toBe('inactive')
   })
@@ -188,15 +189,17 @@ describe('种子数据（M0（里程碑 0）工单 02）', () => {
     expect(roles.every((r) => r.status === 'active')).toBe(true)
   })
 
-  it('角色权限（M1（里程碑 1）工单 02）：八个权限码按规格「按人授权」的矩阵写进角色（矩阵独立抄录，不引用种子常量自推）', () => {
+  it('角色权限（M1（里程碑 1）工单 02 八个＋M2（里程碑 2）工单 01 四个）：权限码按规格矩阵写进角色（矩阵独立抄录，不引用种子常量自推）', () => {
     const { sqlite } = buildSeededDb()
-    // 规格「按人授权」矩阵的独立抄录（角色编码 → 该角色持有的权限码；「—」= 空）
+    // 规格矩阵的独立抄录（角色编码 → 该角色持有的权限码；「—」= 空）。
+    // M2（里程碑 2）工单 01 并入四个计划侧码：plan.write 给质量审计管理人员与计划编制人员、
+    // plan.approve 给审批人员、offline.transfer 与 evidence.download 给质量审计管理人员与审计员
     const MATRIX: Record<string, string[]> = {
-      qa_manager: ['standard.import.write', 'standard.archive.download', 'standard.checklist.sync', 'checklist.custom.write', 'checklist.custom.disable', 'checklist.template.manage'],
-      planner: [],
-      approver: ['checklist.custom.approve'],
+      qa_manager: ['standard.import.write', 'standard.archive.download', 'standard.checklist.sync', 'checklist.custom.write', 'checklist.custom.disable', 'checklist.template.manage', 'plan.write', 'offline.transfer', 'evidence.download'],
+      planner: ['plan.write'],
+      approver: ['checklist.custom.approve', 'plan.approve'],
       audit_lead: [],
-      auditor: ['checklist.custom.write'],
+      auditor: ['checklist.custom.write', 'offline.transfer', 'evidence.download'],
       unit_signer: [],
       rectifier: [],
       verifier: [],
@@ -208,9 +211,9 @@ describe('种子数据（M0（里程碑 0）工单 02）', () => {
     for (const r of roles) {
       expect(JSON.parse(String(r.permissions_json)), String(r.code)).toEqual(MATRIX[String(r.code)] ?? [])
     }
-    // 十个角色合计写进的权限码正好八个，与判权服务定义的八个一致（中文名在服务里定义一处）
+    // 十个角色合计写进的权限码正好十二个，与判权服务定义的十二个一致（中文名在服务里定义一处）
     const codes = new Set(roles.flatMap((r) => JSON.parse(String(r.permissions_json)) as string[]))
-    expect(codes.size).toBe(8)
+    expect(codes.size).toBe(12)
     expect([...codes].sort()).toEqual(Object.keys(PERMISSIONS).sort())
   })
 
@@ -240,11 +243,11 @@ describe('种子数据（M0（里程碑 0）工单 02）', () => {
     }
   })
 
-  it('八类配置：键名与规格登记一致，各只有一个当前生效版本（修订号 1）', () => {
+  it('九类配置：键名与规格登记一致，各只有一个当前生效版本（修订号 1）', () => {
     const { sqlite } = buildSeededDb()
     const settings = rows(sqlite, 'app_setting')
     expect([...new Set(settings.map((s) => s.code))].sort()).toEqual([...SEED_SETTING_CODES].sort())
-    expect(SEED_SETTING_CODES).toHaveLength(8)
+    expect(SEED_SETTING_CODES).toHaveLength(9)
     for (const code of SEED_SETTING_CODES) {
       const active = settings.filter((s) => s.code === code && s.status === 'active')
       expect(active, code).toHaveLength(1)
@@ -290,6 +293,11 @@ describe('种子数据（M0（里程碑 0）工单 02）', () => {
     // M1（里程碑 1）工单 02 新增：自制检查单审批流程（单节点，审批权限 = 审批人员持有的 checklist.custom.approve）
     expect(valueOf('checklist_workflow')).toEqual({
       nodes: [{ code: 'approve', name: '审批', permission: 'checklist.custom.approve' }],
+    })
+    // M2（里程碑 2）工单 01 新增：计划审批流程（单节点，审批权限 = 审批人员持有的 plan.approve，
+    // 适用年度批次、专项立项与计划变更三类——D1，2026-11-25 裁定同意）
+    expect(valueOf('plan_workflow')).toEqual({
+      nodes: [{ code: 'approve', name: '审批', permission: 'plan.approve' }],
     })
   })
 

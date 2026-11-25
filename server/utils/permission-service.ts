@@ -1,5 +1,7 @@
-// 权限判定（M1（里程碑 1）工单 02「按人授权」）：八个权限码与中文名在这里定义一处；种子按同一矩阵把权限写进角色
+// 权限判定（M1（里程碑 1）工单 02「按人授权」）：权限码与中文名在这里定义一处；种子按同一矩阵把权限写进角色
 // （server/db/seed.ts 的 SEED_ROLES），规格的矩阵见 .scratch/checklist-m1/spec.md「按人授权」。
+// M2（里程碑 2，计划与执行）工单 01 起扩为十二个：新增计划侧四个（plan.write、plan.approve、offline.transfer、
+// evidence.download），矩阵见 .scratch/plan-m2/spec.md「权限与菜单」。
 // 判定口径（规格同节）：只认「在用的绑定＋当天在有效期内＋角色在用」——绑定已撤销、不在有效期内（生效日与截止日
 // 当天都算在内）、角色已停用，都不计入；绑定上的数据范围与专业授权不参与判断（规格待用户裁定 D7，2026-11-25 裁定同意）。
 // 库里还没有任何在用的角色绑定（开发库尚未重跑种子）时，受控操作一律 403 并在原因里提示重跑种子
@@ -19,7 +21,8 @@ import { todayInChina } from '#shared/utils/china-date'
 
 type Db = BetterSQLite3Database<typeof import('../db/schema')>
 
-/** 八个权限码与中文名（规格「按人授权」的矩阵；种子的角色权限集合与 403 原因文案都用这一份） */
+/** 十二个权限码与中文名（M1（里程碑 1）「按人授权」八个＋M2（里程碑 2，计划与执行）工单 01 四个；
+ *  种子的角色权限集合与 403 原因文案都用这一份） */
 export const PERMISSIONS = {
   'standard.import.write': '标准导入的上传、校核、发布与交叉校验',
   'standard.archive.download': '下载标准导入批次原件',
@@ -29,6 +32,10 @@ export const PERMISSIONS = {
   'checklist.custom.disable': '停用与启用自制检查单',
   'checklist.template.manage': '维护检查单模板（新建、编辑、发布、停用、复制、导入导出）',
   'log.operation.view': '查看操作日志',
+  'plan.write': '编制年度批次与条目、专项立项、月度排期与分工、转单、下发与撤回、调减申请、催办',
+  'plan.approve': '审批年度批次、专项立项与计划变更',
+  'offline.transfer': '离线导出与回传（另须为任务成员且在可编辑范围内）',
+  'evidence.download': '下载与预览证据附件（另须为任务成员或持 plan.write）',
 } as const
 
 /** 权限码：PERMISSIONS 的键。种子里的角色权限集合以此为准，写错编码类型检查会拦 */
