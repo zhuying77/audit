@@ -6,11 +6,12 @@
 // 与架构决策记录第 1 号「代码不直接写 SQL（结构化查询语言）」略有出入；M1（里程碑 1）落实角色绑定后改按角色取数。
 // 授权是名册的属性，不是入册条件：没有任何授权记录的审计员也在册（授权专业显示「无」）；
 // 演示管理员没有这个绑定，不在名册里。
-import { and, asc, eq, exists, gte, inArray, isNull, lte, or, type SQL } from 'drizzle-orm'
+import { and, asc, eq, exists, gte, inArray, lte, type SQL } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import { useDb } from '../db'
 import { appUser, auditorAuthorization, organization, role, standardDiscipline, userRole } from '../db/schema'
 import { DISCIPLINE_CODES } from './disciplines'
+import { activeRoleBindingConditions } from './role-binding'
 import { todayInChina } from '#shared/utils/china-date'
 
 type Db = BetterSQLite3Database<typeof import('../db/schema')>
@@ -208,17 +209,15 @@ export class RosterRejected extends Error {
  *  有效期边界与权限判定（permission-service 的 permissionsOf）同一口径：生效日与截止日当天都算在内 */
 export function listAuditors(filter: AuditorFilter, db: Db = useDb(), today: string = todayInChina()): UserProfile[] {
   const conditions: SQL[] = [
-    // 入册条件：存在一条在用且当天有效的「审计员」角色绑定，角色本身也在用（查询构建器的 exists 子查询，
-    // 生效日不晚于今天、到期日为空或不早于今天——取代原先按档案标记取人的专有查询）
+    // 入册条件：存在一条在用且当天有效的「审计员」角色绑定（查询构建器的 exists 子查询，
+    // 「在用且当天有效」的四项条件与权限判定共用一份——role-binding.ts 的 activeRoleBindingConditions，
+    // 这里只追加名册专属的「角色编码是审计员」；取代原先按档案标记取人的专有查询）
     exists(db.select({ id: userRole.id }).from(userRole)
       .innerJoin(role, eq(userRole.roleId, role.id))
       .where(and(
         eq(userRole.userId, appUser.id),
-        eq(userRole.status, 'active'),
         eq(role.code, AUDITOR_ROLE_CODE),
-        eq(role.status, 'active'),
-        lte(userRole.validFrom, today),
-        or(isNull(userRole.validUntil), gte(userRole.validUntil, today)),
+        ...activeRoleBindingConditions(today),
       ))),
   ]
   if (filter.disciplineCode !== undefined) {

@@ -592,3 +592,122 @@ describe('M1 工单 03：标准导入写接口的按人授权与操作人留痕'
     expect(allowed.status).toBe(200)
   })
 })
+
+describe('M1（里程碑 1，检查单）工单 05：标准发布与批次原件下载的操作日志', () => {
+  /** 操作日志的一行（直接查测试库核对，字段名照表列） */
+  interface OpLogRow {
+    id: number
+    actor_id: number | null
+    actor_snapshot_json: string
+    action: string
+    object_type: string | null
+    object_id: number | null
+    result: string
+    details_json: string
+  }
+  const opLogRows = (action: string, objectId?: number): OpLogRow[] =>
+    (objectId === undefined
+      ? testDb.all(sql`select id, actor_id, actor_snapshot_json, action, object_type, object_id, result, details_json
+          from operation_log where action = ${action} order by id`)
+      : testDb.all(sql`select id, actor_id, actor_snapshot_json, action, object_type, object_id, result, details_json
+          from operation_log where action = ${action} and object_id = ${objectId} order by id`)) as OpLogRow[]
+  const userIdOf = (account: string) =>
+    (testDb.all(sql`select id from app_user where account = ${account}`) as { id: number }[])[0]!.id
+
+  it('标准发布：成功记一行（对象为批次，详情有入库与覆盖条数，操作人是发布人）；碰撞被拦下不记；覆盖发布再记一行；被权限拒绝记 permission.denied（无对象）', async () => {
+    await loginAs(DEMO_ADMIN)
+    // 首次发布：全新批次（ORG（组织）9.1.1–9.1.3 三条，内容带用例标签）
+    const first = await uploadFixture('oplog-publish')
+    await apiFetch(`${reviewUrl(first)}/confirm-batch`, { method: 'POST' })
+    const published = await apiFetch<any>(`/api/import/batches/${first}/publish`, { method: 'POST', body: {} })
+    expect(published.status).toBe('published')
+    // 发布人只在操作日志里留痕（批次表没有发布人身份列，规格待用户裁定 D21）：核对这一行
+    expect(opLogRows('standard.publish', first)).toEqual([
+      {
+        id: expect.any(Number),
+        actor_id: userIdOf(DEMO_ADMIN),
+        actor_snapshot_json: JSON.stringify({ account: DEMO_ADMIN, displayName: ADMIN_DISPLAY }),
+        action: 'standard.publish',
+        object_type: 'import_batch',
+        object_id: first,
+        result: 'success',
+        details_json: JSON.stringify({ itemsPublished: 3, overwritten: 0 }),
+      },
+    ])
+
+    // 同编号的另一份样本：先碰撞（什么都不写，不记日志），再覆盖发布（记一行，覆盖条数入详情）
+    const second = await uploadFixture('oplog-overwrite')
+    await apiFetch(`${reviewUrl(second)}/confirm-batch`, { method: 'POST' })
+    const collision = await apiFetch<any>(`/api/import/batches/${second}/publish`, { method: 'POST', body: {} })
+    expect(collision.status).toBe('collision')
+    expect(opLogRows('standard.publish', second)).toEqual([]) // 碰撞被拦下、什么都没写：不记
+    const overwrite = await apiFetch<any>(`/api/import/batches/${second}/publish`, { method: 'POST', body: { overwrite: true } })
+    expect(overwrite.status).toBe('published')
+    expect(overwrite.summary).toMatchObject({ itemsPublished: 3, overwritten: 3 })
+    expect(opLogRows('standard.publish', second)).toHaveLength(1)
+    expect(JSON.parse(opLogRows('standard.publish', second)[0]!.details_json)).toEqual({ itemsPublished: 3, overwritten: 3 })
+
+    // 审计员发起发布：被权限拒绝，记 permission.denied（发布接口不传对象信息，对象列为空；详情带被拒的权限码）
+    const denialsBefore = opLogRows('permission.denied').filter((r) => r.actor_id === userIdOf('zhangzhiming')).length
+    await loginAs('zhangzhiming')
+    const denied = await apiRequest(`/api/import/batches/${second}/publish`, { method: 'POST' })
+    expect(denied.status).toBe(403)
+    const zhangDenials = opLogRows('permission.denied').filter((r) => r.actor_id === userIdOf('zhangzhiming'))
+    expect(zhangDenials).toHaveLength(denialsBefore + 1)
+    const denial = zhangDenials.at(-1)!
+    expect(denial).toMatchObject({
+      action: 'permission.denied', actor_id: userIdOf('zhangzhiming'),
+      object_type: null, object_id: null, result: 'failure',
+    })
+    expect(JSON.parse(denial.details_json)).toEqual({ permission: 'standard.import.write' })
+    await loginAs(DEMO_ADMIN)
+  })
+
+  it('批次原件下载：成功记一行 archive.download（对象为批次、详情带文件名）；被权限拒绝记 permission.denied（带对象与权限码）；批次不存在不记', async () => {
+    await loginAs(DEMO_ADMIN)
+    const id = await uploadFixture('oplog-archive')
+    const archiveUrl = `/api/import/batches/${id}/archive`
+
+    // 批次不存在：404，不记下载日志（只记成功的下载）
+    expect((await apiRequest('/api/import/batches/999999/archive')).status).toBe(404)
+    expect(opLogRows('archive.download', 999999)).toEqual([])
+
+    // 下载成功：记一行
+    expect((await apiRequest(archiveUrl)).status).toBe(200)
+    expect(opLogRows('archive.download', id)).toEqual([
+      {
+        id: expect.any(Number),
+        actor_id: userIdOf(DEMO_ADMIN),
+        actor_snapshot_json: JSON.stringify({ account: DEMO_ADMIN, displayName: ADMIN_DISPLAY }),
+        action: 'archive.download',
+        object_type: 'import_batch',
+        object_id: id,
+        result: 'success',
+        details_json: JSON.stringify({ fileName: 'fixture-oplog-archive.docx' }),
+      },
+    ])
+
+    // 审计员下载：403 之前先记 permission.denied——详情带被拒的权限码，对象列就是被拒下载的批次
+    await loginAs('zhangzhiming')
+    const denied = await apiRequest(archiveUrl)
+    expect(denied.status).toBe(403)
+    expect(opLogRows('permission.denied', id)).toEqual([
+      {
+        id: expect.any(Number),
+        actor_id: userIdOf('zhangzhiming'),
+        actor_snapshot_json: JSON.stringify({ account: 'zhangzhiming', displayName: '张志明' }),
+        action: 'permission.denied',
+        object_type: 'import_batch',
+        object_id: id,
+        result: 'failure',
+        details_json: JSON.stringify({ permission: 'standard.archive.download' }),
+      },
+    ])
+    // 未登录：登录门先拦，到不了判权这一层，也不记（没有可记的操作人）
+    const before = opLogRows('permission.denied', id).length
+    const anon = await fetch(archiveUrl)
+    expect(anon.status).toBe(401)
+    expect(opLogRows('permission.denied', id)).toHaveLength(before)
+    await loginAs(DEMO_ADMIN)
+  })
+})

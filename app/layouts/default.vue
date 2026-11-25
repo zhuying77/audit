@@ -34,7 +34,10 @@ const ROLE_LABELS: Record<string, string> = {
 const rolesText = computed(() =>
   (user.value?.roles ?? []).map((code) => ROLE_LABELS[code] ?? code).join('、') || '无')
 
-const menus: { label: string; children: { label: string; to: string }[] }[] = [
+/** 侧栏菜单（规格「菜单访问」一节）：M1（里程碑 1，检查单）工单 05 起按权限显示的只有「操作日志」——
+ *  需 log.operation.view（种子只绑给系统管理员），没有的人不显示这一项；其余七项对任何登录用户都显示。
+ *  服务端校验不依赖菜单是否显示：没有权限的人直接调日志接口 403 */
+const menus = computed<{ label: string; children: { label: string; to: string }[] }[]>(() => [
   {
     label: '审计事项管理',
     children: [
@@ -44,8 +47,13 @@ const menus: { label: string; children: { label: string; to: string }[] }[] = [
     ],
   },
   { label: '审计员资质管理', children: [{ label: '审计员档案', to: '/auditors' }] },
-  { label: '系统管理', children: [{ label: '参数配置', to: '/settings' }] },
-]
+  {
+    label: '系统管理',
+    children: auth.can('log.operation.view')
+      ? [{ label: '参数配置', to: '/settings' }, { label: '操作日志', to: '/operation-logs' }]
+      : [{ label: '参数配置', to: '/settings' }],
+  },
+])
 
 const loggingOut = ref(false)
 async function onCommand(command: string | number | object) {

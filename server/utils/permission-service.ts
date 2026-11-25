@@ -13,6 +13,8 @@ import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import { useDb } from '../db'
 import { role, userRole } from '../db/schema'
 import { currentUser, type SessionUser } from './session'
+import { activeRoleBindingConditions } from './role-binding'
+import { recordOperation, type OperationObjectType } from './operation-log-service'
 import { todayInChina } from '#shared/utils/china-date'
 
 type Db = BetterSQLite3Database<typeof import('../db/schema')>
@@ -57,11 +59,9 @@ export function permissionsOf(db: Db, userId: number, today: string): EffectiveP
     .innerJoin(role, eq(userRole.roleId, role.id))
     .where(and(
       eq(userRole.userId, userId),
-      eq(userRole.status, 'active'),
-      eq(role.status, 'active'),
-      // 生效日与截止日都是「年-月-日」，与「今天」按同一格式比较；截止日当天仍算有效（同 china-date 的 isExpiredOn 口径）
-      sql`${userRole.validFrom} <= ${today}`,
-      sql`(${userRole.validUntil} is null or ${userRole.validUntil} >= ${today})`,
+      // 「在用且当天有效」（绑定在用＋角色在用＋当天在有效期内）与名册共用一份条件（role-binding.ts，
+      // M1（里程碑 1，检查单）工单 05 的附加任务：原先这里是一段 raw sql（结构化查询语言）比较片段，收拢后行为不变）
+      ...activeRoleBindingConditions(today),
     ))
     .orderBy(asc(userRole.id)).all()
   const roles: string[] = []
@@ -77,14 +77,33 @@ export function permissionsOf(db: Db, userId: number, today: string): EffectiveP
 /** 未登录调用受控接口的原因：与登录门（server/middleware/auth-gate.ts）同一句 */
 const UNAUTHENTICATED_MESSAGE = '未登录或登录已失效，请重新登录'
 
+/** 权限判定的对象信息（M1（里程碑 1，检查单）工单 05）：被访问对象的类型与标识——判无权时写进 permission.denied
+ *  日志的对象列，日志查询里能看出「对哪个对象的访问被拒了」。不传则日志不带对象（登录页之外的多数接口没有天然对象） */
+export interface PermissionTarget {
+  objectType: OperationObjectType
+  objectId: number
+}
+
 /** 受控接口的权限闸：未登录 401；无权 403——原因写「没有「某权限的中文名」权限」，库里还没有任何在用的角色绑定时
  *  追加「这个库还没有装入角色数据，请重跑种子后再试」（开发库尚未重跑种子的情形，见规格待用户裁定 D8）。
- *  通过时返回当前用户：接口要记操作人时直接接住返回值（本票不另带参数；工单 05 记权限拒绝日志需要对象信息时再扩） */
-export function requirePermission(event: H3Event, code: PermissionCode): SessionUser {
+ *  判无权时先记一行 permission.denied 操作日志（M1（里程碑 1，检查单）工单 05，详情带被拒的权限码，
+ *  传了对象信息时一并记对象类型与标识；未登录不记——没有可记的操作人），再抛 403。
+ *  通过时返回当前用户：接口要记操作人或再写操作日志时直接接住返回值。
+ *  第三个参数（对象信息）是可选的：既有调用不传时行为不变（只是拒绝日志不带对象） */
+export function requirePermission(event: H3Event, code: PermissionCode, target?: PermissionTarget): SessionUser {
   const user = currentUser(event)
   if (!user) throw createError({ statusCode: 401, statusMessage: 'Unauthorized', message: UNAUTHENTICATED_MESSAGE })
   const { permissions, activeBindings } = permissionsOf(useDb(), user.id, todayInChina())
   if (!permissions.includes(code)) {
+    recordOperation(useDb(), {
+      actorId: user.id,
+      actor: { account: user.account, displayName: user.displayName },
+      action: 'permission.denied',
+      objectType: target?.objectType,
+      objectId: target?.objectId,
+      result: 'failure',
+      details: { permission: code },
+    })
     const suffix = activeBindings === 0 ? '。这个库还没有装入角色数据，请重跑种子后再试' : ''
     throw createError({ statusCode: 403, statusMessage: 'Forbidden', message: `没有「${PERMISSIONS[code]}」权限${suffix}` })
   }

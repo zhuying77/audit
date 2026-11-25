@@ -695,6 +695,104 @@ describe('配置版本（M0（里程碑 0）工单 03）', () => {
   })
 })
 
+describe('操作日志（M1（里程碑 1，检查单）工单 05：登录、退出与日志查询）', () => {
+  /** 日志查询接口的返回体形状（服务端 listOperationLogs 的输出加操作人下拉用的 actors） */
+  interface LogsBody {
+    total: number
+    items: {
+      id: number; occurredAt: string; action: string; actionName: string
+      actorId: number | null; actor: { account: string; displayName?: string }
+      objectType: string | null; objectId: number | null; result: string; details: Record<string, unknown>
+    }[]
+    actors: { id: number; account: string; displayName: string }[]
+  }
+  const logs = async (query = ''): Promise<LogsBody> => apiFetch<LogsBody>(`/api/logs/operations${query ? `?${query}` : ''}`)
+  const userIdOf = (account: string) =>
+    (testDb.all(sql`select id from app_user where account = ${account}`) as { id: number }[])[0]!.id
+
+  it('登录成功、登录失败、退出各写一行：成功行带操作人标识与快照；失败行操作人标识为空、快照记被尝试的账号、详情只有原因；没有会话时退出不记', async () => {
+    clearSession()
+    // 登录成功（王璐是种子里的审计员）
+    const res = await postJson('/api/auth/login', { account: 'wanglu' })
+    expect(res.status).toBe(200)
+    // 登录失败：账号不存在（带着有效会话发起，被拒绝的登录不改写会话——这里只关心日志）
+    const rejected = await postJson('/api/auth/login', { account: 'nobody-here' })
+    expect(rejected.status).toBe(400)
+    // 退出（有效会话）
+    expect((await postJson('/api/auth/logout')).status).toBe(200)
+    const wanglu = userIdOf('wanglu')
+    // 没有会话时再退出一次：照常成功，但不记日志（先换管理员登录拿到查询权，再核对条数）
+    expect((await postJson('/api/auth/logout')).status).toBe(200)
+    await loginAs(DEMO_ADMIN)
+
+    // 登录成功行：操作人标识、账号与姓名快照齐全，动作与结果正确
+    const successes = await logs(`actor=${wanglu}&action=login.success`)
+    expect(successes.items[0]).toMatchObject({
+      action: 'login.success', actionName: '登录成功', actorId: wanglu, result: 'success',
+      actor: { account: 'wanglu', displayName: '王璐' }, objectType: null, objectId: null,
+    })
+    // 登录失败行（最近一条就是上面那次）：操作人标识为空，快照记被尝试的账号，详情只有原因——没有任何凭据字段
+    const failures = await logs('action=login.failure')
+    expect(failures.items[0]).toMatchObject({
+      action: 'login.failure', actionName: '登录失败', actorId: null, result: 'failure',
+      actor: { account: 'nobody-here' },
+    })
+    expect(failures.items[0]!.details).toEqual({ reason: '账号不存在' })
+    // 退出行：王璐只有一条（第二次退出没有会话，没有再记）
+    const logouts = await logs(`actor=${wanglu}&action=logout`)
+    expect(logouts.total).toBe(1)
+    expect(logouts.items[0]).toMatchObject({ action: 'logout', actionName: '退出登录', actorId: wanglu, result: 'success' })
+    // 按时间倒序：同一份结果里发生时间不增
+    const any = await logs('size=50')
+    for (let i = 1; i < any.items.length; i += 1) {
+      expect(any.items[i - 1]!.occurredAt >= any.items[i]!.occurredAt, `第 ${i} 行`).toBe(true)
+    }
+    // 操作人下拉的取人：只在日志里实际出现过的人（演示管理员登录过、王璐登录过；快照姓名带全）
+    const actorOptions = any.actors.map((a) => a.account)
+    for (const account of ['admin', 'wanglu']) expect(actorOptions, account).toContain(account)
+  })
+
+  it('日志查询接口：未登录 401、无权限 403 并带可读原因；入参不合法 400 并说明原因；分页夹取不报错', async () => {
+    // 未登录：登录门先拦
+    clearSession()
+    const anon = await apiRequest('/api/logs/operations')
+    expect([anon.status, await rejectReason(anon)]).toEqual([401, UNAUTHENTICATED])
+    // 审计员（张志明只持有自制检查单的编制权）：403，原因按权限矩阵独立抄录
+    await loginAs('zhangzhiming')
+    const denied = await apiRequest('/api/logs/operations')
+    expect(denied.status).toBe(403)
+    expect(((await denied.json()) as { message?: string }).message).toBe('没有「查看操作日志」权限')
+
+    // 演示管理员（绑系统管理员）：照常查询
+    await loginAs(DEMO_ADMIN)
+    const ok = await apiRequest('/api/logs/operations')
+    expect(ok.status).toBe(200)
+
+    // 入参不合法：操作人、动作、日期形态、起止关系、半边区间
+    const bad = async (query: string, reason: string) => {
+      const res = await apiRequest(`/api/logs/operations?${query}`)
+      expect([res.status, await rejectReason(res)], query).toEqual([400, reason])
+    }
+    await bad('actor=abc', '操作人必须是正整数')
+    await bad('actor=0', '操作人必须是正整数')
+    await bad('actor=-1', '操作人必须是正整数')
+    await bad('action=bogus', '未知的动作：bogus')
+    await bad('from=2026/11/25&to=2026/11/26', '起始日期必须是「年-月-日」的真实日期，形如 2026-11-25')
+    await bad('from=2026-11-25&to=2026-13-01', '截止日期必须是「年-月-日」的真实日期，形如 2026-11-25')
+    await bad('from=2026-11-26&to=2026-11-25', '起始日期不能晚于截止日期')
+    await bad('from=2026-11-25', '起止日期要一起给出')
+    // 合法筛选：动作只出该动作的行；分页参数不合法也不报错（夹取：页码回 1、0 条回默认 20、超上限回 100）
+    const failures = await logs('action=login.failure&size=5')
+    expect(failures.items.every((r) => r.action === 'login.failure')).toBe(true)
+    expect(failures.items.length).toBeLessThanOrEqual(5)
+    const clamped = await logs('page=-1&size=0')
+    expect(clamped.items.length).toBeLessThanOrEqual(20)
+    const big = await logs('size=1000')
+    expect(big.items.length).toBeLessThanOrEqual(100)
+    expect(big.total).toBe(clamped.total) // 同一份无筛选条件，只是分页参数不同
+  })
+})
+
 describe('库还没有迁移时（M0（里程碑 0）工单 03）', () => {
   const MISSING = (table: string) => `数据库里没有数据表「${table}」：这个库可能还没有执行迁移，或者连接的不是预期的库`
 
