@@ -14,7 +14,9 @@ import { CHINA_OFFSET_MS } from '#shared/utils/china-date'
 type Db = BetterSQLite3Database<typeof import('../db/schema')>
 
 /** 动作清单与中文名，在这里定义一处（规格「操作日志」一节）。查询接口的动作筛选只认清单内的值；
- *  页面动作下拉的中文名是照这份清单独立抄录的显示副本（页面不导入服务端代码） */
+ *  页面动作下拉的中文名是照这份清单独立抄录的显示副本（页面不导入服务端代码）。
+ *  M2（里程碑 2，计划与执行）工单 06 接入 evidence.download（规格登记 M2 侧三个动作之一；
+ *  offline.export 与 offline.return 随工单 08 离线导出与回传接入） */
 export const OPERATION_ACTIONS = {
   'login.success': '登录成功',
   'login.failure': '登录失败',
@@ -23,13 +25,14 @@ export const OPERATION_ACTIONS = {
   'archive.download': '批次原件下载',
   'permission.denied': '权限拒绝',
   'template.export': '模板导出', // 本票只登记，工单 11 接入
+  'evidence.download': '证据附件下载（含预览）', // 工单 06 接入
 } as const
 
 /** 动作码：OPERATION_ACTIONS 的键 */
 export type OperationAction = keyof typeof OPERATION_ACTIONS
 
-/** 操作日志的对象类型白名单（规格「数据约定」：操作日志的对象类型只有这两个） */
-export type OperationObjectType = 'import_batch' | 'checklist_template'
+/** 操作日志的对象类型白名单（M1（里程碑 1，检查单）两个＋工单 06 加 assessment（证据附件下载与被拒日志）） */
+export type OperationObjectType = 'import_batch' | 'checklist_template' | 'assessment'
 
 /** 操作人快照：账号与姓名。登录失败取不到操作人时，account 记被尝试的账号（姓名缺省） */
 export interface OperationActorSnapshot {

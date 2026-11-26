@@ -1,4 +1,4 @@
-// 计划服务的服务层测试（M2（里程碑 2，计划与执行）工单 01 年度计划编制＋工单 02 审批与发布，组票打包实施）。
+// 计划服务的服务层测试（M2（里程碑 2，计划与执行）工单 01 年度计划编制＋工单 02 审批与发布＋工单 03 计划变更·调减）。
 // 覆盖票面验收里服务层能验的各条：
 // - 编号服务四类编号（PB（计划批次）/PE（计划条目）/AP（审计项目）/问题编号），问题编号按 numbering 配置按「年月＋类型＋单位」分组递增；唯一冲突重算一次；
 // - 批次创建：编号 PB（计划批次）-年-三位序号系统生成不可改、同年递增、年份必填、草稿状态、记 created 业务事件；
@@ -10,7 +10,13 @@
 //   缺项与逾期提示、拟派组长月份冲突、专项条目的实例不计入事实；推导不回写库（前后库无变化）；完成率口径手工重算比对；
 // - 工单 02：提交（流程快照、pending 待办、assignedTo）、审批（通过保持 under_review、退回意见必填、幂等由待办办结拦住）、
 //   发布（事务内冻结整批快照与条目发布范围快照、original_selection_json 定格）、快照保护（发布后来源检查单出新版，
-//   快照与钉版不变）、已发布/审批中不可编辑删除、专项独立提交与批准、引用更新提示与一键更新（只对草稿批次生效）。
+//   快照与钉版不变）、已发布/审批中不可编辑删除、专项独立提交与批准、引用更新提示与一键更新（只对草稿批次生效）；
+// - 工单 03：调减申请的校验（仅生效条目、至少一张、行属条目、混有已填写实例整单拒绝）、草稿可改可删、
+//   提交（流程快照、待办、重复提交被状态条件挡）、审批（通过即同事务应用——行转 reduced、未填写实例退出实施队列、
+//   条目全部调减时转 reduced、写 approvedBy/approvedAt/appliedAt；退回意见必填；重复审批被拒）、
+//   完成率分母排除（三行构造手工重算：一行已提交、一行已填写不可调、一行未实施被调）、不物理删除、
+//   库约束 ck_execution_reduce_guard 兜底、变更业务事件四条（created/submitted/approved/applied，对象类型 plan_change）、
+//   变更历史追溯时间线（条目＋变更单＋任务＋实例事件聚合，动作中文标签与摘要）。
 //
 // 隔离：全程只用本文件专属的隔离库 data/test-m2-plan.db 与存档目录 data/test-m2-plan-uploads
 //（先清旁文件再建，跑完整条迁移链并装入种子；连库经 DATABASE_URL 显式指向专属库），
@@ -28,7 +34,7 @@ import { useDb } from '../server/db'
 import { seed } from '../server/db/seed'
 import {
   appSetting, appUser, auditItem, auditPlanBatch, auditPlanEntry, assessment, auditTask, businessEvent,
-  checklist, checklistExecution, checklistVersion, issue, organization, planChecklist,
+  checklist, checklistExecution, checklistVersion, issue, organization, planChange, planChecklist,
 } from '../server/db/schema'
 import { importDocx } from '../server/utils/import-service'
 import { confirmMany } from '../server/utils/review-service'
@@ -40,15 +46,17 @@ import {
 import { createTemplate, publishTemplate } from '../server/utils/checklist-template-service'
 import { nextBatchCode, nextEntryCode, nextIssueNumber, nextTaskCode, insertWithCodeRetry } from '../server/utils/numbering-service'
 import {
-  addMonths, completionRate, coveragePreview, dueHint, lastAuditFacts, loadAuditFrequency, nextDueDate,
-  chinaDateOf, tierCodeOfAuditType,
+  addMonths, completionRate, completionRateByEntry, coveragePreview, dueHint, lastAuditFacts, loadAuditFrequency,
+  nextDueDate, chinaDateOf, tierCodeOfAuditType,
 } from '../server/utils/plan-derivation'
 import {
-  createBatch, copyEntry, deleteBatch, deleteEntry, getBatchDetail,
-  listBatches, listSpecialEntries, listStaleReferences, PlanNotFound, PlanRejected, publishPlanBatch,
-  refreshReferences, reviewBatch, reviewSpecialEntry, setPlanChecklists, submitBatch, submitSpecialEntry,
-  upsertEntry,
+  createBatch, copyEntry, createReduction, deleteBatch, deleteEntry, deleteReduction, entryChangeHistory,
+  getBatchDetail, listBatches, listChanges, listSpecialEntries, listStaleReferences, PlanNotFound, PlanRejected,
+  publishPlanBatch, refreshReferences, reviewBatch, reviewReduction, reviewSpecialEntry, setPlanChecklists,
+  submitBatch, submitReduction, submitSpecialEntry, updateReduction, upsertEntry,
 } from '../server/utils/plan-service'
+import { assignOwner, dispatch, ensureTask, setMembers, updateSchedule } from '../server/utils/task-dispatch-service'
+import { listQueue, saveAssessment } from '../server/utils/execution-service'
 import { createTestIsolation } from './helpers/test-isolation'
 
 const repoRoot = join(import.meta.dirname, '..')
@@ -910,5 +918,295 @@ describe('工单 02：专项条目独立提交与批准', () => {
       .where(eq(auditPlanBatch.planYear, 2034)).limit(1).all()
     if (!row) throw new Error('引用更新批次不存在')
     return row.id
+  }
+})
+
+// ———————————————— 工单 03：计划变更·调减与变更历史 ————————————————
+
+describe('工单 03：计划变更·调减（申请、审批、应用、完成率分母排除、变更历史）', () => {
+  /** 调减批次 B6（2035，已发布）：E6 南京 SA（系统审计）预挂 ORG（组织）1.1/1.2/1.3 三行并下发 */
+  let b6Id = 0
+  let e6Id = 0
+  let row61 = 0
+  let row62 = 0
+  let row63 = 0
+  let ex61 = 0
+  let ex62 = 0
+  let ex63 = 0
+  /** 张志明（有 ORG（组织）授权）作为三张单的负责人兼分工人 */
+  const ZHANG = (() => {
+    const id = userIdByAccount('zhangzhiming')
+    const [row] = db.select({ displayName: appUser.displayName }).from(appUser).where(eq(appUser.id, id)).limit(1).all()
+    return { id, account: 'zhangzhiming', displayName: row?.displayName ?? 'zhangzhiming' }
+  })()
+  /** 整条调减用的单行条目 E7（2036 批次，已发布，未下发） */
+  let e7Id = 0
+  let e7RowId = 0
+
+  beforeAll(() => {
+    // 调减批次：三行预挂 → 审批发布 → 建任务 → 成员与负责人 → 下发（真实下发路径——工单 04 已落地）
+    b6Id = createBatch(db, ACTOR, { planYear: 2035, name: '2035 年度审计计划（调减）' }, NOW).batchId
+    e6Id = upsertEntry(db, ACTOR, {
+      sourceType: 'annual', batchId: b6Id, name: '2035 南京系统审计（调减）', auditedUnitId: orgIdByCode(NJ),
+      auditType: 'SA', disciplineCodes: ['ORG'], plannedMonthFrom: '2035-03', plannedMonthUntil: '2035-03',
+    }, NOW).entryId
+    setPlanChecklists(db, ACTOR, e6Id, [
+      { checklistId: stdChecklist('ORG 1.1').id },
+      { checklistId: stdChecklist('ORG 1.2').id },
+      { checklistId: stdChecklist('ORG 1.3').id },
+    ], NOW)
+    submitBatch(db, ACTOR, b6Id, NOW)
+    reviewBatch(db, ACTOR, b6Id, { decision: 'approve' }, NOW)
+    publishPlanBatch(db, ACTOR, b6Id, NOW)
+    const rows = planRowsOf(e6Id)
+    row61 = rows[0]!.id
+    row62 = rows[1]!.id
+    row63 = rows[2]!.id
+    const taskId = ensureTask(db, ACTOR, e6Id, NOW).taskId
+    setMembers(db, ACTOR, taskId, [ZHANG.id], NOW)
+    updateSchedule(db, ACTOR, taskId, {
+      leaderId: ZHANG.id,
+      dates: { [String(row61)]: '2035-03-10', [String(row62)]: '2035-03-11', [String(row63)]: '2035-03-12' },
+    }, NOW)
+    for (const rowId of [row61, row62, row63]) assignOwner(db, ACTOR, taskId, rowId, ZHANG.id, NOW)
+    const dispatched = dispatch(db, ACTOR, taskId, [row61, row62, row63], NOW)
+    expect(dispatched.dispatchedCount).toBe(3)
+    ex61 = executionOfRowId(row61)
+    ex62 = executionOfRowId(row62)
+    ex63 = executionOfRowId(row63)
+    // 构造三行状态（票面验收的完成率构造：一行已提交、一行已填写未提交不可调、一行未实施被调）：
+    // - ORG 1.1：已提交（first_filled_at＋first_submitted_at 直插事实——完成分子保留）
+    db.update(checklistExecution).set({
+      firstFilledAt: '2035-03-10T02:00:00.000Z', status: 'submitted', firstSubmittedAt: '2035-03-10T03:00:00.000Z',
+    }).where(eq(checklistExecution.id, ex61)).run()
+    // - ORG 1.2：已填写未提交（走真实保存锁版路径——saveAssessment 实质内容写 first_filled_at）
+    const [verRow] = db.select().from(checklistExecution).where(eq(checklistExecution.id, ex62)).limit(1).all()
+    const item = db.select().from(assessment).where(eq(assessment.executionId, ex62)).all()[0]!
+    saveAssessment(db, ZHANG, ex62, item.itemKey, {
+      updatedRevision: item.updatedRevision, checklistVersionId: verRow!.checklistVersionId,
+      comment: '现场说明（已填写实例的保护用例）',
+    }, NOW)
+    // - ORG 1.3：保持未实施（not_started、first_filled_at 空）——被调减的一行
+
+    // 整条调减用的单行条目 E7（2036 批次，已发布、未下发）
+    const b7Id = createBatch(db, ACTOR, { planYear: 2036, name: '2036 年度审计计划（整条调减）' }, NOW).batchId
+    e7Id = upsertEntry(db, ACTOR, {
+      sourceType: 'annual', batchId: b7Id, name: '2036 南京系统审计（整条调减）', auditedUnitId: orgIdByCode(NJ),
+      auditType: 'SA', disciplineCodes: ['ORG'], plannedMonthFrom: '2036-03', plannedMonthUntil: '2036-03',
+    }, NOW).entryId
+    setPlanChecklists(db, ACTOR, e7Id, [{ checklistId: stdChecklist('ORG 1.2').id }], NOW)
+    submitBatch(db, ACTOR, b7Id, NOW)
+    reviewBatch(db, ACTOR, b7Id, { decision: 'approve' }, NOW)
+    publishPlanBatch(db, ACTOR, b7Id, NOW)
+    e7RowId = planRowsOf(e7Id)[0]!.id
+  })
+
+  /** 实例标识按计划行定位（下发生成的实例） */
+  function executionOfRowId(planChecklistId: number): number {
+    const [row] = db.select({ id: checklistExecution.id }).from(checklistExecution)
+      .where(eq(checklistExecution.planChecklistId, planChecklistId)).limit(1).all()
+    if (!row) throw new Error(`计划行 ${planChecklistId} 没有实例`)
+    return row.id
+  }
+
+  it('申请校验：非生效条目、空行清单、行不属于条目、混有已填写实例的整单拒绝（服务层先拒，可读原因）', () => {
+    // 非生效条目（草稿的专项条目不能发起调减）
+    const draftEntry = upsertEntry(db, ACTOR, {
+      sourceType: 'special', name: '草稿专项不能调减', auditedUnitId: orgIdByCode(NJ), auditType: 'SP',
+      disciplineCodes: ['ORG'], plannedMonthFrom: '2035-09', plannedMonthUntil: '2035-09',
+    }, NOW)
+    expect(() => createReduction(db, ACTOR, draftEntry.entryId, { planChecklistIds: [row61], reason: 'x' }, NOW))
+      .toThrow(/只有生效/)
+    // 空行清单与形状不合法
+    expect(() => createReduction(db, ACTOR, e6Id, { planChecklistIds: [], reason: 'x' }, NOW)).toThrow(/至少一张/)
+    expect(() => createReduction(db, ACTOR, e6Id, { planChecklistIds: [row61], reason: '' }, NOW)).toThrow(/原因必填/)
+    // 行不属于条目（借已批准的专项条目——生效状态，行校验才走到「不属于条目」）
+    const specialId = listSpecialEntries(db, { status: 'active' }).items[0]?.id ?? 0
+    expect(() => createReduction(db, ACTOR, specialId, { planChecklistIds: [row61], reason: 'x' }, NOW)).toThrow(PlanNotFound)
+    // 混有已填写实例的计划行 → 整单拒绝，不留下申请行
+    const changesBefore = db.select().from(planChange).all().length
+    expect(() => createReduction(db, ACTOR, e6Id, { planChecklistIds: [row63, row62], reason: '混有已填写的行' }, NOW))
+      .toThrow(/已有填写内容，不能调减/)
+    expect(db.select().from(planChange).all().length).toBe(changesBefore)
+  })
+
+  it('创建草稿：前后快照（前＝当前范围与实例状态，后＝调减后范围）、status 草稿、created 事件（对象类型 plan_change）', () => {
+    const created = createReduction(db, ACTOR, e6Id, { planChecklistIds: [row63], reason: '该专业今年不再安排' }, NOW)
+    expect(created).toMatchObject({ status: 'draft', planChecklistCount: 1 })
+    const [row] = db.select().from(planChange).where(eq(planChange.id, created.changeId)).limit(1).all()
+    expect(row).toMatchObject({ planEntryId: e6Id, changeType: 'reduce', status: 'draft', requestedBy: adminId, approvedBy: null, appliedAt: null })
+    const before = JSON.parse(row!.beforeSnapshotJson) as { planChecklists: { id: number; firstFilledAt: string | null }[]; entryStatus: string; reducedPlanChecklistIds: number[] }
+    const after = JSON.parse(row!.afterSnapshotJson) as { planChecklists: { id: number }[]; entryStatus: string }
+    expect(before.entryStatus).toBe('active')
+    expect(before.reducedPlanChecklistIds).toEqual([row63])
+    expect(before.planChecklists.map((r) => r.id)).toEqual([row61, row62, row63])
+    // 快照带实例状态：ORG 1.1 已提交、ORG 1.2 已填写（first_filled_at 非空）、ORG 1.3 未填写
+    const snapshotById = new Map(before.planChecklists.map((r) => [r.id, r]))
+    expect(snapshotById.get(row61)!.firstFilledAt).not.toBeNull()
+    expect(snapshotById.get(row62)!.firstFilledAt).not.toBeNull()
+    expect(snapshotById.get(row63)!.firstFilledAt).toBeNull()
+    // 后快照＝调减后范围（ORG 1.3 移出）
+    expect(after.planChecklists.map((r) => r.id)).toEqual([row61, row62])
+    // created 业务事件（对象类型 plan_change）
+    const events = eventsOf('plan_change', created.changeId)
+    expect(events.map((e) => e.action)).toEqual(['created'])
+    expect(JSON.parse(events[0]!.contentSnapshotJson!)).toMatchObject({ changeType: 'reduce', planChecklistIds: [row63] })
+  })
+
+  it('草稿可改可删：修改行清单与原因（快照重算、saved 事件）、删除草稿（事件随对象一并移除）', () => {
+    const draft = createReduction(db, ACTOR, e6Id, { planChecklistIds: [row63], reason: '初稿原因' }, NOW)
+    const updated = updateReduction(db, ACTOR, draft.changeId, { planChecklistIds: [row63], reason: '改后的原因' }, NOW)
+    expect(updated.status).toBe('draft')
+    const [row] = db.select().from(planChange).where(eq(planChange.id, draft.changeId)).limit(1).all()
+    expect(row!.reason).toBe('改后的原因')
+    expect(eventsOf('plan_change', draft.changeId).map((e) => e.action)).toEqual(['created', 'saved'])
+    // 已提交的不可改、不可删（借后面提交的申请验证在「提交」用例里做）；这里删草稿
+    expect(deleteReduction(db, ACTOR, draft.changeId, NOW)).toEqual({ deleted: true })
+    expect(db.select().from(planChange).where(eq(planChange.id, draft.changeId)).all()).toHaveLength(0)
+    expect(eventsOf('plan_change', draft.changeId)).toHaveLength(0)
+  })
+
+  it('提交：流程快照（plan_workflow 单节点）、提交待办指向审批人、重复提交被状态条件挡；已提交的申请不可改删', () => {
+    const draft = createReduction(db, ACTOR, e6Id, { planChecklistIds: [row63], reason: '提交审批的申请' }, NOW)
+    const submitted = submitReduction(db, ACTOR, draft.changeId, NOW)
+    expect(submitted.status).toBe('under_review')
+    expect(submitted.workflow).toMatchObject({ revisionNo: 1, nodes: [{ code: 'approve', permission: 'plan.approve' }] })
+    const [row] = db.select().from(planChange).where(eq(planChange.id, draft.changeId)).limit(1).all()
+    expect(row!.status).toBe('under_review')
+    expect(JSON.parse(row!.workflowSnapshotJson)).toMatchObject({ revisionNo: 1 })
+    // 提交事件先记 pending 待办（assignedTo 指向审批人）
+    const pending = eventsOf('plan_change', draft.changeId).find((e) => e.action === 'submitted')!
+    expect(pending.state).toBe('pending')
+    expect(pending.assignedTo).toBe(adminId)
+    // 重复提交被状态条件挡住
+    expect(() => submitReduction(db, ACTOR, draft.changeId, NOW)).toThrow(/只有草稿或已退回的调减申请可以提交/)
+    // 已提交的申请不可改、不可删
+    expect(() => updateReduction(db, ACTOR, draft.changeId, { planChecklistIds: [row63], reason: 'x' }, NOW)).toThrow(/可以修改/)
+    expect(() => deleteReduction(db, ACTOR, draft.changeId, NOW)).toThrow(/只有草稿申请可以删除/)
+  })
+
+  it('审批：退回意见必填、退回后可改可重提；重复审批被待办办结拦住；审批人不通过不改范围', () => {
+    const draft = createReduction(db, ACTOR, e6Id, { planChecklistIds: [row63], reason: '退回重提用例' }, NOW)
+    submitReduction(db, ACTOR, draft.changeId, NOW)
+    expect(() => reviewReduction(db, ACTOR, draft.changeId, { decision: 'return' }, NOW)).toThrow(/退回必须填写意见/)
+    const returned = reviewReduction(db, ACTOR, draft.changeId, { decision: 'return', comment: '范围请重核' }, NOW)
+    expect(returned.status).toBe('returned')
+    expect(returned.applied).toBeNull()
+    const [row] = db.select().from(planChange).where(eq(planChange.id, draft.changeId)).limit(1).all()
+    expect(row!.status).toBe('returned')
+    // 退回不改任何范围（行仍 active）
+    expect(planChecklistRow(row63).status).toBe('active')
+    // 退回后可改可重提
+    updateReduction(db, ACTOR, draft.changeId, { planChecklistIds: [row63], reason: '重核后的原因' }, NOW)
+    expect(submitReduction(db, ACTOR, draft.changeId, NOW).status).toBe('under_review')
+    // 退回事件带了意见
+    expect(eventsOf('plan_change', draft.changeId).find((e) => e.action === 'returned')!.comment).toBe('范围请重核')
+    // 留在审批中给「通过即应用」用例
+    pendingChangeId = draft.changeId
+  })
+
+  /** 「审批：通过即同事务应用」用例的申请（上一用例留下） */
+  let pendingChangeId = 0
+
+  it('通过即同事务应用：写 approvedBy/approvedAt/appliedAt、行转 reduced、未填写实例退出实施队列；重复审批被拒', () => {
+    const rateBefore = completionRate(db, { unitId: orgIdByCode(NJ) }, NOW)
+    const reviewed = reviewReduction(db, ACTOR, pendingChangeId, { decision: 'approve', comment: '同意调减' }, NOW)
+    expect(reviewed.status).toBe('approved')
+    expect(reviewed.applied).toMatchObject({ reducedPlanChecklistIds: [row63], entryReduced: false })
+    expect(reviewed.applied!.reducedExecutionIds).toEqual([ex63])
+    const [row] = db.select().from(planChange).where(eq(planChange.id, pendingChangeId)).limit(1).all()
+    expect(row).toMatchObject({ status: 'approved', approvedBy: adminId, approvedAt: NOW, appliedAt: NOW })
+    // 行转 reduced；已提交与已填写的两行不动
+    expect(planChecklistRow(row63).status).toBe('reduced')
+    expect(planChecklistRow(row61).status).toBe('active')
+    expect(planChecklistRow(row62).status).toBe('active')
+    // 未填写实例 scope_status 转 reduced 并退出实施队列；已填写/已提交实例不受影响
+    expect(db.select().from(checklistExecution).where(eq(checklistExecution.id, ex63)).limit(1).all()[0]!.scopeStatus).toBe('reduced')
+    expect(db.select().from(checklistExecution).where(eq(checklistExecution.id, ex62)).limit(1).all()[0]!.scopeStatus).toBe('active')
+    const queue = listQueue(db, { view: 'pending', actor: ACTOR }, NOW)
+    expect(queue.items.some((r) => r.executionId === ex63)).toBe(false)
+    expect(queue.items.some((r) => r.executionId === ex62)).toBe(true)
+    // 完成率分母排除（delta 口径）：南京切片分母减一、分子不变（已提交的 ORG 1.1 仍在分子里）
+    const rateAfter = completionRate(db, { unitId: orgIdByCode(NJ) }, NOW)
+    expect(rateAfter.denominator).toBe(rateBefore.denominator - 1)
+    expect(rateAfter.numerator).toBe(rateBefore.numerator)
+    // 事件序列：created、submitted、returned、saved（退回后改）、submitted（重提）、approved、applied——
+    // 创建、提交、审批办结、应用各一条（这条申请走了退回重提，所以提交出现两次）
+    const actions = eventsOf('plan_change', pendingChangeId).map((e) => e.action)
+    expect(actions).toEqual(['created', 'submitted', 'returned', 'saved', 'submitted', 'approved', 'applied'])
+    const submitted = eventsOf('plan_change', pendingChangeId).find((e) => e.action === 'submitted')!
+    expect(submitted.state).toBe('completed')
+    const applied = eventsOf('plan_change', pendingChangeId).find((e) => e.action === 'applied')!
+    expect(JSON.parse(applied.contentSnapshotJson!)).toMatchObject({ reducedPlanChecklistIds: [row63], entryReduced: false })
+    // 重复审批被拒（状态已离开审批中）
+    expect(() => reviewReduction(db, ACTOR, pendingChangeId, { decision: 'approve' }, NOW)).toThrow(/只有审批中的调减申请可以审批/)
+  })
+
+  it('完成率精确核对（按条目聚合）：三行构造手工重算——分母 3→2（被调行退出）、分子 1（已提交保留）', () => {
+    const entryRate = completionRateByEntry(db, {}).find((r) => r.entryId === e6Id)!
+    expect(entryRate).toMatchObject({ numerator: 1, denominator: 2 }) // 行 63 已调减退出分母；行 61 提交过＝分子 1
+    // 调减行不物理删除：行仍在（原编号与历史保留——PLAN-17）
+    expect(planChecklistRow(row63)).toBeDefined()
+    expect(db.select().from(planChecklist).where(eq(planChecklist.planEntryId, e6Id)).all()).toHaveLength(3)
+  })
+
+  it('整条调减：条目全部计划行调减时条目转 reduced；条目行整体退出完成率分母', () => {
+    const before = completionRateByEntry(db, {}).find((r) => r.entryId === e7Id)!
+    expect(before).toMatchObject({ numerator: 0, denominator: 1 })
+    const change = createReduction(db, ACTOR, e7Id, { planChecklistIds: [e7RowId], reason: '整条不再安排' }, NOW)
+    submitReduction(db, ACTOR, change.changeId, NOW)
+    const reviewed = reviewReduction(db, ACTOR, change.changeId, { decision: 'approve' }, NOW)
+    expect(reviewed.applied!.entryReduced).toBe(true)
+    expect(entryRow(e7Id).status).toBe('reduced')
+    // 条目转 reduced 后整条退出分母（按条目聚合里不再出现）
+    expect(completionRateByEntry(db, {}).find((r) => r.entryId === e7Id)).toBeUndefined()
+  })
+
+  it('库约束 ck_execution_reduce_guard 兜底：绕过服务层直改已填写实例的 scope_status 被数据库拒绝', () => {
+    expect(() => db.update(checklistExecution).set({ scopeStatus: 'reduced' })
+      .where(eq(checklistExecution.id, ex62)).run()).toThrow()
+    // 未填写实例直改不受约束拦（服务层的应用路径走的是 first_filled_at 为空的条件更新）
+    expect(() => db.update(checklistExecution).set({ scopeStatus: 'active' })
+      .where(eq(checklistExecution.id, ex63)).run()).not.toThrow()
+  })
+
+  it('listChanges 与变更历史追溯：申请清单带人与时间；时间线聚合条目、变更单、任务、实例事件（标签与摘要可读）', () => {
+    const changes = listChanges(db, e6Id)
+    expect(changes.length).toBeGreaterThanOrEqual(2) // 通过的那条＋退回重提用例留下的 approved 条
+    const approvedChange = changes.find((c) => c.id === pendingChangeId)!
+    expect(approvedChange).toMatchObject({
+      status: 'approved', statusLabel: '已批准', requestedByName: '演示管理员', approvedByName: '演示管理员', changeType: 'reduce',
+    })
+    expect(approvedChange.appliedAt).not.toBeNull()
+    // 时间线：条目（created/saved）＋变更单（created/submitted/approved/applied/returned）＋任务（created/rescheduled/
+    // members_updated/owner_assigned）＋实例（dispatched）按顺序聚合
+    const history = entryChangeHistory(db, e6Id)
+    const byType = new Map(history.map((h) => [h.objectType, history.filter((r) => r.objectType === h.objectType)]))
+    expect(byType.get('audit_plan_entry')!.length).toBeGreaterThan(0)
+    expect(byType.get('plan_change')!.map((r) => r.action)).toEqual(expect.arrayContaining(['created', 'submitted', 'approved', 'applied']))
+    expect(byType.get('audit_task')!.map((r) => r.action))
+      .toEqual(expect.arrayContaining(['created', 'rescheduled', 'members_updated', 'owner_assigned']))
+    expect(byType.get('checklist_execution')!.map((r) => r.action)).toEqual(expect.arrayContaining(['dispatched']))
+    // 时间有序（id 升序）
+    const ids = history.map((h) => h.id)
+    expect([...ids].sort((a, z) => a - z)).toEqual(ids)
+    // 动作中文标签与摘要：下发（负责人＋计划执行日）、排期与组长调整、变更应用（调减行数＋退出队列）
+    const dispatchedEvent = history.find((h) => h.action === 'dispatched')!
+    expect(dispatchedEvent.actionLabel).toBe('下发')
+    expect(dispatchedEvent.summary).toContain('张志明')
+    expect(history.find((h) => h.action === 'rescheduled')!.actionLabel).toBe('排期与组长调整')
+    const appliedRow = history.find((h) => h.action === 'applied')!
+    expect(appliedRow.actionLabel).toBe('变更应用')
+    expect(appliedRow.summary).toContain('退出实施队列')
+    // 摘要里的操作人可读（成员调整事件带成员名）
+    const membersRow = history.find((h) => h.action === 'members_updated')!
+    expect(membersRow.summary).toContain('张志明')
+  })
+
+  /** 按计划行标识取预挂行 */
+  function planChecklistRow(id: number) {
+    const row = db.select().from(planChecklist).where(eq(planChecklist.id, id)).limit(1).all()[0]
+    if (!row) throw new Error(`计划行 ${id} 不存在`)
+    return row
   }
 })

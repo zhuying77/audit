@@ -1,8 +1,13 @@
-// 计划服务（M2（里程碑 2，计划与执行）工单 01 年度计划编制＋工单 02 审批与发布）：
+// 计划服务（M2（里程碑 2，计划与执行）工单 01 年度计划编制＋工单 02 审批与发布＋工单 03 计划变更·调减）：
 // 批次（按年建立、草稿）、条目（年度条目挂批次、专项条目独立立项）、预挂（在用且有生效版本的检查单、
 // 已发布模板）、覆盖预演（推导在 plan-derivation.ts，本文件只做流程与校验）；
 // 工单 02：整批提交审批、通过或退回、发布（事务内冻结整批快照与各条目发布范围快照、original_selection_json 定格）、
-// 专项条目独立提交与批准、编制中引用更新提示与一键更新。
+// 专项条目独立提交与批准、编制中引用更新提示与一键更新；
+// 工单 03：调减（change_type=reduce）受控申请——对已激活条目的一张或多张 plan_checklist 发起（全选即整条调减），
+// 保存原因与前后快照，走 plan_workflow 审批，通过即在同一事务应用（行转 reduced、未填写实例 scope_status 转
+// reduced 退出实施队列、条目全部调减时转 reduced、写 appliedAt）；已填写实例服务层先拒（ck_execution_reduce_guard
+// 兜底）；变更历史追溯（演示增补，模块①得分点）：条目详情的「变更记录」聚合该条目与所属任务全部变更业务事件
+// 的时间线（调减、排期与组长变更、成员与负责人调整、下发与撤回，执行层调整不走审批但留痕可翻——D7）。
 // 口径（规格「年度计划编制」「审批与发布」两节，待用户裁定 D1—D3、D12、D13、D17 已裁定同意，权威记录 .scratch/plan-m2/ruling.md）：
 // - 批次状态链 draft → under_review → published，退回 returned 后整批重提；审批通过**不改批次状态**
 //   （保持 under_review，「审批已通过」以审批业务事件判定——状态枚举里没有「已批准」值）；
@@ -24,11 +29,11 @@
 //   （对象类型 audit_plan_batch / audit_plan_entry——规格「数据约定」的白名单）；
 //   审批事实（人、时间、意见）没有列，记业务事件（「字段撑不住」清单第 1 条）。
 // 报错映射走共用函数 domainResult：被拒绝 400（PlanRejected）、找不到 404（PlanNotFound），原因放响应体 message。
-import { and, asc, eq, inArray } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, or } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import {
-  appSetting, appUser, auditPlanBatch, auditPlanEntry, businessEvent, checklist,
-  checklistTemplate, checklistVersion, organization, planChecklist, role, userRole,
+  appSetting, appUser, auditPlanBatch, auditPlanEntry, auditTask, businessEvent, checklist,
+  checklistExecution, checklistTemplate, checklistVersion, organization, planChange, planChecklist, role, userRole,
 } from '../db/schema'
 import { DISCIPLINE_CODES } from './disciplines'
 import { todayInChina } from '#shared/utils/china-date'
@@ -89,10 +94,10 @@ function validatedMonth(raw: unknown, label: string): string {
   return raw as string
 }
 
-/** 记一条业务事件（对象类型 audit_plan_batch / audit_plan_entry；快照与意见随行带出；
- *  state pending 的提交事件给待办留落点，assignedTo 指向审批人） */
+/** 记一条业务事件（对象类型 audit_plan_batch / audit_plan_entry / plan_change——工单 03 起加变更单；
+ *  快照与意见随行带出；state pending 的提交事件给待办留落点，assignedTo 指向审批人） */
 function recordPlanEvent(db: Dbx, event: {
-  objectType: 'audit_plan_batch' | 'audit_plan_entry'
+  objectType: 'audit_plan_batch' | 'audit_plan_entry' | 'plan_change'
   objectId: number
   action: string
   actor: PlanActor
@@ -124,7 +129,7 @@ function recordPlanEvent(db: Dbx, event: {
 /** 批次与条目的业务事件清单（按发生顺序；动作、操作人、时间、意见、待办状态） */
 export interface PlanEventRow {
   id: number
-  objectType: 'audit_plan_batch' | 'audit_plan_entry'
+  objectType: 'audit_plan_batch' | 'audit_plan_entry' | 'plan_change'
   objectId: number
   action: string
   actorName: string
@@ -136,7 +141,7 @@ export interface PlanEventRow {
   snapshot: unknown | null
 }
 
-function planEvents(db: Dbx, objectType: 'audit_plan_batch' | 'audit_plan_entry', objectId: number): PlanEventRow[] {
+function planEvents(db: Dbx, objectType: 'audit_plan_batch' | 'audit_plan_entry' | 'plan_change', objectId: number): PlanEventRow[] {
   const events = db.select().from(businessEvent)
     .where(and(eq(businessEvent.objectType, objectType), eq(businessEvent.objectId, objectId)))
     .orderBy(asc(businessEvent.id)).all()
@@ -1049,7 +1054,7 @@ export interface ReviewedPlan {
 }
 
 /** 加载一条 pending 的提交待办事件；没有（可能已审批办结）给可读原因——审批幂等由待办办结拦住 */
-function pendingSubmitEventOrThrow(db: Dbx, objectType: 'audit_plan_batch' | 'audit_plan_entry', objectId: number): number {
+function pendingSubmitEventOrThrow(db: Dbx, objectType: 'audit_plan_batch' | 'audit_plan_entry' | 'plan_change', objectId: number): number {
   const [pending] = db.select({ id: businessEvent.id }).from(businessEvent)
     .where(and(
       eq(businessEvent.objectType, objectType),
@@ -1411,5 +1416,541 @@ export function refreshReferences(db: Dbx, actor: PlanActor, batchId: number, no
       })
     }
     return { updatedCount: updatedRows.length, rows: updatedRows }
+  })
+}
+
+// ---------- 计划变更·调减（工单 03） ----------
+
+/** 调减原因上限（自由文本，1000 字） */
+const CHANGE_REASON_MAX = 1000
+
+/** 调减前后快照的形状（工单 03 做法 1；快照里另存 reducedPlanChecklistIds——应用时按它定位要调减的行，
+ *  属实现需要的补充键，记录在工单 Comments） */
+interface ReductionSnapshot {
+  planChecklists: {
+    id: number
+    kind: 'checklist' | 'template'
+    code: string | null
+    name: string | null
+    versionRevision: number | null
+    executionStatus: string | null
+    firstFilledAt: string | null
+  }[]
+  entryStatus: string
+  reducedPlanChecklistIds: number[]
+}
+
+/** 一条调减申请（plan_change 行）的展示视图 */
+export interface PlanChangeView {
+  id: number
+  planEntryId: number
+  changeType: 'reduce'
+  reason: string
+  status: string
+  statusLabel: string
+  requestedById: number
+  requestedByName: string | null
+  requestedAt: string
+  approvedById: number | null
+  approvedByName: string | null
+  approvedAt: string | null
+  appliedAt: string | null
+  beforeSnapshot: unknown
+  afterSnapshot: unknown
+  workflowSnapshot: unknown | null
+}
+
+const changeStatusLabel = (status: string) =>
+  ({ draft: '草稿', under_review: '审批中', returned: '已退回', approved: '已批准', rejected: '已否决' })[status] ?? status
+
+/** 校验调减原因：必填且不超过 1000 字 */
+function validatedReason(raw: unknown): string {
+  if (typeof raw !== 'string' || !raw.trim()) reject('调减原因必填')
+  const reason = (raw as string).trim()
+  if (reason.length > CHANGE_REASON_MAX) reject(`调减原因不能超过 ${CHANGE_REASON_MAX} 字（当前 ${reason.length} 字）`)
+  return reason
+}
+
+/** 校验并解析调减的行清单：正整数数组、至少一张、去重 */
+function validatedReductionIds(raw: unknown): number[] {
+  if (!Array.isArray(raw) || raw.length === 0) reject('调减申请须指定要调减的计划行清单（至少一张）')
+  const ids: number[] = []
+  for (const item of raw) {
+    if (!Number.isInteger(item) || (item as number) <= 0) reject(`计划行标识必须是正整数，收到「${String(item)}」`)
+    if (!ids.includes(item as number)) ids.push(item as number)
+  }
+  return ids
+}
+
+/** 拼一行的快照形状（行信息＋实例状态；没有实例时实例两列为空） */
+function reductionSnapshotRow(db: Dbx, row: typeof planChecklist.$inferSelect): ReductionSnapshot['planChecklists'][number] {
+  const cl = row.checklistId !== null
+    ? db.select({ code: checklist.code, name: checklist.name }).from(checklist).where(eq(checklist.id, row.checklistId)).limit(1).all()[0]
+    : undefined
+  const tpl = row.templateId !== null
+    ? db.select({ code: checklistTemplate.code, name: checklistTemplate.name }).from(checklistTemplate).where(eq(checklistTemplate.id, row.templateId)).limit(1).all()[0]
+    : undefined
+  const ver = row.checklistVersionId !== null
+    ? db.select({ revisionNo: checklistVersion.revisionNo }).from(checklistVersion).where(eq(checklistVersion.id, row.checklistVersionId)).limit(1).all()[0]
+    : undefined
+  const [execution] = db.select({ status: checklistExecution.status, firstFilledAt: checklistExecution.firstFilledAt })
+    .from(checklistExecution).where(eq(checklistExecution.planChecklistId, row.id)).limit(1).all()
+  return {
+    id: row.id,
+    kind: row.checklistId !== null ? 'checklist' : 'template',
+    code: row.checklistId !== null ? cl?.code ?? null : tpl?.code ?? null,
+    name: row.checklistId !== null ? cl?.name ?? null : tpl?.name ?? null,
+    versionRevision: row.checklistVersionId !== null ? ver?.revisionNo ?? null : null,
+    executionStatus: execution?.status ?? null,
+    firstFilledAt: execution?.firstFilledAt ?? null,
+  }
+}
+
+/**
+ * 调减申请的行级守卫（创建、改草稿与提交前三处共用）：行须属于该条目且当前 active；
+ * 已有填写内容（first_filled_at 非空）的实例不能调减——整单拒绝并给可读原因（库约束 ck_execution_reduce_guard
+ * 在应用时兜底）。返回校验过的行清单。
+ */
+function guardReductionRows(db: Dbx, entryId: number, ids: number[]): typeof planChecklist.$inferSelect[] {
+  const rows: typeof planChecklist.$inferSelect[] = []
+  for (const id of ids) {
+    const row = db.select().from(planChecklist).where(eq(planChecklist.id, id)).limit(1).all()[0]
+    if (!row || row.planEntryId !== entryId) throw new PlanNotFound(`计划行 ${id} 不存在或不属于这个条目`)
+    if (row.status !== 'active') reject(`计划行（${reductionSnapshotRow(db, row).code ?? id}）已调减，不能重复调减`)
+    const [execution] = db.select({ firstFilledAt: checklistExecution.firstFilledAt })
+      .from(checklistExecution).where(eq(checklistExecution.planChecklistId, row.id)).limit(1).all()
+    if (execution && execution.firstFilledAt !== null)
+      reject(`检查单 ${reductionSnapshotRow(db, row).code ?? id} 已有填写内容，不能调减（已填写实例受保护；混在申请里的整单不受理）`)
+    rows.push(row)
+  }
+  return rows
+}
+
+/** 拼调减前后快照：前＝当前范围与实例状态（含要调减的行），后＝调减后范围（要调减的行移出） */
+function buildReductionSnapshots(db: Dbx, entryId: number, reduceRows: typeof planChecklist.$inferSelect[], entryStatus: string)
+  : { before: ReductionSnapshot; after: ReductionSnapshot } {
+  const reduceIds = new Set(reduceRows.map((r) => r.id))
+  const allRows = db.select().from(planChecklist)
+    .where(and(eq(planChecklist.planEntryId, entryId), eq(planChecklist.status, 'active')))
+    .orderBy(asc(planChecklist.id)).all()
+  const before: ReductionSnapshot = {
+    planChecklists: allRows.map((row) => reductionSnapshotRow(db, row)),
+    entryStatus,
+    reducedPlanChecklistIds: [...reduceIds],
+  }
+  const after: ReductionSnapshot = {
+    planChecklists: allRows.filter((row) => !reduceIds.has(row.id)).map((row) => reductionSnapshotRow(db, row)),
+    entryStatus: allRows.every((row) => reduceIds.has(row.id)) ? 'reduced' : entryStatus,
+    reducedPlanChecklistIds: [...reduceIds],
+  }
+  return { before, after }
+}
+
+/** 加载一条变更申请；不存在抛「找不到」 */
+function loadChangeOrThrow(db: Dbx, changeId: number): typeof planChange.$inferSelect {
+  if (!Number.isInteger(changeId) || changeId <= 0) reject('变更单标识必须是正整数')
+  const row = db.select().from(planChange).where(eq(planChange.id, changeId)).limit(1).all()[0]
+  if (!row) throw new PlanNotFound(`计划变更单 ${changeId} 不存在`)
+  return row
+}
+
+/**
+ * 发起调减申请（工单 03 验收第 1 条）：仅对 active（生效）条目发起；申请指定条目与要调减的计划行清单
+ * （至少一张、全选即整条调减），原因必填；前后快照记入（前＝当前范围与实例状态，后＝调减后范围）；
+ * 混有已填写实例的计划行时整单拒绝。申请保存为草稿（可改可删），记一条 created 业务事件
+ * （对象类型 plan_change——规格「数据约定」白名单）。需 plan.write（接口层判）。
+ */
+export function createReduction(db: Dbx, actor: PlanActor, entryId: number, input: {
+  planChecklistIds?: unknown
+  reason?: unknown
+}, now: string): { changeId: number; status: 'draft'; planChecklistCount: number } {
+  const entry = loadEntryOrThrow(db, entryId)
+  if (entry.status !== 'active')
+    reject(`条目 ${entry.code} 当前是「${entryStatusLabel(entry.status)}」，只有生效（已发布年度条目或已批准专项）的条目可以发起调减`)
+  const reason = validatedReason(input.reason)
+  const ids = validatedReductionIds(input.planChecklistIds)
+  return db.transaction((tx) => {
+    const d = asDb(tx)
+    const rows = guardReductionRows(d, entry.id, ids)
+    const { before, after } = buildReductionSnapshots(d, entry.id, rows, entry.status)
+    const [inserted] = d.insert(planChange).values({
+      planEntryId: entry.id, changeType: 'reduce', reason,
+      beforeSnapshotJson: JSON.stringify(before), afterSnapshotJson: JSON.stringify(after),
+      workflowSnapshotJson: '{}', status: 'draft', requestedBy: actor.id, requestedAt: now,
+    }).returning({ id: planChange.id }).all()
+    if (!inserted) throw new PlanNotFound('调减申请写入后读不到')
+    recordPlanEvent(d, {
+      objectType: 'plan_change', objectId: inserted.id, action: 'created', actor, now,
+      snapshot: { entryId: entry.id, entryCode: entry.code, changeType: 'reduce', planChecklistIds: ids, reason },
+    })
+    return { changeId: inserted.id, status: 'draft' as const, planChecklistCount: ids.length }
+  })
+}
+
+/**
+ * 修改草稿调减申请（工单 03 验收第 1 条「草稿可改」）：只有草稿或已退回的申请可改（退回后改了重提，
+ * 与批次退回重提同一口径）；行清单与原因整组校验替换，前后快照按最新范围重算。记一条 saved 业务事件。
+ */
+export function updateReduction(db: Dbx, actor: PlanActor, changeId: number, input: {
+  planChecklistIds?: unknown
+  reason?: unknown
+}, now: string): { changeId: number; status: string; planChecklistCount: number } {
+  const change = loadChangeOrThrow(db, changeId)
+  if (change.status !== 'draft' && change.status !== 'returned')
+    reject(`变更单当前是「${changeStatusLabel(change.status)}」，只有草稿或已退回的调减申请可以修改`)
+  const reason = validatedReason(input.reason)
+  const ids = validatedReductionIds(input.planChecklistIds)
+  return db.transaction((tx) => {
+    const d = asDb(tx)
+    const entry = loadEntryOrThrow(d, change.planEntryId)
+    const rows = guardReductionRows(d, entry.id, ids)
+    const { before, after } = buildReductionSnapshots(d, entry.id, rows, entry.status)
+    d.update(planChange).set({
+      reason, beforeSnapshotJson: JSON.stringify(before), afterSnapshotJson: JSON.stringify(after),
+    }).where(eq(planChange.id, change.id)).run()
+    recordPlanEvent(d, {
+      objectType: 'plan_change', objectId: change.id, action: 'saved', actor, now,
+      snapshot: { planChecklistIds: ids, reason },
+    })
+    return { changeId: change.id, status: change.status, planChecklistCount: ids.length }
+  })
+}
+
+/**
+ * 删除草稿调减申请（工单 03 验收第 1 条「草稿可删」）：只有草稿可删；删除事件随对象一并移除、不留孤儿事件
+ * （口径与 deleteBatch/deleteEntry 同一）。已提交审批与已批准的不删（历史保护）。
+ */
+export function deleteReduction(db: Dbx, actor: PlanActor, changeId: number, now: string): { deleted: true } {
+  return db.transaction((tx) => {
+    const d = asDb(tx)
+    const change = loadChangeOrThrow(d, changeId)
+    if (change.status !== 'draft')
+      reject(`变更单当前是「${changeStatusLabel(change.status)}」，只有草稿申请可以删除（已提交的走审批退回，不删除）`)
+    recordPlanEvent(d, { objectType: 'plan_change', objectId: change.id, action: 'deleted', actor, now })
+    d.delete(businessEvent).where(and(
+      eq(businessEvent.objectType, 'plan_change'), eq(businessEvent.objectId, change.id),
+    )).run()
+    d.delete(planChange).where(eq(planChange.id, change.id)).run()
+    return { deleted: true as const }
+  })
+}
+
+/**
+ * 提交调减申请（工单 03 验收第 2 条）：流程快照照工单 02 的机制（plan_workflow 单节点）——提交时把配置
+ * 标识、修订号、节点写进变更单的流程快照；提交前再过一次行级守卫（草稿保存后实例可能已被填写）；
+ * 草稿或已退回的申请可提交；提交事件先记 pending 待办（assignedTo 指向审批人）。
+ */
+export function submitReduction(db: Dbx, actor: PlanActor, changeId: number, now: string): {
+  changeId: number; status: 'under_review'; workflow: PlanWorkflowSnapshot
+} {
+  const change = loadChangeOrThrow(db, changeId)
+  if (change.status !== 'draft' && change.status !== 'returned')
+    reject(`变更单当前是「${changeStatusLabel(change.status)}」，只有草稿或已退回的调减申请可以提交审批`)
+  return db.transaction((tx) => {
+    const d = asDb(tx)
+    const workflow = loadActivePlanWorkflow(d)
+    if (workflow.reason) reject(workflow.reason)
+    const before = JSON.parse(change.beforeSnapshotJson) as ReductionSnapshot
+    // 提交前再过行级守卫：草稿保存后实例可能已被填写（已填写的保护在提交口同样生效）
+    guardReductionRows(d, change.planEntryId, before.reducedPlanChecklistIds)
+    const updated = d.update(planChange).set({
+      status: 'under_review', workflowSnapshotJson: JSON.stringify(workflow.snapshot!),
+    }).where(and(eq(planChange.id, change.id), inArray(planChange.status, ['draft', 'returned']))).run()
+    if (updated.changes === 0) reject('变更单状态已变化，请刷新后重试')
+    const approverIds = usersWithPermission(d, workflow.snapshot!.nodes[0]!.permission, now)
+    recordPlanEvent(d, {
+      objectType: 'plan_change', objectId: change.id, action: 'submitted', actor, now,
+      state: 'pending', assignedTo: approverIds[0] ?? null,
+      workflowSettingId: workflow.snapshot!.settingId,
+      workflowSnapshotJson: JSON.stringify(workflow.snapshot!),
+      snapshot: { planChecklistIds: before.reducedPlanChecklistIds },
+    })
+    return { changeId: change.id, status: 'under_review' as const, workflow: workflow.snapshot! }
+  })
+}
+
+/** 调减审批结果：变更单标识、状态与应用明细（通过时带） */
+export interface ReviewedReduction {
+  changeId: number
+  status: 'under_review' | 'returned' | 'approved'
+  applied: {
+    reducedPlanChecklistIds: number[]
+    reducedExecutionIds: number[]
+    entryReduced: boolean
+  } | null
+}
+
+/**
+ * 调减审批与应用（工单 03 验收第 2、3、4 条）：审批人通过或退回（意见必填）；重复审批被待办办结拦住
+ * （照工单 02 的机制）。**通过即在同一事务内应用**（applyReduction）：写 approvedBy/approvedAt/appliedAt、
+ * 变更单转 approved；相应 plan_checklist 转 reduced（按旧状态条件更新）；已有实例且 first_filled_at 为空的，
+ * 实例 scope_status 转 reduced 并退出实施队列（工单 05 队列按 scope_status=active 过滤）；条目全部计划行
+ * 调减时条目转 reduced；应用前再过行级守卫——已填写实例在事务内被拒时整个审批（含状态与事件）一并回滚，
+ * 库约束 ck_execution_reduce_guard 在并发竞态时兜底。退回不改范围、意见必填。两类决定都办结提交待办。
+ */
+export function reviewReduction(db: Dbx, actor: PlanActor, changeId: number, decision: PlanReviewDecision, now: string): ReviewedReduction {
+  if (decision.decision !== 'approve' && decision.decision !== 'return')
+    reject(`审批决定只认 approve（通过）/ return（退回），收到「${String(decision.decision)}」`)
+  if (decision.decision === 'return' && (!decision.comment || !decision.comment.trim()))
+    reject('退回必须填写意见')
+  const comment = decision.comment?.trim() || null
+  const change = loadChangeOrThrow(db, changeId)
+  if (change.status !== 'under_review')
+    reject(`变更单当前是「${changeStatusLabel(change.status)}」，只有审批中的调减申请可以审批`)
+  return db.transaction((tx) => {
+    const d = asDb(tx)
+    if (decision.decision === 'return') {
+      const updated = d.update(planChange).set({ status: 'returned' })
+        .where(and(eq(planChange.id, change.id), eq(planChange.status, 'under_review'))).run()
+      if (updated.changes === 0) reject('变更单状态已变化，请刷新后重试')
+      const pendingId = pendingSubmitEventOrThrow(d, 'plan_change', change.id)
+      d.update(businessEvent).set({ state: 'completed' }).where(eq(businessEvent.id, pendingId)).run()
+      recordPlanEvent(d, {
+        objectType: 'plan_change', objectId: change.id, action: 'returned', actor, now,
+        snapshot: { decision: 'return' }, comment,
+      })
+      return { changeId: change.id, status: 'returned' as const, applied: null }
+    }
+    // 通过：先过行级守卫（提交后又有人填写的情形——守卫拒绝时整个事务回滚，含下面的状态更新），再应用
+    const before = JSON.parse(change.beforeSnapshotJson) as ReductionSnapshot
+    guardReductionRows(d, change.planEntryId, before.reducedPlanChecklistIds)
+    // 行转 reduced（按旧状态条件更新——并发下已变化的行拒绝，宁可整单回滚也不半应用）
+    for (const rowId of before.reducedPlanChecklistIds) {
+      const updated = d.update(planChecklist).set({ status: 'reduced' })
+        .where(and(eq(planChecklist.id, rowId), eq(planChecklist.status, 'active'))).run()
+      if (updated.changes === 0)
+        reject(`计划行 ${rowId} 状态已变化（可能已调减或条目已调整），请刷新后重试`)
+    }
+    // 未填写实例 scope_status 转 reduced、退出实施队列（first_filled_at 为空条件更新；已填写的由上面的守卫拒）
+    const reducedExecutionIds = db.select({ id: checklistExecution.id })
+      .from(checklistExecution)
+      .where(and(
+        inArray(checklistExecution.planChecklistId, before.reducedPlanChecklistIds),
+        eq(checklistExecution.scopeStatus, 'active'),
+        isNull(checklistExecution.firstFilledAt),
+      )).all().map((r) => r.id)
+    if (reducedExecutionIds.length) {
+      d.update(checklistExecution).set({ scopeStatus: 'reduced' })
+        .where(inArray(checklistExecution.id, reducedExecutionIds)).run()
+    }
+    // 条目全部计划行调减时条目转 reduced（还有 active 行则条目状态不动）
+    const remaining = d.select({ id: planChecklist.id }).from(planChecklist)
+      .where(and(eq(planChecklist.planEntryId, change.planEntryId), eq(planChecklist.status, 'active'))).all()
+    let entryReduced = false
+    if (remaining.length === 0) {
+      const entryUpdated = d.update(auditPlanEntry).set({ status: 'reduced' })
+        .where(and(eq(auditPlanEntry.id, change.planEntryId), eq(auditPlanEntry.status, 'active'))).run()
+      if (entryUpdated.changes === 0) reject('条目状态已变化，请刷新后重试')
+      entryReduced = true
+    }
+    // 变更单：写 approvedBy/approvedAt/appliedAt、状态 approved（按旧状态条件更新）
+    const changeUpdated = d.update(planChange).set({
+      status: 'approved', approvedBy: actor.id, approvedAt: now, appliedAt: now,
+    }).where(and(eq(planChange.id, change.id), eq(planChange.status, 'under_review'))).run()
+    if (changeUpdated.changes === 0) reject('变更单状态已变化，请刷新后重试')
+    const pendingId = pendingSubmitEventOrThrow(d, 'plan_change', change.id)
+    d.update(businessEvent).set({ state: 'completed' }).where(eq(businessEvent.id, pendingId)).run()
+    recordPlanEvent(d, {
+      objectType: 'plan_change', objectId: change.id, action: 'approved', actor, now,
+      snapshot: { decision: 'approve' }, comment,
+    })
+    // 应用单独记一条（工单 03 验收第 7 条：创建、提交、审批办结、应用各一条）
+    recordPlanEvent(d, {
+      objectType: 'plan_change', objectId: change.id, action: 'applied', actor, now,
+      snapshot: {
+        reducedPlanChecklistIds: before.reducedPlanChecklistIds,
+        reducedExecutionIds, entryReduced,
+      },
+    })
+    return {
+      changeId: change.id, status: 'approved' as const,
+      applied: { reducedPlanChecklistIds: before.reducedPlanChecklistIds, reducedExecutionIds, entryReduced },
+    }
+  })
+}
+
+/** 一个条目的调减申请清单（按申请时间升序；快照与流程快照已解析） */
+export function listChanges(db: Dbx, entryId: number): PlanChangeView[] {
+  loadEntryOrThrow(db, entryId)
+  const rows = db.select().from(planChange)
+    .where(eq(planChange.planEntryId, entryId)).orderBy(asc(planChange.id)).all()
+  const userNames = new Map(
+    db.select({ id: appUser.id, displayName: appUser.displayName }).from(appUser).all().map((u) => [u.id, u.displayName]),
+  )
+  return rows.map((row) => ({
+    id: row.id,
+    planEntryId: row.planEntryId,
+    changeType: row.changeType as 'reduce',
+    reason: row.reason,
+    status: row.status,
+    statusLabel: changeStatusLabel(row.status),
+    requestedById: row.requestedBy,
+    requestedByName: userNames.get(row.requestedBy) ?? null,
+    requestedAt: row.requestedAt,
+    approvedById: row.approvedBy,
+    approvedByName: row.approvedBy !== null ? userNames.get(row.approvedBy) ?? null : null,
+    approvedAt: row.approvedAt,
+    appliedAt: row.appliedAt,
+    beforeSnapshot: safeParse(row.beforeSnapshotJson),
+    afterSnapshot: safeParse(row.afterSnapshotJson),
+    workflowSnapshot: row.workflowSnapshotJson && row.workflowSnapshotJson !== '{}' ? safeParse(row.workflowSnapshotJson) : null,
+  }))
+}
+
+// ---------- 变更历史追溯（工单 03 演示增补，模块①「变更历史追溯」得分点） ----------
+
+/** 时间线的一行：一次变更业务事件（调减、排期与组长变更、成员与负责人调整、下发与撤回、换版、分工与证据） */
+export interface ChangeHistoryRow {
+  id: number
+  objectType: 'audit_plan_entry' | 'plan_change' | 'audit_task' | 'checklist_execution'
+  objectId: number
+  action: string
+  /** 动作的中文标签（时间线与冒烟共用一份词表） */
+  actionLabel: string
+  /** 事件摘要（从快照拼的可读一行；没有摘要给空串） */
+  summary: string
+  actorName: string
+  occurredAt: string
+  state: 'pending' | 'completed' | 'cancelled'
+  comment: string | null
+}
+
+/** 事件动作的中文标签（工单 03 时间线；条目/变更单/任务/实例四类对象的事件并集） */
+const HISTORY_ACTION_LABELS: Record<string, string> = {
+  created: '创建',
+  saved: '保存',
+  deleted: '删除',
+  submitted: '提交审批',
+  approved: '审批通过',
+  returned: '审批退回',
+  applied: '变更应用',
+  rescheduled: '排期与组长调整',
+  members_updated: '成员调整',
+  owner_assigned: '负责人分配',
+  template_instantiated: '模板转单',
+  preparation_saved: '审前准备',
+  reminded: '催办',
+  dispatched: '下发',
+  withdrawn: '撤回',
+  version_updated: '检查单换版',
+  assignment_changed: '分工调整',
+  temporary_appended: '追加临时项',
+  evidence_uploaded: '上传证据',
+  evidence_removed: '移除证据',
+}
+
+/** 从快照拼事件摘要（可读一行；形状不符时如实给空串，不编造） */
+function historySummary(event: {
+  objectType: string
+  action: string
+  snapshot: unknown
+  comment: string | null
+}, userName: (id: unknown) => string): string {
+  const snap = (event.snapshot ?? null) as Record<string, unknown> | null
+  if (!snap || typeof snap !== 'object') return event.comment ?? ''
+  const name = (id: unknown) => userName(id)
+  switch (`${event.objectType}:${event.action}`) {
+    case 'plan_change:created':
+    case 'plan_change:saved':
+      return `调减 ${Array.isArray(snap.planChecklistIds) ? snap.planChecklistIds.length : '?'} 张计划行`
+    case 'plan_change:applied': {
+      const rows = Array.isArray(snap.reducedPlanChecklistIds) ? snap.reducedPlanChecklistIds.length : 0
+      const instances = Array.isArray(snap.reducedExecutionIds) ? snap.reducedExecutionIds.length : 0
+      return `调减 ${rows} 张计划行${instances ? `、${instances} 张未填写实例退出实施队列` : ''}${snap.entryReduced ? '、整条条目转已调减' : ''}`
+    }
+    case 'audit_plan_entry:submitted':
+    case 'plan_change:submitted':
+      return '待审批'
+    case 'audit_task:rescheduled': {
+      const dates = snap.dates && typeof snap.dates === 'object' ? Object.keys(snap.dates as Record<string, unknown>).length : 0
+      return [snap.startDate ? `任务起 ${snap.startDate}` : null, snap.endDate ? `止 ${snap.endDate}` : null,
+        snap.leaderId !== undefined && snap.leaderId !== null ? `组长 ${name(snap.leaderId)}` : null,
+        dates ? `${dates} 张计划行执行日` : null].filter(Boolean).join(' · ')
+    }
+    case 'audit_task:members_updated':
+      return Array.isArray(snap.memberIds) ? `成员 ${snap.memberIds.map((id) => name(id)).join('、')}` : ''
+    case 'audit_task:owner_assigned': {
+      const owner = snap.ownerId !== undefined && snap.ownerId !== null ? name(snap.ownerId) : ''
+      return owner ? `计划行 ${String(snap.planChecklistId ?? '')} → ${owner}` : ''
+    }
+    case 'audit_task:template_instantiated':
+      return `转出检查单 ${String(snap.checklistCode ?? '')}`
+    case 'audit_task:reminded':
+      return `催办（${snap.hint === 'overdue' ? '已逾期' : '临期'}）`
+    case 'checklist_execution:dispatched':
+      return `${snap.revived ? '撤回后复活' : '创建实例'} · 负责人 ${snap.ownerId !== undefined && snap.ownerId !== null ? name(snap.ownerId) : ''}${snap.scheduledDate ? ` · 计划执行日 ${String(snap.scheduledDate)}` : ''}`
+    case 'checklist_execution:withdrawn':
+      return '未填写实例撤回（退出实施，重新下发复活）'
+    case 'checklist_execution:version_updated':
+      return `第 ${String(snap.before && typeof snap.before === 'object' ? (snap.before as Record<string, unknown>).revisionNo ?? '?' : '?')} 版 → 第 ${String(snap.after && typeof snap.after === 'object' ? (snap.after as Record<string, unknown>).revisionNo ?? '?' : '?')} 版`
+    case 'checklist_execution:assignment_changed':
+      return `检查项 ${String(snap.itemKey ?? '')}：${name(snap.from)} → ${name(snap.to)}`
+    case 'checklist_execution:temporary_appended':
+      return `追加 ${String(snap.displayNo ?? snap.itemKey ?? '')}`
+    case 'checklist_execution:evidence_uploaded':
+      return `检查项 ${String(snap.itemKey ?? '')}：${String(snap.fileName ?? '')}`
+    case 'checklist_execution:evidence_removed':
+      return `检查项 ${String(snap.itemKey ?? '')}：${String(snap.fileName ?? '')}`
+    default:
+      return event.comment ?? ''
+  }
+}
+
+/**
+ * 条目详情的「变更记录」时间线（工单 03 演示增补）：聚合该条目与所属任务的全部变更业务事件——
+ * 条目自身的（对象类型 audit_plan_entry）、调减申请的（plan_change）、任务的（audit_task：排期与组长、
+ * 成员、负责人、转单、审前准备、催办）与实例的（checklist_execution：下发、撤回、换版、分工调整、
+ * 临时项、证据）；执行层调整不走审批但留痕可翻（D7 的事件记录在此消费）。按事件顺序（id 升序）返回。
+ */
+export function entryChangeHistory(db: Dbx, entryId: number): ChangeHistoryRow[] {
+  const entry = loadEntryOrThrow(db, entryId)
+  const changeIds = db.select({ id: planChange.id }).from(planChange)
+    .where(eq(planChange.planEntryId, entry.id)).all().map((r) => r.id)
+  const taskIds = db.select({ id: auditTask.id }).from(auditTask)
+    .where(eq(auditTask.planEntryId, entry.id)).all().map((r) => r.id)
+  const executionIds = db.select({ id: checklistExecution.id }).from(checklistExecution)
+    .innerJoin(planChecklist, eq(checklistExecution.planChecklistId, planChecklist.id))
+    .where(eq(planChecklist.planEntryId, entry.id)).all().map((r) => r.id)
+  const userNames = new Map(
+    db.select({ id: appUser.id, displayName: appUser.displayName }).from(appUser).all().map((u) => [u.id, u.displayName]),
+  )
+  const userName = (id: unknown) => (typeof id === 'number' ? userNames.get(id) ?? String(id) : String(id ?? ''))
+  // 按对象类型成组过滤（objectType + objectId 成对命中任一组合即收录），一次查询按事件顺序取回
+  const objectTypeIn: string[] = ['audit_plan_entry']
+  const idByType = new Map<string, number[]>([['audit_plan_entry', [entry.id]]])
+  if (changeIds.length) { objectTypeIn.push('plan_change'); idByType.set('plan_change', changeIds) }
+  if (taskIds.length) { objectTypeIn.push('audit_task'); idByType.set('audit_task', taskIds) }
+  if (executionIds.length) { objectTypeIn.push('checklist_execution'); idByType.set('checklist_execution', executionIds) }
+  const timeline = db.select().from(businessEvent)
+    .where(and(
+      inArray(businessEvent.objectType, objectTypeIn),
+      or(
+        ...objectTypeIn.map((type) => and(
+          eq(businessEvent.objectType, type),
+          inArray(businessEvent.objectId, idByType.get(type)!),
+        ))!,
+      ),
+    ))
+    .orderBy(asc(businessEvent.id)).all()
+  return timeline.map((event) => {
+    let actorName = ''
+    try {
+      actorName = (JSON.parse(event.actorSnapshotJson) as { displayName?: string }).displayName ?? ''
+    } catch {
+      actorName = ''
+    }
+    const snapshot = event.contentSnapshotJson ? safeParse(event.contentSnapshotJson) : null
+    return {
+      id: event.id,
+      objectType: event.objectType as ChangeHistoryRow['objectType'],
+      objectId: event.objectId,
+      action: event.action,
+      actionLabel: HISTORY_ACTION_LABELS[event.action] ?? event.action,
+      summary: historySummary({ objectType: event.objectType, action: event.action, snapshot, comment: event.comment }, userName),
+      actorName,
+      occurredAt: event.occurredAt,
+      state: event.state as ChangeHistoryRow['state'],
+      comment: event.comment,
+    }
   })
 }

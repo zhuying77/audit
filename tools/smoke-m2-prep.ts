@@ -21,6 +21,13 @@ if (!dbUrl || !dbUrl.startsWith('data/test-')) {
   console.error('拒绝运行：DATABASE_URL 必须显式指向 data/test- 前缀的专属隔离库')
   process.exit(2)
 }
+// 存档目录同查（2026-11-26 险情后补：只查 DATABASE_URL 不够——importDocx 的存档根取 UPLOAD_DIR，
+// 缺省时落到真实存档 data/uploads；冒烟/预置工具必须两个环境变量都显式指向 data/test- 前缀）
+const uploadDir = process.env.UPLOAD_DIR
+if (!uploadDir || !uploadDir.startsWith('data/test-')) {
+  console.error('拒绝运行：UPLOAD_DIR 必须显式指向 data/test- 前缀的专属存档目录（不设会落到真实存档 data/uploads）')
+  process.exit(2)
+}
 const db = useDb(dbUrl)
 migrate(db, { migrationsFolder: join(process.cwd(), 'server/db/migrations') })
 seed(db, '2026-11-25T00:00:00.000Z')

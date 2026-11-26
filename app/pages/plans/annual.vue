@@ -1,13 +1,16 @@
 <script setup lang="ts">
-// 年度审计计划页（M2（里程碑 2，计划与执行）工单 01 编制＋工单 02 审批与发布）：
+// 年度审计计划页（M2（里程碑 2，计划与执行）工单 01 编制＋工单 02 审批与发布＋工单 03 计划变更·调减）：
 // 批次列表（年度、编号、名称、状态、条目数）＋编制工作区（条目表格、预挂抽屉、覆盖预演面板）
 // ＋批次动作（提交审批、发布、通过、退回——按状态与权限显示，服务端校验不依赖按钮显隐）
-// ＋「引用有新版本」提示条与一键更新（ITEM-16 后半句）＋专项立项区（独立立项、独立提交、独立审批）。
+// ＋「引用有新版本」提示条与一键更新（ITEM-16 后半句）＋专项立项区（独立立项、独立提交、独立审批）
+// ＋工单 03：生效条目的「发起调减」向导（选计划行、填原因，草稿可改可删、可提交审批）与
+// 「变更记录」对话框（调减申请清单＋变更历史时间线——条目、变更单、任务、实例的全部变更业务事件，
+// 模块①「变更历史追溯」得分点；审批动作按 plan.approve 显示）。
 // 编制入口按 plan.write 显示；审批动作按 plan.approve 显示；页面只读对全体登录用户开放。
 // 预挂抽屉的数据来自两个落点接口：GET /api/checklists?selectable=true（在用且有生效版本的检查单）、
 // GET /api/checklist-templates?published=true（已发布模板）——页面原样展示来源、版本、状态与范围；
 // 模板行标注「预挂模板不等于可直接下发，下发前须转为有效检查单」（ITEM-19）。
-import type { BatchListRow, PlanBatchDetail, PlanEntryView, StaleReferenceRow } from '~~/server/utils/plan-service'
+import type { BatchListRow, PlanBatchDetail, PlanEntryView, PlanChangeView, ChangeHistoryRow, StaleReferenceRow } from '~~/server/utils/plan-service'
 import type { CoveragePreview } from '~~/server/utils/plan-derivation'
 import type { ChecklistListRow } from '~~/server/utils/checklist-query-service'
 import type { PublishedTemplateRow } from '~~/server/utils/checklist-template-service'
@@ -187,15 +190,20 @@ async function deleteBatchRow(row: BatchListRow) {
 
 const reviewOpen = ref(false)
 const reviewing = ref(false)
-const reviewTarget = ref<{ kind: 'batch' | 'special'; id: number; label: string } | null>(null)
+const reviewTarget = ref<{ kind: 'batch' | 'special' | 'change'; id: number; label: string } | null>(null)
 const reviewForm = reactive({ decision: 'approve' as 'approve' | 'return', comment: '' })
 
-function openReview(kind: 'batch' | 'special', id: number, label: string) {
+function openReview(kind: 'batch' | 'special' | 'change', id: number, label: string) {
   reviewTarget.value = { kind, id, label }
   reviewForm.decision = 'approve'
   reviewForm.comment = ''
   reviewOpen.value = true
 }
+
+const reviewPathOf = (target: { kind: 'batch' | 'special' | 'change'; id: number }) =>
+  target.kind === 'batch' ? `/api/plans/batches/${target.id}/review`
+    : target.kind === 'special' ? `/api/plans/specials/${target.id}/review`
+      : `/api/plans/changes/${target.id}/review`
 
 async function doReview() {
   const target = reviewTarget.value
@@ -206,7 +214,7 @@ async function doReview() {
   }
   reviewing.value = true
   try {
-    await $fetch(target.kind === 'batch' ? `/api/plans/batches/${target.id}/review` : `/api/plans/specials/${target.id}/review`, {
+    await $fetch(reviewPathOf(target), {
       method: 'POST',
       body: { decision: reviewForm.decision, comment: reviewForm.comment },
     })
@@ -214,6 +222,11 @@ async function doReview() {
     reviewOpen.value = false
     await reloadCurrent()
     await loadSpecials()
+    // 调减审批后刷新变更记录对话框（通过即应用：行转已调减、时间线追加审批与应用事件）
+    if (target.kind === 'change') {
+      if (changeDialogOpen.value && changeEntry.value) await loadChanges(changeEntry.value.id)
+      if (reduceOpen.value) reduceOpen.value = false
+    }
   } catch (err) {
     ElMessage.error(errorReason(err, '审批失败，请稍后重试'))
   } finally {
@@ -509,6 +522,142 @@ async function refreshReferences() {
   }
 }
 
+// ---------- 计划变更·调减（工单 03）：变更记录对话框＋发起调减向导 ----------
+
+const CHANGE_STATUS: Record<string, 'warning' | 'primary' | 'danger' | 'success' | 'info'> = {
+  draft: 'warning', under_review: 'primary', returned: 'danger', approved: 'success', rejected: 'info',
+}
+const changeStatusLabel = (status: string) =>
+  ({ draft: '草稿', under_review: '审批中', returned: '已退回', approved: '已批准', rejected: '已否决' })[status] ?? status
+/** 时间线的对象类型标签（条目 / 变更单 / 任务 / 检查单实例） */
+const HISTORY_OBJECT_LABELS: Record<string, string> = {
+  audit_plan_entry: '条目', plan_change: '变更单', audit_task: '任务', checklist_execution: '检查单实例',
+}
+
+// 变更记录对话框（调减申请清单＋变更历史时间线）
+const changeDialogOpen = ref(false)
+const changeEntry = ref<PlanEntryView | null>(null)
+const changeList = ref<PlanChangeView[]>([])
+const historyRows = ref<ChangeHistoryRow[]>([])
+const changeLoading = ref(false)
+
+async function openChanges(entry: PlanEntryView) {
+  changeEntry.value = entry
+  changeDialogOpen.value = true
+  await loadChanges(entry.id)
+}
+
+async function loadChanges(entryId: number) {
+  changeLoading.value = true
+  try {
+    const res = await $fetch<{ changes: PlanChangeView[]; history: ChangeHistoryRow[] }>(`/api/plans/entries/${entryId}/changes`)
+    changeList.value = res.changes
+    historyRows.value = res.history
+  } catch (err) {
+    ElMessage.error(errorReason(err, '变更记录加载失败，请稍后重试'))
+  } finally {
+    changeLoading.value = false
+  }
+}
+
+/** 调减申请清单里一行的范围摘要（如「调减 2 张：ORG 1.1、ORG 1.3」） */
+function changeScopeText(change: PlanChangeView): string {
+  const before = change.beforeSnapshot as { reducedPlanChecklistIds?: number[]; planChecklists?: { id: number; code: string | null }[] } | null
+  const ids = before?.reducedPlanChecklistIds ?? []
+  const rows = (before?.planChecklists ?? []).filter((r) => ids.includes(r.id))
+  return `${ids.length} 张${rows.length ? `：${rows.map((r) => r.code ?? r.id).join('、')}` : ''}`
+}
+
+// 发起调减向导（草稿／退回的编辑共用：editingChangeId 非空时走 PATCH）
+const reduceOpen = ref(false)
+const reduceSaving = ref(false)
+const editingChangeId = ref<number | null>(null)
+const reduceForm = reactive({ planChecklistIds: [] as number[], reason: '' })
+
+function openReduceWizard(entry: PlanEntryView, change?: PlanChangeView) {
+  changeEntry.value = entry
+  editingChangeId.value = change?.id ?? null
+  const before = change?.beforeSnapshot as { reducedPlanChecklistIds?: number[] } | null
+  reduceForm.planChecklistIds = change ? [...(before?.reducedPlanChecklistIds ?? [])] : []
+  reduceForm.reason = change?.reason ?? ''
+  reduceOpen.value = true
+}
+
+/** 可选的调减行＝条目当前 active 的预挂行（已调减的不在向导里出现） */
+const reducibleRows = computed(() => (changeEntry.value?.planChecklists ?? []).filter((r) => r.status === 'active'))
+
+async function saveReduce(submit: boolean) {
+  const entry = changeEntry.value
+  if (!entry) return
+  if (!reduceForm.planChecklistIds.length) {
+    ElMessage.warning('请选择要调减的计划行（至少一张；全选即整条调减）')
+    return
+  }
+  if (!reduceForm.reason.trim()) {
+    ElMessage.warning('请填写调减原因')
+    return
+  }
+  reduceSaving.value = true
+  try {
+    let changeId: number
+    if (editingChangeId.value !== null) {
+      const saved = await $fetch<{ changeId: number }>(`/api/plans/changes/${editingChangeId.value}`, {
+        method: 'PATCH', body: { planChecklistIds: reduceForm.planChecklistIds, reason: reduceForm.reason },
+      })
+      changeId = saved.changeId
+    } else {
+      const created = await $fetch<{ changeId: number }>(`/api/plans/entries/${entry.id}/changes`, {
+        method: 'POST', body: { planChecklistIds: reduceForm.planChecklistIds, reason: reduceForm.reason },
+      })
+      changeId = created.changeId
+    }
+    if (submit) {
+      await $fetch(`/api/plans/changes/${changeId}/submit`, { method: 'POST' })
+      ElMessage.success('调减申请已提交审批（审批通过即在同事务应用：未实施范围退出完成率分母）')
+    } else {
+      ElMessage.success('调减申请已保存（草稿，可继续修改或提交）')
+    }
+    reduceOpen.value = false
+    await loadChanges(entry.id)
+    await reloadCurrent()
+    await loadSpecials()
+  } catch (err) {
+    ElMessage.error(errorReason(err, '保存调减申请失败，请稍后重试'))
+  } finally {
+    reduceSaving.value = false
+  }
+}
+
+async function submitChangeRow(change: PlanChangeView) {
+  try {
+    await $fetch(`/api/plans/changes/${change.id}/submit`, { method: 'POST' })
+    ElMessage.success('调减申请已提交审批')
+    await loadChanges(change.planEntryId)
+    await reloadCurrent()
+    await loadSpecials()
+  } catch (err) {
+    ElMessage.error(errorReason(err, '提交审批失败，请稍后重试'))
+  }
+}
+
+async function deleteChangeRow(change: PlanChangeView) {
+  try {
+    await ElMessageBox.confirm('确定删除这条调减申请（草稿）吗？', '删除调减申请',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' })
+  } catch {
+    return
+  }
+  try {
+    await $fetch(`/api/plans/changes/${change.id}`, { method: 'DELETE' })
+    ElMessage.success('调减申请已删除')
+    if (changeEntry.value) await loadChanges(changeEntry.value.id)
+    await reloadCurrent()
+    await loadSpecials()
+  } catch (err) {
+    ElMessage.error(errorReason(err, '删除失败，请稍后重试'))
+  }
+}
+
 // ---------- 专项立项区 ----------
 
 const specials = ref<PlanEntryView[]>([])
@@ -671,7 +820,7 @@ const attachSummary = (entry: PlanEntryView) => {
             <el-tag size="small" :type="entryTag((row as PlanEntryView).status)">{{ entryLabel((row as PlanEntryView).status) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="250" fixed="right">
+        <el-table-column label="操作" width="360" fixed="right">
           <template #default="{ row }">
             <el-button v-if="canEditEntries && (row as PlanEntryView).status === 'draft'" link type="primary"
               @click="openEntryDrawer(row as PlanEntryView, (row as PlanEntryView).sourceType === 'special')">编辑</el-button>
@@ -681,6 +830,10 @@ const attachSummary = (entry: PlanEntryView) => {
               @click="copyEntryRow(row as PlanEntryView)">复制</el-button>
             <el-button v-if="canEditEntries && (row as PlanEntryView).status === 'draft'" link type="danger"
               @click="deleteEntryRow(row as PlanEntryView)">删除</el-button>
+            <el-button v-if="canWrite && (row as PlanEntryView).status === 'active'" link type="warning"
+              @click="openReduceWizard(row as PlanEntryView)">发起调减</el-button>
+            <el-button v-if="['active', 'reduced'].includes((row as PlanEntryView).status)" link type="info"
+              @click="openChanges(row as PlanEntryView)">变更记录</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -783,7 +936,7 @@ const attachSummary = (entry: PlanEntryView) => {
         <el-table-column label="批准时间" width="150">
           <template #default="{ row }">{{ formatChinaTime((row as PlanEntryView).approvedAt ?? '') || '—' }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="300" fixed="right">
+        <el-table-column label="操作" width="400" fixed="right">
           <template #default="{ row }">
             <el-button v-if="canWrite && ['draft', 'returned'].includes((row as PlanEntryView).status)" link type="primary"
               @click="openEntryDrawer(row as PlanEntryView, true)">编辑</el-button>
@@ -795,6 +948,10 @@ const attachSummary = (entry: PlanEntryView) => {
               @click="openReview('special', (row as PlanEntryView).id, `专项 ${(row as PlanEntryView).code}`)">通过 / 退回</el-button>
             <el-button v-if="canWrite && (row as PlanEntryView).status === 'draft'" link type="danger"
               @click="deleteEntryRow(row as PlanEntryView)">删除</el-button>
+            <el-button v-if="canWrite && (row as PlanEntryView).status === 'active'" link type="warning"
+              @click="openReduceWizard(row as PlanEntryView)">发起调减</el-button>
+            <el-button v-if="['active', 'reduced'].includes((row as PlanEntryView).status)" link type="info"
+              @click="openChanges(row as PlanEntryView)">变更记录</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -901,7 +1058,7 @@ const attachSummary = (entry: PlanEntryView) => {
       </template>
     </el-drawer>
 
-    <!-- 审批对话框（批次与专项共用；意见在退回时必填） -->
+    <!-- 审批对话框（批次、专项与调减申请共用；意见在退回时必填） -->
     <el-dialog v-model="reviewOpen" :title="reviewTarget?.label ? `审批：${reviewTarget.label}` : '审批'" width="520px" :close-on-click-modal="false">
       <el-form label-width="90px">
         <el-form-item label="决定">
@@ -915,11 +1072,98 @@ const attachSummary = (entry: PlanEntryView) => {
             :placeholder="reviewForm.decision === 'return' ? '请填写退回意见（必填）' : '可填审批意见'" />
         </el-form-item>
       </el-form>
-      <p class="muted">批次通过后状态保持「审批中」，由编制侧执行发布；专项条目批准即生效。</p>
+      <p class="muted">批次通过后状态保持「审批中」，由编制侧执行发布；专项条目批准即生效；调减申请通过即在同事务应用（未实施范围退出完成率分母）。</p>
       <template #footer>
         <el-button @click="reviewOpen = false">取消</el-button>
         <el-button type="primary" :loading="reviewing" @click="doReview">提交审批决定</el-button>
       </template>
+    </el-dialog>
+
+    <!-- 发起调减向导（工单 03：选计划行、填原因；草稿可保存后继续改，也可直接提交审批） -->
+    <el-dialog v-model="reduceOpen" :title="editingChangeId !== null ? '修改调减申请' : '发起调减'" width="640px" :close-on-click-modal="false">
+      <p v-if="changeEntry" class="muted meta">
+        条目 {{ changeEntry.code }}（{{ changeEntry.name }}）· 已调减的行不再出现；全选即整条调减（条目随之转「已调减」）。
+      </p>
+      <el-alert type="info" :closable="false" class="reduce-note"
+        title="已填写过内容的检查单不能调减（服务端会拒绝整单受理）；审批通过后：未实施的检查单退出实施队列与完成率分母，已提交的完成数保留。" />
+      <el-checkbox-group v-model="reduceForm.planChecklistIds" class="reduce-group">
+        <div v-for="r in reducibleRows" :key="r.id" class="attach-row">
+          <el-checkbox :value="r.id">
+            <b>{{ r.kind === 'checklist' ? r.checklistCode : `模板 ${r.templateCode}` }}</b>
+            {{ r.kind === 'checklist' ? r.checklistName : r.templateName }}
+            <span class="muted">
+              {{ r.kind === 'checklist' ? `生效第 ${r.checklistVersionRevisionNo} 版` : `第 ${r.templateRevisionNo} 修订` }}
+            </span>
+          </el-checkbox>
+        </div>
+        <p v-if="!reducibleRows.length" class="muted">这条条目没有可调减的计划行（全部已调减或未预挂）。</p>
+      </el-checkbox-group>
+      <el-form label-width="90px" class="reduce-form">
+        <el-form-item label="调减原因" required>
+          <el-input v-model="reduceForm.reason" type="textarea" :rows="3" maxlength="1000" show-word-limit
+            placeholder="为什么调减（必填，随申请与审批留痕）" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="reduceOpen = false">取消</el-button>
+        <el-button :loading="reduceSaving" @click="saveReduce(false)">保存草稿</el-button>
+        <el-button type="primary" :loading="reduceSaving" @click="saveReduce(true)">提交审批</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 变更记录对话框（工单 03：调减申请清单＋变更历史时间线——模块①「变更历史追溯」） -->
+    <el-dialog v-model="changeDialogOpen" :title="changeEntry ? `变更记录：${changeEntry.code}（${changeEntry.name}）` : '变更记录'"
+      width="860px">
+      <h4 class="section-title">调减申请</h4>
+      <el-table v-loading="changeLoading" :data="changeList" border size="small" empty-text="还没有调减申请（对生效条目点「发起调减」）">
+        <el-table-column label="状态" width="90">
+          <template #default="{ row }">
+            <el-tag size="small" :type="CHANGE_STATUS[(row as PlanChangeView).status] ?? 'info'">{{ changeStatusLabel((row as PlanChangeView).status) }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="调减范围" min-width="170" show-overflow-tooltip>
+          <template #default="{ row }">{{ changeScopeText(row as PlanChangeView) }}</template>
+        </el-table-column>
+        <el-table-column label="原因" min-width="150" show-overflow-tooltip>
+          <template #default="{ row }">{{ (row as PlanChangeView).reason }}</template>
+        </el-table-column>
+        <el-table-column label="申请人" width="100">
+          <template #default="{ row }">{{ (row as PlanChangeView).requestedByName ?? '—' }}</template>
+        </el-table-column>
+        <el-table-column label="申请时间" width="150">
+          <template #default="{ row }">{{ formatChinaTime((row as PlanChangeView).requestedAt) }}</template>
+        </el-table-column>
+        <el-table-column label="审批人" width="100">
+          <template #default="{ row }">{{ (row as PlanChangeView).approvedByName ?? '—' }}</template>
+        </el-table-column>
+        <el-table-column label="应用时间" width="150">
+          <template #default="{ row }">{{ formatChinaTime((row as PlanChangeView).appliedAt ?? '') || '—' }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="210" fixed="right">
+          <template #default="{ row }">
+            <template v-if="canWrite && ['draft', 'returned'].includes((row as PlanChangeView).status)">
+              <el-button link type="primary" @click="openReduceWizard(changeEntry!, row as PlanChangeView)">修改</el-button>
+              <el-button link type="primary" @click="submitChangeRow(row as PlanChangeView)">提交审批</el-button>
+            </template>
+            <el-button v-if="canWrite && (row as PlanChangeView).status === 'draft'" link type="danger"
+              @click="deleteChangeRow(row as PlanChangeView)">删除</el-button>
+            <el-button v-if="canApprove && (row as PlanChangeView).status === 'under_review'" link type="success"
+              @click="openReview('change', (row as PlanChangeView).id, `调减申请（${changeScopeText(row as PlanChangeView)}）`)">通过 / 退回</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <h4 class="section-title">变更历史时间线（条目、变更单、任务与检查单实例的全部变更事件——执行层调整不走审批但留痕可翻）</h4>
+      <el-timeline v-if="historyRows.length" class="history-timeline">
+        <el-timeline-item v-for="event in historyRows" :key="event.id" :timestamp="`${formatChinaTime(event.occurredAt)} · ${event.actorName || '—'}`"
+          :type="event.state === 'pending' ? 'primary' : undefined">
+          <b>{{ event.actionLabel }}</b>
+          <el-tag size="small" type="info" class="history-tag">{{ HISTORY_OBJECT_LABELS[event.objectType] ?? event.objectType }}</el-tag>
+          <span v-if="event.summary" class="history-summary">{{ event.summary }}</span>
+          <span v-if="event.comment" class="muted">（意见：{{ event.comment }}）</span>
+        </el-timeline-item>
+      </el-timeline>
+      <p v-else class="muted">还没有变更事件。</p>
     </el-dialog>
   </div>
 </template>
@@ -946,4 +1190,11 @@ const attachSummary = (entry: PlanEntryView) => {
 .template-note { margin-bottom: 8px; }
 .field-note { margin: 2px 0 0; }
 .month-sep { margin: 0 8px; color: #606266; }
+.reduce-note { margin-bottom: 10px; }
+.reduce-group { margin-bottom: 10px; }
+.reduce-form { margin-top: 6px; }
+.section-title { margin: 14px 0 8px; font-size: 13px; }
+.history-timeline { padding-left: 4px; }
+.history-tag { margin: 0 6px; }
+.history-summary { color: #606266; font-size: 12px; }
 </style>

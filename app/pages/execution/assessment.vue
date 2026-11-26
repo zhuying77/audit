@@ -1,18 +1,26 @@
 <script setup lang="ts">
-// 评估填写页（M2（里程碑 2，计划与执行）工单 05＋07）：左侧检查项队列（状态点：未评估/已评估/不适用/临时项标记）、
+// 评估填写页（M2（里程碑 2，计划与执行）工单 05＋07＋06）：左侧检查项队列（状态点：未评估/已评估/不适用/临时项标记）、
 // 右侧填写区——结论（标准来源五态、内部与临时项三态）、不适用理由、实际评估日期、评估说明、参考文件及章节、
 // 审计行动、成熟度（判据展示＋人工档位＋支撑说明，判据调 M1（里程碑 1，检查单）版本检查项接口）、
+// 证据附件区（工单 06：上传〔仅当前分工人、实例未锁定；图片与文档白名单、20MB（兆字节）上限；上传即锁版〕、
+// 清单、预览与下载〔需 evidence.download 权限——无权限的人看到说明而非链接〕、移除〔未锁定时可移〕）、
 // 问题草稿（工单 07：事实、严重度×可能性自动算等级与类别、责任部门、责任人）。
 // 自动保存（防抖 2 秒，保存状态可见——EXEC-11）；保存带 updated_revision 与 checklist_version_id 做并发与
 // 版本校验（EXEC-12），冲突/换版给红色提示并可一键重新载入；「填写中途关闭标签页重开内容还在」依赖服务端
 // 已保存的内容（不依赖本地缓存）。顶部实例头部与版本信息（未锁版显示「当前执行版本」并可查看版本清单）。
 // 工单 07 激活：提交入口（缺项清单可定位跳转）、提交历史对比抽屉、组长复核（通过/退回）。
 import type { AssessmentItemView, ExecutionDetailView, MaturityRecord } from '~~/server/utils/execution-service'
+import type { EvidenceView } from '~~/server/utils/evidence-service'
 import type { ChecklistVersionItemRow, ChecklistVersionItemsResult, ChecklistVersionSummary } from '~~/server/utils/checklist-query-service'
 import type { OrgNode, UserProfile } from '~~/server/utils/user-service'
 import type { SubmissionCheck } from '~~/server/utils/submission-service'
+import { useAuthStore } from '~/stores/auth'
 import { errorReason } from '~/utils/error-reason'
-import { todayInChina } from '~/utils/china-time'
+import { formatChinaTime, todayInChina } from '~/utils/china-time'
+
+const auth = useAuthStore()
+/** 下载与预览权（evidence.download——D16；无权的人看到说明而非链接，服务端仍会校验） */
+const canDownload = computed(() => auth.can('evidence.download'))
 
 useHead({ title: '检查单评估填写' })
 
@@ -281,6 +289,106 @@ async function reassign(item: AssessmentItemView, userId: number) {
   }
 }
 
+// ---------- 证据附件（工单 06：上传、清单、预览与下载、移除） ----------
+const evidenceList = ref<EvidenceView[]>([])
+const evidenceLoading = ref(false)
+const evidenceUploading = ref(false)
+const evidenceInput = ref<HTMLInputElement | null>(null)
+
+/** 切换检查项时载入该项的证据清单（读接口只要登录） */
+async function loadEvidence() {
+  const key = selectedKey.value
+  if (!key || !Number.isInteger(executionId.value)) {
+    evidenceList.value = []
+    return
+  }
+  evidenceLoading.value = true
+  try {
+    evidenceList.value = await $fetch<EvidenceView[]>(
+      `/api/executions/${executionId.value}/assessments/${encodeURIComponent(key)}/evidence`)
+  } catch {
+    evidenceList.value = [] // 清单读不到不拦填写（如实例不存在）；文件本体的受控在下载接口
+  } finally {
+    evidenceLoading.value = false
+  }
+}
+watch(selectedKey, () => { void loadEvidence() })
+
+function onEvidenceFile(e: Event) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  void uploadEvidenceFile(file)
+  input.value = '' // 允许再次选择同一文件
+}
+
+async function uploadEvidenceFile(file: File) {
+  const item = selected.value
+  if (!item) return
+  const fd = new FormData()
+  fd.append('file', file, file.name)
+  evidenceUploading.value = true
+  try {
+    const saved = await $fetch<EvidenceView>(
+      `/api/executions/${executionId.value}/assessments/${encodeURIComponent(item.itemKey)}/evidence`,
+      { method: 'POST', body: fd })
+    ElMessage.success(`证据「${saved.fileName}」已上传（上传成功即视为实质填写并锁版）`)
+    await loadEvidence()
+    // 上传可能触发锁版（首次实质填写）与状态变化（not_started → filling）：静默刷新头部，不重置填写表单
+    try {
+      const fresh = await $fetch<ExecutionDetailView>(`/api/executions/${executionId.value}`)
+      const d = detail.value
+      if (d) {
+        d.status = fresh.status
+        d.statusLabel = fresh.statusLabel
+        d.versionLocked = fresh.versionLocked
+        d.firstFilledAt = fresh.firstFilledAt
+        d.events = fresh.events
+      }
+    } catch { /* 头部刷新失败不拦（下次载入会取到） */ }
+  } catch (err) {
+    ElMessage.error(errorReason(err, '证据上传失败，请稍后重试'))
+  } finally {
+    evidenceUploading.value = false
+  }
+}
+
+async function removeEvidenceRow(row: EvidenceView) {
+  try {
+    await ElMessageBox.confirm(`确定移除证据「${row.fileName}」的关联吗？文件本体与元数据会保留（不物理删除）。`, '移除证据关联',
+      { type: 'warning', confirmButtonText: '移除', cancelButtonText: '取消' })
+  } catch {
+    return
+  }
+  try {
+    await $fetch(`/api/executions/${executionId.value}/evidence/${row.fileLinkId}`, { method: 'DELETE' })
+    ElMessage.success('证据关联已移除')
+    await loadEvidence()
+  } catch (err) {
+    ElMessage.error(errorReason(err, '移除失败，请稍后重试'))
+  }
+}
+
+/** 预览（图片内联——浏览器原生预览）与下载（附件）；走同一接口，disposition（内容处置）查询参数区分。
+ *  需要 evidence.download 权限（无权的人看到说明而非链接；服务端仍会校验） */
+const evidenceUrlOf = (row: EvidenceView, disposition: 'inline' | 'attachment') =>
+  `/api/evidence/${row.fileId}?disposition=${disposition}`
+function openEvidencePreview(row: EvidenceView) {
+  window.open(evidenceUrlOf(row, 'inline'), '_blank')
+}
+function downloadEvidence(row: EvidenceView) {
+  const a = document.createElement('a')
+  a.href = evidenceUrlOf(row, 'attachment')
+  a.rel = 'noopener'
+  a.click()
+}
+/** 大小的可读显示（字节 → KB（千字节）/MB（兆字节）） */
+function sizeText(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+}
+
 // ---------- 追加临时检查项（EXEC-18） ----------
 const appendOpen = ref(false)
 const appendForm = reactive({ requirementText: '', requirementTextEn: '', checkInstruction: '', appendReason: '' })
@@ -530,6 +638,50 @@ const assessedCount = computed(() => (detail.value?.items ?? []).filter((i) => i
             </el-form-item>
           </el-form>
 
+          <!-- 证据附件（工单 06：上传即锁版；清单；预览与下载按 evidence.download 权限显示；未锁定可移除） -->
+          <div class="evidence">
+            <h4>证据附件（EXEC-13）</h4>
+            <p v-if="evidenceLoading" class="muted">正在加载证据清单…</p>
+            <el-table v-else-if="evidenceList.length" :data="evidenceList" border size="small" class="evidence-table">
+              <el-table-column label="文件名" min-width="200" show-overflow-tooltip>
+                <template #default="{ row }">{{ (row as EvidenceView).fileName }}</template>
+              </el-table-column>
+              <el-table-column label="类型" min-width="130" show-overflow-tooltip>
+                <template #default="{ row }">{{ (row as EvidenceView).mediaTypeLabel }}</template>
+              </el-table-column>
+              <el-table-column label="大小" width="90">
+                <template #default="{ row }">{{ sizeText((row as EvidenceView).byteSize) }}</template>
+              </el-table-column>
+              <el-table-column label="上传人" width="100">
+                <template #default="{ row }">{{ (row as EvidenceView).uploadedByName ?? '—' }}</template>
+              </el-table-column>
+              <el-table-column label="上传时间" width="150">
+                <template #default="{ row }">{{ formatChinaTime((row as EvidenceView).uploadedAt) }}</template>
+              </el-table-column>
+              <el-table-column label="操作" width="190" fixed="right">
+                <template #default="{ row }">
+                  <template v-if="canDownload">
+                    <el-button link type="primary" @click="openEvidencePreview(row as EvidenceView)">预览</el-button>
+                    <el-button link type="primary" @click="downloadEvidence(row as EvidenceView)">下载</el-button>
+                  </template>
+                  <el-button v-if="selected!.canEdit" link type="danger" @click="removeEvidenceRow(row as EvidenceView)">移除</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+            <p v-else class="muted">还没有证据附件。</p>
+            <p v-if="!canDownload" class="muted evidence-note">
+              你没有「下载与预览证据附件」权限（evidence.download）：能看到清单，预览与下载入口不显示（服务端同样校验）。
+            </p>
+            <div v-if="selected.canEdit" class="evidence-actions">
+              <input ref="evidenceInput" type="file" class="evidence-input" @change="onEvidenceFile">
+              <el-button size="small" type="primary" :loading="evidenceUploading" @click="evidenceInput?.click()">上传证据</el-button>
+              <span class="muted">图片（PNG（便携式网络图形）、JPG（联合图像专家组格式）等）与文档（PDF（便携文档格式）、Office（办公软件格式）文档等），单文件不超过 20MB（兆字节）；上传成功即视为实质填写并锁版（D8）。</span>
+            </div>
+            <p v-else class="muted evidence-note">
+              {{ detail.editable ? '证据上传仅限该检查项的当前分工人。' : '实例已只读（已提交/已复核），不能再上传或移除证据（退回补充后可再传）。' }}
+            </p>
+          </div>
+
           <!-- 问题草稿（工单 07：结论为「不符合」时——标准项的仅文件化/仅实施/均未落实、内部与临时项的不符合） -->
           <div v-if="selected.problem || isProblemConclusionForm(selected.sourceType, form.conclusion)" class="draft-issue">
             <h4>问题草稿（保存不符合结论时自动派生——编号在派生时分配、提交时正式入账沿用）</h4>
@@ -734,6 +886,12 @@ const assessedCount = computed(() => (detail.value?.items ?? []).filter((i) => i
 .maturity-panel { width: 100%; display: flex; flex-direction: column; gap: 8px; }
 .draft-issue { border-top: 1px dashed var(--el-border-color); margin-top: 12px; padding-top: 10px; }
 .draft-issue h4 { margin: 0 0 6px; font-size: 13px; }
+.evidence { border-top: 1px dashed var(--el-border-color); margin-top: 12px; padding-top: 10px; }
+.evidence h4 { margin: 0 0 6px; font-size: 13px; }
+.evidence-table { margin-bottom: 8px; }
+.evidence-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
+.evidence-input { display: none; }
+.evidence-note { margin: 6px 0 0; }
 .risk-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .save-bar { position: sticky; bottom: 0; padding: 8px 12px; border-radius: 6px; font-size: 12px; background: #f4f8fb; color: #606266; border: 1px solid var(--el-border-color-lighter); }
 .save-bar.failed { background: #fef0f0; color: #c45656; border-color: #f3c3c3; }

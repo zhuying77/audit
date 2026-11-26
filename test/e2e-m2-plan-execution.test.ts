@@ -12,29 +12,39 @@
 // - 工单 05：实施队列两页的可见范围（负责人/分工/plan.write 全量）与 D11 同现、实例详情（来源快照）、
 //   评估保存（并发 400「内容已被他人更新」、版本 400「检查单已换版」、混域 400、非分工人 403、未登录 401）、
 //   锁版与版本清单消费、临时项追加、改派；
+// - 工单 06：证据附件上传（multipart、白名单与 20MB（兆字节）上限、非分工人 403）、清单、受控下载与内联预览
+//   （evidence.download 权限＋任务成员或 plan.write 的 403 形态、未登录 401、对象不存在 404）、
+//   操作日志（evidence.download 成功与 permission.denied 被拒）、移除关联（本体保留）、提交后只读；
 // - 工单 07：草稿问题派生（编号在派生时分配）→ 提交预检缺项 → 提交（正式入账、快照、first_submitted_at）→
 //   复核退回（意见必填）→ D21 翻转重提（不重复入账）→ 通过锁定 → 提交历史快照 → 完成率数字（与工单 01 的
 //   completionRate 同一份）→ 403/401/400 形态；
 // - 工单 09：跟踪查询（筛选与 400 形态、实例明细、总体与按条目完成率、频次到期预警区）与催办
-//   （临期任务建通知与事件、同日去重、无权 403、未登录 401、不临期 400、对象不存在 404）。
+//   （临期任务建通知与事件、同日去重、无权 403、未登录 401、不临期 400、对象不存在 404）；
+// - 工单 03：调减全链（发布批次→下发未填写实例→发起调减→提交→退回重提→通过即应用——行转 reduced、
+//   实例退出实施队列、条目转 reduced、变更历史时间线含应用事件）与权限形态（未登录 401、审计员 403、
+//   对象不存在 404、空行清单 400）。
 // 隔离约定同既有端到端文件：只用 data/test-m2-plan-e2e 前缀的专属库与存档目录，结束时比对真实存档与开发库快照。
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { afterAll, describe, expect, it } from 'vitest'
 import { FetchError } from 'ofetch'
 import { and, eq } from 'drizzle-orm'
-import { assessment, auditItem, businessEvent, checklist, checklistExecution, checklistItem, checklistVersion, issue, notification } from '../server/db/schema'
-import type { PlanBatchDetail, BatchListRow, PlanEntryView } from '../server/utils/plan-service'
+import {
+  appUser, assessment, auditItem, businessEvent, checklist, checklistExecution, checklistItem, checklistVersion,
+  fileLink, issue, notification, operationLog, organization, role, storedFile, userRole,
+} from '../server/db/schema'
+import type { PlanBatchDetail, BatchListRow, PlanEntryView, PlanChangeView, ChangeHistoryRow } from '../server/utils/plan-service'
 import type { CoveragePreview, CompletionRate } from '../server/utils/plan-derivation'
 import { addMonths, completionRate } from '../server/utils/plan-derivation'
 import type { ChecklistListRow, ChecklistDetail, ChecklistVersionSummary } from '../server/utils/checklist-query-service'
 import type { PublishedTemplateRow } from '../server/utils/checklist-template-service'
 import type { MonthlyEntryRow, TaskDetailView } from '../server/utils/task-dispatch-service'
 import type { ExecutionDetailView, ExecutionQueueRow, AssessmentItemView } from '../server/utils/execution-service'
+import type { EvidenceView } from '../server/utils/evidence-service'
 import type { SubmissionCheck, SubmissionRow } from '../server/utils/submission-service'
 import type { TrackingView, TrackingTaskRow, RemindOutcome } from '../server/utils/tracking-service'
 import type { OrgNode, UserProfile } from '../server/utils/user-service'
 import { todayInChina } from '../shared/utils/china-date'
-import { apiFetch, clearSession, loginAs, setupSeededServer } from './helpers/api-session'
+import { apiFetch, apiRequest, clearSession, loginAs, SEEDED_AT, setupSeededServer } from './helpers/api-session'
 import { createTestIsolation } from './helpers/test-isolation'
 
 const TEST_DB = 'data/test-m2-plan-e2e.db'
@@ -738,6 +748,156 @@ describe('工单 05：实施队列、评估保存与锁版、临时项、改派'
   })
 })
 
+// ———————————————— 工单 06：评估证据附件 ————————————————
+
+describe('工单 06：评估证据附件（上传、清单、预览与下载、操作日志）', () => {
+  /** 上传产物（后续用例与「提交后只读」describe 共用） */
+  let evidenceFileId = 0
+  let evidenceLinkId = 0
+
+  it('上传主链：分工人（张志明，C:1）上传 PNG（便携式网络图形）→ 返回视图；库行（stored_file＋file_link）与存档文件落位', async () => {
+    await loginAs('zhangzhiming')
+    const detail = await apiFetch<ExecutionDetailView>(`/api/executions/${execTpl}`)
+    const c1 = detail.items.find((i) => i.itemKey === 'C:1')!
+    expect(c1.assigneeName).toBe('张志明') // 工单 05 的改派产物
+    const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]) // PNG（便携式网络图形）魔数开头
+    const fd = new FormData()
+    fd.append('file', new Blob([bytes]), '现场照片.png')
+    const saved = await apiFetch<EvidenceView>(`/api/executions/${execTpl}/assessments/${encodeURIComponent('C:1')}/evidence`, {
+      method: 'POST', body: fd,
+    })
+    expect(saved).toMatchObject({ fileName: '现场照片.png', mediaType: 'image/png', byteSize: bytes.length, uploadedByName: '张志明' })
+    evidenceFileId = saved.fileId
+    evidenceLinkId = saved.fileLinkId
+    // 库行：stored_file（哈希、大小、类型、上传人）＋ file_link（对象类型 assessment、用途 evidence、内容修订＝检查项修订号）
+    const [fileRow] = db.select().from(storedFile).where(eq(storedFile.id, evidenceFileId)).all()
+    expect(fileRow).toMatchObject({ originalName: '现场照片.png', mediaType: 'image/png', byteSize: bytes.length, status: 'available' })
+    expect(fileRow!.fileHash).toHaveLength(64)
+    const [linkRow] = db.select().from(fileLink).where(eq(fileLink.id, evidenceLinkId)).all()
+    expect(linkRow).toMatchObject({ fileId: evidenceFileId, objectType: 'assessment', usage: 'evidence', createdBy: c1.assigneeId })
+    expect(linkRow!.contentRevision).toBe(c1.updatedRevision)
+    // 存档文件落位：assessments/<实例标识>/<年-月-日>/ 对象＋日期目录（storagePath 是存档根目录内相对路径）
+    expect(fileRow!.storagePath).toContain(`assessments/${execTpl}/`)
+    expect(existsSync(`${TEST_UPLOADS}/${fileRow!.storagePath}`)).toBe(true)
+    // 业务事件：evidence_uploaded（对象类型 checklist_execution）
+    const [event] = db.select().from(businessEvent)
+      .where(and(eq(businessEvent.objectType, 'checklist_execution'), eq(businessEvent.objectId, execTpl), eq(businessEvent.action, 'evidence_uploaded'))).all()
+    expect(event).toBeDefined()
+    expect(JSON.parse(event!.contentSnapshotJson!)).toMatchObject({ itemKey: 'C:1', fileName: '现场照片.png' })
+  })
+
+  it('清单：文件名、类型（含中文名）、大小、上传人、上传时间；上传校验 400（类型不在白名单、超 20MB（兆字节）、空文件名）与非分工人 403', async () => {
+    const list = await apiFetch<EvidenceView[]>(`/api/executions/${execTpl}/assessments/${encodeURIComponent('C:1')}/evidence`)
+    const mine = list.find((r) => r.fileId === evidenceFileId)!
+    expect(mine).toMatchObject({ mediaTypeLabel: 'PNG（便携式网络图形）图片', uploadedByName: '张志明' })
+    expect(mine.byteSize).toBeGreaterThan(0)
+    // 类型不在白名单（扩展名推不出的二进制流）
+    await loginAs('zhangzhiming')
+    const badType = await apiFetch(`/api/executions/${execTpl}/assessments/${encodeURIComponent('C:1')}/evidence`, {
+      method: 'POST', body: (() => { const fd = new FormData(); fd.append('file', new Blob([new Uint8Array([1])]), '程序.exe'); return fd })(),
+    }).catch((e: unknown) => e)
+    expect((badType as FetchError<any>).statusCode).toBe(400)
+    expect(rejectReason(badType)).toContain('不支持的证据类型')
+    // 超 20MB（兆字节）
+    const big = await apiFetch(`/api/executions/${execTpl}/assessments/${encodeURIComponent('C:1')}/evidence`, {
+      method: 'POST', body: (() => { const fd = new FormData(); fd.append('file', new Blob([new Uint8Array(20 * 1024 * 1024 + 1)]), '大文件.png'); return fd })(),
+    }).catch((e: unknown) => e)
+    expect((big as FetchError<any>).statusCode).toBe(400)
+    expect(rejectReason(big)).toContain('20MB')
+    // 非分工人上传 403（何佳既不是 C:1 的分工人也不是任务成员——上传走分工校验，不走权限码）
+    await loginAs('hejia')
+    const forbiddenUpload = await apiFetch(`/api/executions/${execTpl}/assessments/${encodeURIComponent('C:1')}/evidence`, {
+      method: 'POST', body: (() => { const fd = new FormData(); fd.append('file', new Blob([new Uint8Array([1])]), '他传.png'); return fd })(),
+    }).catch((e: unknown) => e)
+    expect((forbiddenUpload as FetchError<any>).statusCode).toBe(403)
+    expect(rejectReason(forbiddenUpload)).toContain('当前分工人')
+    await loginAs('admin')
+  })
+
+  it('下载与预览（同一接口、disposition（内容处置）区分）：内容一致、日志记 evidence.download（对象类型 assessment）', async () => {
+    await loginAs('admin')
+    const download = await apiRequest(`/api/evidence/${evidenceFileId}`)
+    expect(download.status).toBe(200)
+    expect(download.headers.get('content-disposition')).toContain('attachment')
+    const body = new Uint8Array(await download.arrayBuffer())
+    const [fileRow] = db.select().from(storedFile).where(eq(storedFile.id, evidenceFileId)).all()
+    expect(body).toEqual(new Uint8Array(readFileSync(`${TEST_UPLOADS}/${fileRow!.storagePath}`)))
+    const preview = await apiRequest(`/api/evidence/${evidenceFileId}?disposition=inline`)
+    expect(preview.status).toBe(200)
+    expect(preview.headers.get('content-disposition')).toContain('inline')
+    // 操作日志：两次成功各记一行 evidence.download（对象类型 assessment、对象为评估行标识）
+    const logs = db.select().from(operationLog)
+      .where(and(eq(operationLog.action, 'evidence.download'), eq(operationLog.objectType, 'assessment'))).all()
+    expect(logs.length).toBe(2)
+    expect(logs.every((l) => l.result === 'success' && l.objectId !== null)).toBe(true)
+  })
+
+  it('数据范围与权限形态：非本任务成员（何佳，持 evidence.download）403 并记 permission.denied；无权限码的账号 403；未登录 401；对象不存在 404', async () => {
+    // 何佳：审计员角色（有 evidence.download）但不是这张单任务的成员——数据范围拒绝
+    await loginAs('hejia')
+    const scopeDenied = await apiRequest(`/api/evidence/${evidenceFileId}`)
+    expect(scopeDenied.status).toBe(403)
+    // 无权限码的账号（构造：新角色不带 evidence.download＋新账号＋在用绑定）
+    const [noPermRole] = db.insert(role).values({
+      code: 'e2e_no_dl', name: '无下载权限角色（e2e 构造）', permissionsJson: '["checklist.custom.write"]',
+      status: 'active', createdAt: SEEDED_AT, updatedAt: SEEDED_AT,
+    }).returning({ id: role.id }).all()
+    const [noPermUser] = db.insert(appUser).values({
+      organizationId: unitIdNJ, account: 'nodownload', displayName: '无下载权限账号', status: 'active',
+      createdAt: SEEDED_AT, updatedAt: SEEDED_AT,
+    }).returning({ id: appUser.id }).all()
+    db.insert(userRole).values({
+      userId: noPermUser!.id, roleId: noPermRole!.id, scopeMode: 'all', validFrom: '2000-01-01', validUntil: null,
+      status: 'active', grantedBy: leaderId, grantedAt: SEEDED_AT,
+    }).run()
+    await loginAs('nodownload')
+    const codeDenied = await apiRequest(`/api/evidence/${evidenceFileId}`)
+    expect(codeDenied.status).toBe(403)
+    // 未登录 401
+    clearSession()
+    const unauth = await apiRequest(`/api/evidence/${evidenceFileId}`)
+    expect(unauth.status).toBe(401)
+    // 对象不存在 404（有权限的人探测不到不存在的文件）
+    await loginAs('admin')
+    const absent = await apiRequest('/api/evidence/999999')
+    expect(absent.status).toBe(404)
+    const badId = await apiRequest('/api/evidence/abc')
+    expect(badId.status).toBe(404)
+    // 被拒日志：数据范围拒绝（对象带评估行）与权限码拒绝各一行 permission.denied
+    const denials = db.select().from(operationLog)
+      .where(and(eq(operationLog.action, 'permission.denied'), eq(operationLog.objectType, 'assessment'))).all()
+    expect(denials.length).toBeGreaterThanOrEqual(1) // 数据范围拒绝的日志带对象
+    const codeDenials = db.select().from(operationLog)
+      .where(eq(operationLog.action, 'permission.denied')).all()
+      .filter((l) => (JSON.parse(l.detailsJson) as { permission?: string }).permission === 'evidence.download')
+    expect(codeDenials.length).toBeGreaterThanOrEqual(1)
+  })
+
+  it('移除关联：分工人移除 file_link 行（文件本体与元数据保留、不物理删）、记 evidence_removed 事件；清单同步', async () => {
+    await loginAs('zhangzhiming')
+    // 先传第二份（保留第一份给「提交后只读」用例删）
+    const bytes = new Uint8Array([9, 8, 7, 6])
+    const fd = new FormData()
+    fd.append('file', new Blob([bytes]), '第二份材料.png')
+    const second = await apiFetch<EvidenceView>(`/api/executions/${execTpl}/assessments/${encodeURIComponent('C:1')}/evidence`, {
+      method: 'POST', body: fd,
+    })
+    expect(await apiFetch<{ removed: boolean }>(`/api/executions/${execTpl}/evidence/${second.fileLinkId}`, { method: 'DELETE' }))
+      .toMatchObject({ removed: true })
+    // 关联行已删；stored_file 与文件本体保留
+    expect(db.select().from(fileLink).where(eq(fileLink.id, second.fileLinkId)).all()).toHaveLength(0)
+    const [keptFile] = db.select().from(storedFile).where(eq(storedFile.id, second.fileId)).all()
+    expect(keptFile).toBeDefined()
+    expect(existsSync(`${TEST_UPLOADS}/${keptFile!.storagePath}`)).toBe(true)
+    const list = await apiFetch<EvidenceView[]>(`/api/executions/${execTpl}/assessments/${encodeURIComponent('C:1')}/evidence`)
+    expect(list.map((r) => r.fileId)).toEqual([evidenceFileId])
+    const [removedEvent] = db.select().from(businessEvent)
+      .where(and(eq(businessEvent.objectType, 'checklist_execution'), eq(businessEvent.objectId, execTpl), eq(businessEvent.action, 'evidence_removed'))).all()
+    expect(removedEvent).toBeDefined()
+    expect(JSON.parse(removedEvent!.contentSnapshotJson!)).toMatchObject({ itemKey: 'C:1', fileName: '第二份材料.png' })
+  })
+})
+
 describe('工单 07：草稿→提交→入账→退回→重提→通过全链与完成率', () => {
   const enc = encodeURIComponent
   const flatOrgs = async () => {
@@ -1049,5 +1209,169 @@ describe('工单 09：计划执行跟踪与催办', () => {
     expect(rejectReason(notDue)).toContain('尚未临期')
     const absent = await apiFetch('/api/tasks/999999/remind', { method: 'POST' }).catch((e: unknown) => e)
     expect((absent as FetchError<any>).statusCode).toBe(404)
+  })
+})
+
+// ———————————————— 工单 06（续）：提交后只读 ————————————————
+
+describe('工单 06（续）：提交后只读（工单 07 已把两张单复核通过）', () => {
+  it('实例 approved 后上传与移除得 400（复核通过不更正——domain-002 第 7 条；退回补充可再传的口径见服务层测试）', async () => {
+    await loginAs('zhangzhiming')
+    const upload = await apiFetch(`/api/executions/${execTpl}/assessments/${encodeURIComponent('C:1')}/evidence`, {
+      method: 'POST', body: (() => { const fd = new FormData(); fd.append('file', new Blob([new Uint8Array([1])]), '锁定后再传.png'); return fd })(),
+    }).catch((e: unknown) => e)
+    expect((upload as FetchError<any>).statusCode).toBe(400)
+    expect(rejectReason(upload)).toContain('只读')
+    const remove = await apiFetch(`/api/executions/${execTpl}/evidence/${evidenceLinkIdRef()}`, { method: 'DELETE' }).catch((e: unknown) => e)
+    expect((remove as FetchError<any>).statusCode).toBe(400)
+    expect(rejectReason(remove)).toContain('只读')
+  })
+
+  /** 工单 06 describe 里保留的第一条关联（模块级变量不在 describe 间共享——借库行定位） */
+  function evidenceLinkIdRef(): number {
+    const [link] = db.select({ id: fileLink.id }).from(fileLink)
+      .where(and(eq(fileLink.objectType, 'assessment'), eq(fileLink.usage, 'evidence'), eq(fileLink.fileId, evidenceFileIdRef()))).all()
+    if (!link) throw new Error('保留的证据关联不存在')
+    return link.id
+  }
+  function evidenceFileIdRef(): number {
+    const [file] = db.select({ id: storedFile.id }).from(storedFile)
+      .where(and(eq(storedFile.originalName, '现场照片.png'), eq(storedFile.status, 'available'))).all()
+    if (!file) throw new Error('保留的证据文件不存在')
+    return file.id
+  }
+})
+
+// ———————————————— 工单 03：计划变更·调减 ————————————————
+
+describe('工单 03：计划变更·调减（申请→审批→应用、队列与完成率联动、权限形态）', () => {
+  let reduceEntryId = 0
+  let reduceRowId = 0
+  let reduceExecutionId = 0
+
+  it('权限与存在性：未登录 401、审计员（无 plan.write）申请 403、条目不存在 404、空行清单 400；变更记录读接口要登录', async () => {
+    // 先建一个已发布条目供后面的用例用（审批发布链与工单 02 同一路径）
+    await loginAs('admin')
+    const selectable = await apiFetch<{ items: ChecklistListRow[] }>('/api/checklists?selectable=true&size=100')
+    const org12 = selectable.items.find((r) => r.code === 'ORG 1.2')!
+    expect(org12).toBeDefined()
+    const batch = await apiFetch<{ batchId: number; code: string }>('/api/plans/batches', {
+      method: 'POST', body: { planYear: 2029, name: '2029 年度审计计划（调减演示）' },
+    })
+    const entry = await apiFetch<{ entryId: number; code: string }>(`/api/plans/batches/${batch.batchId}/entries`, {
+      method: 'POST',
+      body: {
+        name: '2029 南京系统审计（调减）', auditedUnitId: unitIdNJ, auditType: 'SA', disciplineCodes: ['ORG'],
+        plannedMonthFrom: '2029-03', plannedMonthUntil: '2029-03', proposedLeaderId: leaderId,
+        planChecklists: [{ checklistId: org12.id }],
+      },
+    })
+    reduceEntryId = entry.entryId
+    await apiFetch(`/api/plans/batches/${batch.batchId}/submit`, { method: 'POST' })
+    await apiFetch(`/api/plans/batches/${batch.batchId}/review`, { method: 'POST', body: { decision: 'approve' } })
+    await apiFetch(`/api/plans/batches/${batch.batchId}/publish`, { method: 'POST' })
+    const detail = await apiFetch<PlanBatchDetail>(`/api/plans/batches/${batch.batchId}`)
+    reduceRowId = detail.entries[0]!.planChecklists[0]!.id
+    expect(detail.entries[0]!.status).toBe('active')
+
+    // 未登录 401（写与读都要登录）
+    clearSession()
+    const unauthCreate = await apiFetch(`/api/plans/entries/${reduceEntryId}/changes`, {
+      method: 'POST', body: { planChecklistIds: [reduceRowId], reason: 'x' },
+    }).catch((e: unknown) => e)
+    expect((unauthCreate as FetchError<any>).statusCode).toBe(401)
+    const unauthList = await apiFetch(`/api/plans/entries/${reduceEntryId}/changes`).catch((e: unknown) => e)
+    expect((unauthList as FetchError<any>).statusCode).toBe(401)
+    // 审计员（无 plan.write）申请 403
+    await loginAs('zhangzhiming')
+    const forbidden = await apiFetch(`/api/plans/entries/${reduceEntryId}/changes`, {
+      method: 'POST', body: { planChecklistIds: [reduceRowId], reason: 'x' },
+    }).catch((e: unknown) => e)
+    expect((forbidden as FetchError<any>).statusCode).toBe(403)
+    expect(rejectReason(forbidden)).toContain('调减申请')
+    // 读接口只要登录：审计员可看变更记录（空清单＋时间线已有条目事件）
+    const readList = await apiFetch<{ changes: PlanChangeView[]; history: ChangeHistoryRow[] }>(`/api/plans/entries/${reduceEntryId}/changes`)
+    expect(readList.changes).toEqual([])
+    expect(readList.history.some((h) => h.objectType === 'audit_plan_entry')).toBe(true)
+    // 对象不存在 404 与空行清单 400（回到 admin）
+    await loginAs('admin')
+    const absent = await apiFetch('/api/plans/entries/999999/changes').catch((e: unknown) => e)
+    expect((absent as FetchError<any>).statusCode).toBe(404)
+    const emptyRows = await apiFetch(`/api/plans/entries/${reduceEntryId}/changes`, {
+      method: 'POST', body: { planChecklistIds: [], reason: 'x' },
+    }).catch((e: unknown) => e)
+    expect((emptyRows as FetchError<any>).statusCode).toBe(400)
+    expect(rejectReason(emptyRows)).toContain('至少一张')
+  })
+
+  it('主链：下发未填写实例 → 发起调减 → 提交 → 退回（意见必填）→ 重提 → 通过即应用（行转 reduced、实例退出队列、条目转 reduced）', async () => {
+    // 建任务、排期、成员、负责人（史国向有 ORG（组织）授权）、下发——实例保持未填写
+    await loginAs('admin')
+    const task = await apiFetch<{ taskId: number; code: string }>('/api/tasks', { method: 'POST', body: { planEntryId: reduceEntryId } })
+    const detail = await apiFetch<TaskDetailView>(`/api/tasks/${task.taskId}`)
+    await apiFetch(`/api/tasks/${task.taskId}`, {
+      method: 'PATCH',
+      body: { schedule: { startDate: '2029-03-01', endDate: '2029-03-31', leaderId, dates: { [String(reduceRowId)]: '2029-03-10' } } },
+    })
+    await apiFetch(`/api/tasks/${task.taskId}`, { method: 'PATCH', body: { members: [leaderId] } })
+    await apiFetch(`/api/tasks/${task.taskId}`, { method: 'PATCH', body: { owner: { planChecklistId: reduceRowId, userId: leaderId } } })
+    const dispatched = await apiFetch<{ rows: { executionId: number }[] }>(`/api/tasks/${task.taskId}/dispatch`, {
+      method: 'POST', body: { planChecklistIds: [reduceRowId] },
+    })
+    reduceExecutionId = dispatched.rows[0]!.executionId
+    // 下发后实例在待实施队列里
+    expect((await apiFetch<{ items: ExecutionQueueRow[] }>('/api/executions?view=pending')).items
+      .some((r) => r.executionId === reduceExecutionId)).toBe(true)
+
+    // 发起调减（草稿）→ 提交审批
+    const created = await apiFetch<{ changeId: number; status: string }>(`/api/plans/entries/${reduceEntryId}/changes`, {
+      method: 'POST', body: { planChecklistIds: [reduceRowId], reason: '该专业 2029 年不再安排（演示调减）' },
+    })
+    expect(created.status).toBe('draft')
+    // 提交审批（混有已填写实例的整单拒绝已在服务层细验，端到端不再重复构造）
+    const submitted = await apiFetch<{ changeId: number; status: string }>(`/api/plans/changes/${created.changeId}/submit`, { method: 'POST' })
+    expect(submitted.status).toBe('under_review')
+    // 退回意见必填；退回后重提；通过即应用
+    const noComment = await apiFetch(`/api/plans/changes/${created.changeId}/review`, {
+      method: 'POST', body: { decision: 'return' },
+    }).catch((e: unknown) => e)
+    expect((noComment as FetchError<any>).statusCode).toBe(400)
+    expect(rejectReason(noComment)).toContain('退回必须填写意见')
+    // 审计员（无 plan.approve）审批 403
+    await loginAs('zhangzhiming')
+    const forbiddenReview = await apiFetch(`/api/plans/changes/${created.changeId}/review`, {
+      method: 'POST', body: { decision: 'approve' },
+    }).catch((e: unknown) => e)
+    expect((forbiddenReview as FetchError<any>).statusCode).toBe(403)
+    expect(rejectReason(forbiddenReview)).toContain('审批年度批次')
+    await loginAs('admin')
+    const returned = await apiFetch<{ status: string }>(`/api/plans/changes/${created.changeId}/review`, {
+      method: 'POST', body: { decision: 'return', comment: '先确认该专业今年的安排' },
+    })
+    expect(returned.status).toBe('returned')
+    expect((await apiFetch<{ status: string }>(`/api/plans/changes/${created.changeId}/submit`, { method: 'POST' })).status).toBe('under_review')
+    const approved = await apiFetch<{ status: string; applied: { reducedPlanChecklistIds: number[]; reducedExecutionIds: number[]; entryReduced: boolean } }>(
+      `/api/plans/changes/${created.changeId}/review`, { method: 'POST', body: { decision: 'approve' } })
+    expect(approved.status).toBe('approved')
+    expect(approved.applied).toEqual({ reducedPlanChecklistIds: [reduceRowId], reducedExecutionIds: [reduceExecutionId], entryReduced: true })
+
+    // 应用结果：行转 reduced、条目转 reduced、实例退出待实施队列
+    const after = await apiFetch<PlanBatchDetail>(`/api/plans/batches/999999`).catch((e: unknown) => e) // 404 形态顺带核对
+    expect((after as FetchError<any>).statusCode).toBe(404)
+    const pending = await apiFetch<{ items: ExecutionQueueRow[] }>('/api/executions?view=pending')
+    expect(pending.items.some((r) => r.executionId === reduceExecutionId)).toBe(false)
+    // 变更记录：申请已批准（审批人与应用时间）；时间线含应用事件与摘要（调减行数＋退出队列＋整条条目转已调减）
+    const view = await apiFetch<{ changes: PlanChangeView[]; history: ChangeHistoryRow[] }>(`/api/plans/entries/${reduceEntryId}/changes`)
+    const change = view.changes.find((c) => c.id === created.changeId)!
+    expect(change).toMatchObject({ status: 'approved', statusLabel: '已批准', requestedByName: '演示管理员', approvedByName: '演示管理员' })
+    expect(change.appliedAt).not.toBeNull()
+    expect(change.beforeSnapshot).toMatchObject({ reducedPlanChecklistIds: [reduceRowId], entryStatus: 'active' })
+    const appliedRow = view.history.find((h) => h.action === 'applied')!
+    expect(appliedRow).toBeDefined()
+    expect(appliedRow.actionLabel).toBe('变更应用')
+    expect(appliedRow.summary).toContain('退出实施队列')
+    expect(appliedRow.summary).toContain('整条条目转已调减')
+    // 时间线同时能看到任务层与实例层事件（排期、负责人分配、下发——执行层调整留痕可翻）
+    expect(view.history.map((h) => h.action)).toEqual(expect.arrayContaining(['rescheduled', 'owner_assigned', 'dispatched']))
   })
 })

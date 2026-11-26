@@ -51,3 +51,32 @@ Status: ready-for-agent
 不做调整类变更（改单位、改出计划月份、换单、追加范围——D7）；不做变更的批量审批与多节点；不做调减的恢复（要恢复走新增条目）。
 
 ## Comments
+
+### 2026-11-26 实施（03＋06 支撑组票实施子代理，交窗口验证）
+
+**实现摘要**：调减在 `server/utils/plan-service.ts` 扩展（createReduction／updateReduction／deleteReduction／submitReduction／reviewReduction〔通过即同事务 applyReduction〕／listChanges／entryChangeHistory 时间线）；六个路由（`server/api/plans/entries/[id]/changes/index.post.ts`＋`index.get.ts`、`server/api/plans/changes/[id]/submit.post.ts`＋`review.post.ts`＋`[id].patch.ts`＋`[id].delete.ts`）；`app/pages/plans/annual.vue` 加「发起调减」向导与「变更记录」对话框（申请清单＋变更历史时间线，条目表与专项表两个入口）；测试：`test/plan-service.test.ts` ＋8 项（构造走工单 04 真实下发链路）、端到端 ＋2 项。
+
+**替用户先做的取舍**（请窗口汇总到延后账本）：
+1. 前后快照在票面形状（`planChecklists`＋`entryStatus`）之外另存 `reducedPlanChecklistIds`——应用时按它定位要调减的行（变更单表没有行清单列，「字段撑不住」清单同一思路，不加列）。
+2. `plan_change.status` 词表里的 `rejected` 本切片不用：D1 单节点审批只有通过／退回，退回转 `returned`（可改重提，与批次退回重提同口径）。
+3. 「草稿可改」放宽为「草稿与已退回可改」（退回后改了重提，同批次体验）；草稿删除仍限 draft。
+4. 删除草稿时事件随对象一并移除、不留孤儿事件（照 deleteBatch／deleteEntry 先例）；「不物理删除」的保护对象是已调减的行与条目，不是草稿申请。
+5. 提交与审批（通过）时对已填写实例再过一次行级守卫（草稿保存后实例可能已被填写）；守卫拒绝时整个审批事务回滚（含状态与事件），`ck_execution_reduce_guard` 在并发竞态兜底（有直测）。
+6. 变更历史时间线聚合四类对象的全部业务事件（`audit_plan_entry`／`plan_change`／`audit_task`／`checklist_execution`），动作中文标签与事件摘要在服务端拼好（`HISTORY_ACTION_LABELS`＋`historySummary`，一处定义），页面只展示不复制词表。
+7. 变更记录读接口只要登录（时间线对全体登录用户可见——模块①演示得分点）；申请／提交需 `plan.write`、审批需 `plan.approve`（审批权限以变更单流程快照为准，照工单 02 做法）。
+8. 测试完成率断言用「南京切片前后差值＋按条目聚合」两套独立真值手工重算；行级守卫、整条调减、队列退出（listQueue 过滤）均有直测。
+9. 撤回场景的调减保护未单列票面验收：撤回后（withdrawn、first_filled_at 空）的实例同样可被调减（守卫只看 first_filled_at）——服务层测试已覆盖「未填写实例转 reduced 退出队列」，撤回实例包含在内。
+
+**页面无头冒烟清单**（隔离库 dev 服务器＋真实浏览器，2026-11-26 执行完毕）：dev 服务器 `127.0.0.1:3217`（PID（进程标识）2260 进程树，用后按 PID 终止、端口已释放）；`DATABASE_URL`／`UPLOAD_DIR` 显式指向专属库 `data/test-m2-smoke0306.db` 与 `data/test-m2-smoke0306-uploads/`（临时预置脚本＋临时 tsconfig（TypeScript 配置）用后删除；隔离库与存档目录一并删除）。
+
+| # | 场景 | 结果 |
+| --- | --- | --- |
+| 1 | 以演示管理员打开「年度审计计划」→ 编制工作区：生效条目行显示「发起调减」「变更记录」两个入口（草稿/审批中条目不显示调减入口——按状态显示） | 通过 |
+| 2 | 发起调减向导：三条预挂行带编号/名称/版本勾选项、「已填写过内容的检查单不能调减…」警示条、原因必填（1000 字上限）、保存草稿／提交审批／取消三出口 | 通过 |
+| 3 | 勾选 ORG（组织）1.1＋1.3、填原因、提交审批 → 变更记录对话框：申请行「审批中 2 张：ORG 1.1、ORG 1.3」、原因、申请人/时间齐全，持 plan.approve 者见「通过 / 退回」 | 通过 |
+| 4 | **变更历史时间线（模块①得分点）**：同一对话框按序聚合——条目（创建/保存）、任务（创建、成员调整〔成员 史国向、张志明〕、排期与组长调整〔组长 史国向 · 3 张计划行执行日〕、负责人分配〔计划行 1 → 史国向 …〕）、实例（下发〔创建实例 · 负责人 … · 计划执行日 2027-03-10〕）、变更单（创建〔调减 2 张计划行〕、提交审批〔待审批〕）；时间＋操作人逐条可见 | 通过 |
+| 5 | 审批：通过（带意见）→ 申请行转「已批准」、审批人/应用时间落位；时间线追加「审批通过（意见）」「变更应用（调减 2 张计划行、2 张未填写实例退出实施队列）」；toast（提示消息）确认 | 通过 |
+| 6 | 队列联动：切张志明进「待实施检查单」——只列 ORG（组织）1.2（被调减的 ORG 1.1/1.3 实例已退出实施队列） | 通过 |
+| 7 | 用后清理：页签关闭、dev 服务器按 PID 结束、隔离库/存档/临时脚本删除；真实库与 `data/uploads` 全程未动（见本票文末自纠记录） | 通过 |
+
+**自纠记录（如实）**：冒烟预置脚本首版只校验了 `DATABASE_URL`，未显式设 `UPLOAD_DIR`，导致 `importDocx` 把黄金分册原件按默认路径写进了真实存档（`data/uploads/standard-import/2026-11-26/<哈希>.docx`，内容与既有 2026-11-22 目录下同一哈希文件完全相同，开发库 `data/audit.db` 无任何行引用它——批次行写在隔离库里）。已当场删除该目录与文件恢复原状（`data/uploads` 恢复为 1 个文件、`data/audit.db` 大小与修改时间前后一致）。教训已吸收：预置类脚本必须同时对 `DATABASE_URL` 与 `UPLOAD_DIR` 做专属前缀校验（既有 `tools/smoke-m2-prep.ts` 也有同样的校验缺口，提请窗口处置）。
