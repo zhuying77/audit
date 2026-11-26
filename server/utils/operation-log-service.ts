@@ -34,8 +34,12 @@ export const OPERATION_ACTIONS = {
 export type OperationAction = keyof typeof OPERATION_ACTIONS
 
 /** 操作日志的对象类型白名单（M1（里程碑 1，检查单）两个＋工单 06 加 assessment（证据附件下载与被拒日志）
- *  ＋工单 08 加 offline_transfer（离线导出与回传的成功日志）） */
+ *  ＋工单 08 加 offline_transfer（离线导出与回传的成功日志）＋M3（里程碑 3，整改闭环）工单 01 加
+ *  problem_confirmation（确认单附件）、corrective_action（措施证据）、problem_verification（验证材料）
+ *  三类——下载与预览沿用 evidence.download 动作；登记后连同 M2（里程碑 2，计划与执行）的 offline_transfer、
+ *  assessment 共五类业务对象） */
 export type OperationObjectType = 'import_batch' | 'checklist_template' | 'assessment' | 'offline_transfer'
+  | 'problem_confirmation' | 'corrective_action' | 'problem_verification'
 
 /** 操作人快照：账号与姓名。登录失败取不到操作人时，account 记被尝试的账号（姓名缺省） */
 export interface OperationActorSnapshot {

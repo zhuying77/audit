@@ -67,3 +67,40 @@ Status: ready-for-agent
 - 内审的整改闭环入口（需求 11 章——沿 M1（里程碑 1，检查单）/M2（里程碑 2，计划与执行）先例不建内审专属菜单）。
 
 ## Comments
+
+### 实施记录（2026-11-27，实施子代理）
+
+对照验收清单逐条交付，全部落地：
+
+1. **种子扩展**（`server/db/seed.ts`）：六权限码按规格矩阵并入角色（`confirmation.write` 质量审计管理人员＋审计员；`confirmation.sign`/`rectify.approve` 被审计单位授权签认人员；`rectify.execute` 整改责任人；`rectify.verify` 审计员＋验证人员；`ledger.manage` 质量审计管理人员）；演示管理员追加绑定 `unit_signer`/`rectifier`/`verifier` 三行（在用绑定合计 25→28）；`confirmation_workflow`（check（核对）＋sign（签认）两节点、权限均 `confirmation.sign`）与 `rectify_workflow`（单节点 approve（审批）、权限 `rectify.approve`）两配置修订号 1 当前生效（配置共十一类）；`numbering` 修订号 1 就地扩 kinds 键 CF（现场问题确认单）/VR（整改验证单）——种子加 6c 步骤照 audit_frequency 就地改名先例（已有键不覆盖、幂等、草稿修订不动）；`evidence.download` 持码角色扩为五类（质量审计管理人员、审计员、整改责任人、验证人员、被审计单位授权签认人员）。
+2. **权限清单**（`server/utils/permission-service.ts`）：六码与中文名进 `PERMISSIONS`（十二→十八，`PermissionCode` 随之收紧）。
+3. **对象类型登记五处**：操作日志对象类型 `OperationObjectType` ＋3（`problem_confirmation`、`corrective_action`、`problem_verification`，`server/utils/operation-log-service.ts`）；新建登记处模块 `server/utils/rectification-object-types.ts` 收拢其余四处——业务事件白名单 `BUSINESS_EVENT_OBJECT_TYPES` 十七个（M1（里程碑 1，检查单）三＋M2（里程碑 2，计划与执行）八＋本切片六）、`file_link` 新增三对象类型与用途映射（attachment（附件）/evidence（证据））、`notification` 登记值（audit_task＋issue）、`integration_record` 取值（systemCode=SMS（安全管理体系）、objectType=issue）。登记处由测试核对（既有 M1/M2 各服务按自己的联合类型写值，本模块把整册白名单收在一处供工单 02—08 引用）。
+4. **编号服务扩展**（`server/utils/numbering-service.ts`）：`nextDocumentNumber(db, {auditType, siteCode, kind: 'CF'|'VR'}, now)`——模式与问题编号同一套、序号按「年月＋类型＋单位＋种类」分组递增（CF（现场问题确认单）扫确认单表、VR（整改验证单）扫验证单表的最大序号）、宽度取配置 sequenceWidth；kinds 未登记时报「请重跑种子」的可读原因（不伪造）。
+5. **台账与撤销服务** `server/utils/issue-ledger-service.ts`（新建）：`listIssues`（八项筛选＋来源快照条款检索＋差异标记现算不写库＋可撤销口径现算）、`getIssueDetail`（事实、风险三值与矩阵快照、来源追溯区块〔评估→实例→任务→条目，带 M2（里程碑 2，计划与执行）页面链接〕、按 issue 的业务事件时间线、四个占位区块、已撤销问题的撤销事实从事件读回）、`withdrawIssue`（阶段窗＝registered＋awaiting_confirmation＋确认单未生效〔留好 02 票接入位〕；双状态同转 withdrawn；原因必填；业务事件带原因/操作者/时间/受影响单据标识；未生效确认单行保留不动；不释放 assessment_id）。
+6. **接口**（`server/api/issues/`）：`GET /api/issues` 与 `GET /api/issues/[id]` 登录即可全量；`POST /api/issues/[id]/withdraw` 过 `requirePermission(event, 'ledger.manage')`，报错走共用 `domainResult` 映射（被拒绝 400、找不到 404）。
+7. **页面** `app/pages/issues/index.vue`（平级文件）＋侧栏「整改闭环」一级菜单与「不符合项台账」项（`app/layouts/default.vue`；其余三项随工单 03/06/07）；列表＋筛选＋详情抽屉；撤销按钮按 `ledger.manage` 显隐、抽屉内同口径。
+8. **测试**：`test/issue-ledger-service.test.ts` 新建（21 项——专属库 `data/test-m3-ledger.db` 跑完整迁移链装种子，从 M2（里程碑 2，计划与执行）链构造已入账问题；覆盖列表筛选与 400 形态、详情聚合、差异现算（跑前后 issue 行逐列不变）、撤销六个拒绝形态＋成功路径＋重复同步不建账＋空位列跑前后不变、编号 CF（现场问题确认单）/VR（整改验证单）分组递增与未登记报错、登记处核对）；`test/seed-data.test.ts` 增补（矩阵、五角色持码、三绑定、十一类配置、kinds、就地扩幂等）；既有测试随种子现实更新（`permission-service`、`e2e-demo-login`、`e2e-standard-import`、`e2e-m2` 的登记核对、`migrate-command` 的绑定计数）。
+9. **自测**：`npm run typecheck`（类型检查）退出码 0；`npm run test` 全量 **28 个文件 602 项全过**（基线 27 个文件 580 项——新增 1 个文件 22 项，既有测试只改断言不减项）；测试内真实数据守卫通过（`data/audit.db` 一族与 `data/uploads` 前后状态不变，开发库 mtime 未动）。
+
+### 冒烟断言清单（2026-11-27，隔离库 data/test-m3-smoke.db＋data/test-m3-smoke-uploads，双环境变量显式；冒烟后已停服务〔按进程号〕并清理两个目录）
+
+- 菜单项：侧栏出现「整改闭环」一级菜单与「不符合项台账」项（/issues），审计员与演示管理员两身份均可见。
+- 台账列表：2 条已入账问题（编号 202611-SA-FO-NJFGS-001/002、事实摘要、发现项、风险二级/四级（自动）、南京分公司、当前期限「—」、待确认）；来源列 001 显示「源评估已变化」标记、002 显示条款 ORG 1.1.2。
+- 筛选：类别=观察项 → 共 0 条（空表提示文案正确）；重置 → 恢复 2 条。
+- 详情抽屉（001，差异问题）：已入账/待确认标签；「源评估已变化：入账时结论『不符合（入账时）』，当前评估结论『已文件化且已实施』」警示；事实、风险三值（严重度 2×可能性 3＝乘积 6、自动等级二级）、责任、来源追溯（ORG 1.1.1、S:ORG 1.1.1、检查单 ORG 1.1 第 1 版、任务链接 AP-2026-001、评估页链接）、四个占位区块（随工单 02/04/05/06 点亮）、时间线「正式入账·史国向」。
+- 撤销按钮按权限显隐：审计员（史国向）0 个撤销按钮（列表与抽屉均无）；演示管理员 2 个。
+- 受控撤销（管理员，对 002）：确认弹窗带原因必填校验；成功后提示、行转「已撤销」、该行撤销按钮消失、台账仍 2 条（撤销的保留展示——ISSUE-05）；详情抽屉显示「撤销事实」（人/时间/原因）与时间线「受控撤销·演示管理员」。
+- 清理：服务按 PID 停止（端口 3000 已不可达），测试库与测试上传目录已删除，真实库与真实存档未触碰。
+
+### 替用户先做的取舍（供窗口汇总到延后账本）
+
+1. **`package.json` 加了 `imports` 字段**（`"#shared/*": "./shared/*"`）：冒烟前置脚本（tools/smoke-m3-prep.ts，照 tools/smoke-m2-prep.ts 先例）经 tsx 直跑服务函数时，Node 解析不了 Nuxt/Vitest 注册的 `#shared` 别名（M2 的冒烟脚本如今同样跑不起来）；该映射与 Nuxt 别名同指向、不新增依赖。要回退只删这四行（代价是冒烟前置脚本不能直跑）。
+2. **新建登记处模块 `server/utils/rectification-object-types.ts`**：M1/M2 的业务事件/file_link/notification/集成取值没有单一登记点（各服务联合类型＋规格文档），工单 01 的「登记」需要可测试的落点；该模块只收拢常量与类型（PERMISSIONS/OPERATION_ACTIONS 同款模式），不做运行时拦截，工单 02—08 从这里取值。若评审认为应另设登记位置，移动文件即可、无行为影响。
+3. **冒烟脚本 `tools/smoke-m3-prep.ts` 留在库里**（不进测试基线）：照 M2 先例保留，工单 02—09 的页面冒烟可复用（从已入账问题起步的链条构造）。
+4. **登记核对用例（e2e-m2 工单 10）随 M3 现实更新**：配置清单九类→十一类、名称同步（该用例的职责就是登记核对，里程碑扩展时随之更新）。
+
+### 留给窗口核实的点
+
+- 差异标记的「入账时结论」展示为固定文案「不符合（入账时）」——issue 来源快照里没有存当时的结论编码（M2（里程碑 2，计划与执行）的 IssueSourceSnapshot 不含 conclusion），问题由不符合结论派生故语义等价；若希望展示精确编码（documented_only 等），需读首个提交快照或加列（另立票）。
+- `listIssues` 无分页（与跟踪页同口径全量返回，演示规模够用）；规格未要求分页。
+- 撤销接口的 401/403/400 端到端断言按票面留给工单 09 的统一端到端文件。

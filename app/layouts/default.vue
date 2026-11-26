@@ -51,6 +51,10 @@ const menus = computed<{ label: string; children: { label: string; to: string }[
   },
   { label: '审计计划管理', children: [{ label: '年度审计计划', to: '/plans/annual' }, { label: '月度执行计划', to: '/plans/monthly' }, { label: '计划执行跟踪', to: '/plans/tracking' }] }, // M2（里程碑 2，计划与执行）工单 01、02、04 与工单 09；登录即可（只读），编制、提交、发布、排期、分工、转单、下发与撤回、催办需 plan.write，审批动作需 plan.approve
   { label: '审计检查实施', children: [{ label: '待实施检查单', to: '/execution/pending' }, { label: '已实施检查单', to: '/execution/submitted' }] }, // M2（里程碑 2，计划与执行）工单 05、07：登录即可（按负责人/分工/任务成员过滤，持 plan.write 者全量），填写按分工、提交按负责人、复核按任务组长校验
+  {
+    label: '整改闭环', // M3（里程碑 3，整改闭环）工单 01 起：登录即可（只读全量），撤销/观察项处置/催办/SMS（安全管理体系）推送需 ledger.manage，页面内其余按钮按各权限码显示（规格「权限与菜单」）；其余三个菜单项随工单 03、06、07 各自加入
+    children: [{ label: '不符合项台账', to: '/issues' }],
+  },
   { label: '审计员资质管理', children: [{ label: '审计员档案', to: '/auditors' }] },
   {
     label: '系统管理',

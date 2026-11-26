@@ -1,12 +1,17 @@
 // 幂等种子数据（M0（里程碑 0）工单 02；角色权限与绑定、checklist_workflow 配置、配置键改名随 M1（里程碑 1）工单 02；
-// M2（里程碑 2，计划与执行）工单 01 并入四个计划侧权限码与 plan_workflow 配置）：
-// 组织树、审计员名册、业务角色与权限、用户角色绑定、专业字典与整专业授权、九类配置、2026 年工作日历。
+// M2（里程碑 2，计划与执行）工单 01 并入四个计划侧权限码与 plan_workflow 配置；M3（里程碑 3，整改闭环）工单 01
+// 并入六个整改侧权限码、evidence.download 持码角色扩展、演示管理员追加三个单位侧角色绑定、
+// confirmation_workflow 与 rectify_workflow 两个配置、numbering 修订号 1 就地扩 CF（现场问题确认单）/VR（整改验证单）种类键）：
+// 组织树、审计员名册、业务角色与权限、用户角色绑定、专业字典与整专业授权、十一类配置、2026 年工作日历。
 // 来源与边界：
 // - 审计员名册逐行取自符合性报告（CR）样例 `materials/sample/IOSAConformanceReport (2025年).pdf` 第 3 页
 //   （姓名去掉排版空格）。样例没有「等级」与所属部门：等级留空、全部挂公司根节点，不替真人编造。
 // - 业务角色取自需求说明书 4.1 节；权限集合按 M1（里程碑 1）规格「按人授权」的矩阵随工单 02 一次装齐
 //   （八个权限码，中文名定义在 server/utils/permission-service.ts 一处）；用户角色绑定也随工单 02 装入
-//   （演示管理员绑三个角色、22 名审计员各绑审计员，其余六个角色不绑人）。
+//   （演示管理员绑三个角色、22 名审计员各绑审计员，其余六个角色不绑人）；M3（里程碑 3，整改闭环）工单 01 起
+//   六个整改侧权限码按 .scratch/rect-m3/spec.md「权限与菜单」的矩阵并入（evidence.download 的持码角色同步扩为
+//   质量审计管理人员、审计员、整改责任人、验证人员、被审计单位授权签认人员五类），演示管理员追加绑定
+//   unit_signer、rectifier、verifier 三个单位侧角色（兼演单位领导、整改责任人与验证人员，不替真人指派）。
 // - 配置取值是演示默认值（需求说明书 1.5 节：演示默认值不作为正式制度），正式值由公司维护。
 // - 2026 年日历按国务院办公厅节假日安排摘录，只记例外日（工作日放假、非工作日补班）。
 // 幂等：全部按稳定业务键写入——组织编码、账号、角色编码、专业编码、配置编码+修订号、日历日期；
@@ -83,21 +88,24 @@ const DEMO_ADMIN = { account: 'admin', name: '演示管理员', jobTitle: '系�
 /** 业务角色（需求说明书 4.1 节十类）。permissions 是规格矩阵里该角色持有的权限码
  *  （M1（里程碑 1）工单 02 八个＋M2（里程碑 2，计划与执行）工单 01 并入四个——plan.write 给质量审计管理人员
  *  与计划编制人员、plan.approve 给审批人员、offline.transfer 与 evidence.download 给质量审计管理人员与审计员；
- *  中文名与判定口径在 server/utils/permission-service.ts 定义一处，写错编码这里类型检查会拦） */
+ *  M3（里程碑 3，整改闭环）工单 01 并入六个——confirmation.write 给质量审计管理人员与审计员、confirmation.sign
+ *  与 rectify.approve 给被审计单位授权签认人员、rectify.execute 给整改责任人、rectify.verify 给审计员与验证人员、
+ *  ledger.manage 给质量审计管理人员；evidence.download 的持码角色扩为五类（质量审计管理人员、审计员、整改责任人、
+ *  验证人员、被审计单位授权签认人员）；中文名与判定口径在 server/utils/permission-service.ts 定义一处，写错编码这里类型检查会拦） */
 export const SEED_ROLES = [
-  { code: 'qa_manager', name: '质量审计管理人员', permissions: ['standard.import.write', 'standard.archive.download', 'standard.checklist.sync', 'checklist.custom.write', 'checklist.custom.disable', 'checklist.template.manage', 'plan.write', 'offline.transfer', 'evidence.download'] },
+  { code: 'qa_manager', name: '质量审计管理人员', permissions: ['standard.import.write', 'standard.archive.download', 'standard.checklist.sync', 'checklist.custom.write', 'checklist.custom.disable', 'checklist.template.manage', 'plan.write', 'offline.transfer', 'evidence.download', 'confirmation.write', 'ledger.manage'] },
   { code: 'planner', name: '计划编制人员', permissions: ['plan.write'] },
   { code: 'approver', name: '审批人员', permissions: ['checklist.custom.approve', 'plan.approve'] },
   { code: 'audit_lead', name: '审计组长', permissions: [] },
-  { code: 'auditor', name: '审计员', permissions: ['checklist.custom.write', 'offline.transfer', 'evidence.download'] },
-  { code: 'unit_signer', name: '被审计单位授权签认人员', permissions: [] },
-  { code: 'rectifier', name: '整改责任人', permissions: [] },
-  { code: 'verifier', name: '验证人员', permissions: [] },
+  { code: 'auditor', name: '审计员', permissions: ['checklist.custom.write', 'offline.transfer', 'evidence.download', 'confirmation.write', 'rectify.verify'] },
+  { code: 'unit_signer', name: '被审计单位授权签认人员', permissions: ['confirmation.sign', 'rectify.approve', 'evidence.download'] },
+  { code: 'rectifier', name: '整改责任人', permissions: ['rectify.execute', 'evidence.download'] },
+  { code: 'verifier', name: '验证人员', permissions: ['rectify.verify', 'evidence.download'] },
   { code: 'viewer', name: '管理层 / 查询人员', permissions: [] },
   { code: 'sys_admin', name: '系统管理员', permissions: ['log.operation.view'] },
 ] as const satisfies readonly { code: string; name: string; permissions: readonly PermissionCode[] }[]
 
-/** 八类配置（键名在规格登记，后续模块统一引用）：修订号 1、当前生效；值为演示默认值 */
+/** 十一类配置（键名在规格登记，后续模块统一引用）：修订号 1、当前生效；值为演示默认值 */
 const SEED_SETTINGS = [
   {
     code: 'risk_matrix', name: '风险矩阵',
@@ -152,12 +160,13 @@ const SEED_SETTINGS = [
   {
     code: 'numbering', name: '编号样式',
     // 类型码：FA（全面审计）/SA（系统审计）/SP（专项审计）/AO（航站外委审计）/AI（驻站机构审计）；
-    // 种类码：AR（审计报告）/FO（问题编号，发现项与观察项）——不另设整改报告单（确认记录第 2 节第 21 项），
-    // 正式编号样式待公司核对（同节第 22 项）
+    // 种类码：AR（审计报告）/FO（问题编号，发现项与观察项）——不另设整改报告单（确认记录第 2 节第 21 项）；
+    // M3（里程碑 3，整改闭环）工单 01 就地扩 CF（现场问题确认单）/VR（整改验证单）（规格「数据约定（跨工单）」
+    // 编号条；序号分组键＝「年月＋类型＋单位＋种类」；延期单不编号）；正式编号样式待公司核对（同节第 22 项）
     value: {
       pattern: '{YYYYMM}-{TYPE}-{KIND}-{SITE}-{SEQ}',
       auditTypes: ['FA', 'SA', 'SP', 'AO', 'AI'],
-      kinds: { AR: '审计报告', FO: '问题编号（发现项与观察项）' },
+      kinds: { AR: '审计报告', FO: '问题编号（发现项与观察项）', CF: '现场问题确认单', VR: '整改验证单' },
       sequenceWidth: 3,
     },
   },
@@ -194,6 +203,25 @@ const SEED_SETTINGS = [
     // 单节点——提交 → 审批人通过或退回 → 编制侧发布；审批权限由本配置指定（审批人员持有的 plan.approve），
     // 适用年度批次、专项立项与计划变更三类；提交审批时把流程写进批次（或条目、变更单）的流程快照
     value: { nodes: [{ code: 'approve', name: '审批', permission: 'plan.approve' }] },
+  },
+  {
+    code: 'confirmation_workflow', name: '确认单流程（接口人核对与单位领导签认）',
+    // M3（里程碑 3，整改闭环）工单 01 新增（配置编码从此十一类）。确认单流程配置驱动（ADR-0001（架构决策记录第 1 号）
+    // 裁剪 2 与 M1（里程碑 1，检查单）checklist_workflow、M2（里程碑 2，计划与执行）plan_workflow 先例；义务⑪）：
+    // 节点 check（核对）与 sign（签认），办理权限均为 confirmation.sign（被审计单位授权签认人员持有，
+    // 另须与问题责任单位同树——D2）；首次提交核对时把配置标识、修订号、节点写进确认单的流程快照
+    // （problem_confirmation.workflow_snapshot_json），此后按快照办理
+    value: { nodes: [
+      { code: 'check', name: '核对', permission: 'confirmation.sign' },
+      { code: 'sign', name: '签认', permission: 'confirmation.sign' },
+    ] },
+  },
+  {
+    code: 'rectify_workflow', name: '根因与延期审批流程',
+    // M3（里程碑 3，整改闭环）工单 01 新增。根因整体审批与延期审批共用单节点 approve（审批）（D1：单位领导＝
+    // 被审计单位授权签认人员持 rectify.approve）；issue 与延期单没有流程快照列，流程快照记业务事件
+    // （「字段撑不住」清单第 9 条；工单 03、04 提交时落地）
+    value: { nodes: [{ code: 'approve', name: '审批', permission: 'rectify.approve' }] },
   },
 ] as const
 
@@ -382,14 +410,19 @@ export function seed(db: Db, now: string = new Date().toISOString()): SeedSummar
       }),
     }))
 
-    // 5. 用户角色绑定（M1（里程碑 1）工单 02）：演示管理员绑质量审计管理人员、审批人员、系统管理员三个角色；
-    //    档案里带种子审计员标记的用户各绑「审计员」；其余六个角色不绑人（规格待用户裁定 D4，2026-11-25 裁定同意）。
-    //    数据范围一律记「全部」，本切片不生效（D7）；生效日 2026-01-01、不设到期；授权人记演示管理员。
+    // 5. 用户角色绑定（M1（里程碑 1）工单 02；M3（里程碑 3，整改闭环）工单 01 扩展）：演示管理员绑质量审计管理人员、
+    //    审批人员、系统管理员三个角色，并追加绑定被审计单位授权签认人员、整改责任人、验证人员三个单位侧角色
+    //    （兼演单位领导、整改责任人与验证人员，不替真人指派——M1（里程碑 1，检查单）D4 口径，
+    //    .scratch/rect-m3/spec.md「权限与菜单」）；档案里带种子审计员标记的用户各绑「审计员」；
+    //    其余三个角色不绑人。数据范围一律记「全部」，本切片不生效（D7）；生效日 2026-01-01、不设到期；授权人记演示管理员。
     //    user_role 没有唯一键：按（用户, 角色）先查后插，已有记录（含已撤销的）不动——重跑不重复建、已撤销的绑定不重建
     const bindTargets: { userId: number; roleCode: string }[] = [
       { userId: adminId, roleCode: 'qa_manager' },
       { userId: adminId, roleCode: 'approver' },
       { userId: adminId, roleCode: 'sys_admin' },
+      { userId: adminId, roleCode: 'unit_signer' },
+      { userId: adminId, roleCode: 'rectifier' },
+      { userId: adminId, roleCode: 'verifier' },
       ...auditorIds.map(({ id }) => ({ userId: id, roleCode: 'auditor' })),
     ]
     const bindKey = (userId: number, roleId: number): string => `${userId}|${roleId}`
@@ -418,7 +451,7 @@ export function seed(db: Db, now: string = new Date().toISOString()): SeedSummar
       }))).run()
     }
 
-    // 6. 九类配置：修订号 1、当前生效。已有的修订号 1 不动（否则可能与已发布的更高修订撞「同编码仅一个生效版本」）
+    // 6. 十一类配置：修订号 1、当前生效。已有的修订号 1 不动（否则可能与已发布的更高修订撞「同编码仅一个生效版本」）
     const settingIds = new Map<string, number>()
     for (const s of SEED_SETTINGS) {
       tx.insert(appSetting).values({
@@ -454,6 +487,24 @@ export function seed(db: Db, now: string = new Date().toISOString()): SeedSummar
         renamed = true
       }
       if (renamed) {
+        tx.update(appSetting).set({ valueJson: JSON.stringify(value) }).where(eq(appSetting.id, row.id)).run()
+      }
+    }
+
+    // 6c. numbering 修订号 1 就地扩种类键（M3（里程碑 3，整改闭环）工单 01，规格「数据约定（跨工单）」编号条；
+    //     M1（里程碑 1）工单 02 的 audit_frequency 就地改名同款先例）：把 CF（现场问题确认单）/VR（整改验证单）
+    //     两个键并进 kinds——同一行、同一修订号，其余键不动；已有这两个键时不再改写（重复执行幂等）。
+    //     新装的库直接就有这两个键，本步对它没有可改的
+    const NUMBERING_KIND_EXTENSIONS = { CF: '现场问题确认单', VR: '整改验证单' } as const
+    for (const row of tx.select({ id: appSetting.id, valueJson: appSetting.valueJson })
+      .from(appSetting).where(and(eq(appSetting.code, 'numbering'), eq(appSetting.revisionNo, 1))).all()) {
+      const value = JSON.parse(row.valueJson) as { kinds?: Record<string, string> }
+      if (!value || typeof value !== 'object' || value.kinds === null || typeof value.kinds !== 'object') continue
+      let extended = false
+      for (const [kind, name] of Object.entries(NUMBERING_KIND_EXTENSIONS)) {
+        if (!(kind in value.kinds)) { value.kinds[kind] = name; extended = true }
+      }
+      if (extended) {
         tx.update(appSetting).set({ valueJson: JSON.stringify(value) }).where(eq(appSetting.id, row.id)).run()
       }
     }

@@ -217,9 +217,10 @@ describe('T2 受控导入 API（应用程序接口）端到端', () => {
     expect(noRole.status).toBe(403)
     expect(((await noRole.json()) as { message?: string }).message)
       .toBe('没有「下载标准导入批次原件」权限。这个库还没有装入角色数据，请重跑种子后再试')
-    // 重装种子恢复绑定：绑定按（用户, 角色）先查后插，删除掉的行会被重建（删除不是撤销）
+    // 重装种子恢复绑定：绑定按（用户, 角色）先查后插，删除掉的行会被重建（删除不是撤销）；
+    // M3（里程碑 3，整改闭环）工单 01 起演示管理员追加三个单位侧角色绑定——在用绑定合计 28 条
     seed(testDb, SEEDED_AT)
-    expect((testDb.all(sql`select count(*) as n from user_role where status = 'active'`) as { n: number }[])[0]?.n).toBe(25)
+    expect((testDb.all(sql`select count(*) as n from user_role where status = 'active'`) as { n: number }[])[0]?.n).toBe(28)
 
     // 换回演示管理员：放行（内容与原件逐字节一致已在上一个用例断言）
     await loginAs(DEMO_ADMIN)

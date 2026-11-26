@@ -2,6 +2,9 @@
   "name": "audit-system",
   "private": true,
   "type": "module",
+  "imports": {
+    "#shared/*": "./shared/*"
+  },
   "scripts": {
     "dev": "nuxt dev",
     "build": "nuxt build",

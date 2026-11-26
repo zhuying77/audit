@@ -1,4 +1,6 @@
-// 种子数据测试（M0（里程碑 0）工单 02；角色权限、用户角色绑定、checklist_workflow 配置、配置键改名随 M1（里程碑 1）工单 02）：
+// 种子数据测试（M0（里程碑 0）工单 02；角色权限、用户角色绑定、checklist_workflow 配置、配置键改名随 M1（里程碑 1）工单 02；
+// M3（里程碑 3，整改闭环）工单 01 增补：六个整改侧权限码、evidence.download 持码角色扩展、演示管理员追加三绑定、
+// confirmation_workflow 与 rectify_workflow 两配置、numbering 修订号 1 就地扩 CF（现场问题确认单）/VR（整改验证单））：
 // 内存库跑完整条迁移链后执行种子，验证幂等与内容。
 // 全程只用内存库，不触碰开发库 data/audit.db 与真实存档 data/uploads。
 import { join } from 'node:path'
@@ -104,14 +106,14 @@ describe('种子数据（M0（里程碑 0）工单 02）', () => {
     expect(one(sqlite, "select status from role where code = 'viewer'")?.status).toBe('inactive')
     expect(one(sqlite, 'select count(*) as n from auditor_authorization')?.n).toBe(27)
     expect(one(sqlite, "select count(*) as n from auditor_authorization where status = 'active'")?.n).toBe(26)
-    // 已撤销的绑定不重建：行数不变（25），状态仍是已撤销（在用 24）
-    expect(one(sqlite, 'select count(*) as n from user_role')?.n).toBe(25)
-    expect(one(sqlite, "select count(*) as n from user_role where status = 'active'")?.n).toBe(24)
+    // 已撤销的绑定不重建：行数不变（28＝演示管理员 6 条＋22 名审计员），状态仍是已撤销（在用 27）
+    expect(one(sqlite, 'select count(*) as n from user_role')?.n).toBe(28)
+    expect(one(sqlite, "select count(*) as n from user_role where status = 'active'")?.n).toBe(27)
     // 权限以种子为准：重跑把权限写回已有角色；角色状态列不动（viewer 仍是停用）
     expect(one(sqlite, "select permissions_json from role where code = 'qa_manager'")?.permissions_json).toBe(JSON.stringify([
       'standard.import.write', 'standard.archive.download', 'standard.checklist.sync',
       'checklist.custom.write', 'checklist.custom.disable', 'checklist.template.manage',
-      'plan.write', 'offline.transfer', 'evidence.download',
+      'plan.write', 'offline.transfer', 'evidence.download', 'confirmation.write', 'ledger.manage',
     ]))
     expect(one(sqlite, "select status from role where code = 'viewer'")?.status).toBe('inactive')
   })
@@ -189,20 +191,24 @@ describe('种子数据（M0（里程碑 0）工单 02）', () => {
     expect(roles.every((r) => r.status === 'active')).toBe(true)
   })
 
-  it('角色权限（M1（里程碑 1）工单 02 八个＋M2（里程碑 2）工单 01 四个）：权限码按规格矩阵写进角色（矩阵独立抄录，不引用种子常量自推）', () => {
+  it('角色权限（M1（里程碑 1，检查单）工单 02 八个＋M2（里程碑 2，计划与执行）工单 01 四个＋M3（里程碑 3，整改闭环）工单 01 六个）：权限码按规格矩阵写进角色（矩阵独立抄录，不引用种子常量自推）', () => {
     const { sqlite } = buildSeededDb()
     // 规格矩阵的独立抄录（角色编码 → 该角色持有的权限码；「—」= 空）。
-    // M2（里程碑 2）工单 01 并入四个计划侧码：plan.write 给质量审计管理人员与计划编制人员、
-    // plan.approve 给审批人员、offline.transfer 与 evidence.download 给质量审计管理人员与审计员
+    // M2（里程碑 2，计划与执行）工单 01 并入四个计划侧码：plan.write 给质量审计管理人员与计划编制人员、
+    // plan.approve 给审批人员、offline.transfer 与 evidence.download 给质量审计管理人员与审计员；
+    // M3（里程碑 3，整改闭环）工单 01 并入六个整改侧码（.scratch/rect-m3/spec.md「权限与菜单」）：
+    // confirmation.write 给质量审计管理人员与审计员、confirmation.sign 与 rectify.approve 给被审计单位授权签认人员、
+    // rectify.execute 给整改责任人、rectify.verify 给审计员与验证人员、ledger.manage 给质量审计管理人员；
+    // evidence.download 持码角色扩为五类（质量审计管理人员、审计员、整改责任人、验证人员、被审计单位授权签认人员）
     const MATRIX: Record<string, string[]> = {
-      qa_manager: ['standard.import.write', 'standard.archive.download', 'standard.checklist.sync', 'checklist.custom.write', 'checklist.custom.disable', 'checklist.template.manage', 'plan.write', 'offline.transfer', 'evidence.download'],
+      qa_manager: ['standard.import.write', 'standard.archive.download', 'standard.checklist.sync', 'checklist.custom.write', 'checklist.custom.disable', 'checklist.template.manage', 'plan.write', 'offline.transfer', 'evidence.download', 'confirmation.write', 'ledger.manage'],
       planner: ['plan.write'],
       approver: ['checklist.custom.approve', 'plan.approve'],
       audit_lead: [],
-      auditor: ['checklist.custom.write', 'offline.transfer', 'evidence.download'],
-      unit_signer: [],
-      rectifier: [],
-      verifier: [],
+      auditor: ['checklist.custom.write', 'offline.transfer', 'evidence.download', 'confirmation.write', 'rectify.verify'],
+      unit_signer: ['confirmation.sign', 'rectify.approve', 'evidence.download'],
+      rectifier: ['rectify.execute', 'evidence.download'],
+      verifier: ['rectify.verify', 'evidence.download'],
       viewer: [],
       sys_admin: ['log.operation.view'],
     }
@@ -211,10 +217,14 @@ describe('种子数据（M0（里程碑 0）工单 02）', () => {
     for (const r of roles) {
       expect(JSON.parse(String(r.permissions_json)), String(r.code)).toEqual(MATRIX[String(r.code)] ?? [])
     }
-    // 十个角色合计写进的权限码正好十二个，与判权服务定义的十二个一致（中文名在服务里定义一处）
+    // 十个角色合计写进的权限码正好十八个，与判权服务定义的十八个一致（中文名在服务里定义一处）——
+    // 反向法：矩阵产生的每个权限码都在登记清单内、登记清单的每个码也都进了矩阵（不多不少）
     const codes = new Set(roles.flatMap((r) => JSON.parse(String(r.permissions_json)) as string[]))
-    expect(codes.size).toBe(12)
+    expect(codes.size).toBe(18)
     expect([...codes].sort()).toEqual(Object.keys(PERMISSIONS).sort())
+    // evidence.download 的持码角色正好五类（义务⑧的本票部分）
+    const evidenceHolders = roles.filter((r) => (JSON.parse(String(r.permissions_json)) as string[]).includes('evidence.download')).map((r) => r.code).sort()
+    expect(evidenceHolders).toEqual(['auditor', 'qa_manager', 'rectifier', 'unit_signer', 'verifier'])
   })
 
   it('用户角色绑定（M1（里程碑 1）工单 02）：演示管理员绑三个角色、22 名审计员各绑审计员，其余角色不绑人；数据范围「全部」、生效日 2026-01-01、不设到期', () => {
@@ -223,19 +233,21 @@ describe('种子数据（M0（里程碑 0）工单 02）', () => {
     const idByAccount = new Map(users.map((u) => [String(u.account), Number(u.id)]))
     const roleCodeById = new Map(rows(sqlite, 'role').map((r) => [Number(r.id), String(r.code)]))
     const bindings = rows(sqlite, 'user_role')
-    expect(bindings).toHaveLength(25)
-    expect(summary.roleBindings).toBe(25)
+    expect(bindings).toHaveLength(28)
+    expect(summary.roleBindings).toBe(28)
     const roleCodesOf = (account: string) =>
       bindings.filter((b) => b.user_id === idByAccount.get(account)).map((b) => roleCodeById.get(Number(b.role_id)))
-    // 演示管理员：qa_manager、approver、sys_admin 三个角色，按绑定写入顺序
-    expect(roleCodesOf('admin')).toEqual(['qa_manager', 'approver', 'sys_admin'])
+    // 演示管理员：qa_manager、approver、sys_admin 三个公司侧角色＋M3（里程碑 3，整改闭环）工单 01 追加的
+    // unit_signer、rectifier、verifier 三个单位侧角色（兼演单位领导、整改责任人与验证人员，不替真人指派——
+    // M1（里程碑 1，检查单）D4 口径），按绑定写入顺序
+    expect(roleCodesOf('admin')).toEqual(['qa_manager', 'approver', 'sys_admin', 'unit_signer', 'rectifier', 'verifier'])
     // 22 名审计员各绑一个「审计员」
     for (const a of SEED_AUDITORS) {
       expect(roleCodesOf(a.account), a.account).toEqual(['auditor'])
     }
-    // 其余六个角色不绑人：出现过的角色编码只有这四个
+    // 其余三个角色（计划编制人员、审计组长、管理层/查询人员）不绑人：出现过的角色编码只有这七个
     expect([...new Set(bindings.map((b) => roleCodeById.get(Number(b.role_id))))].sort())
-      .toEqual(['approver', 'auditor', 'qa_manager', 'sys_admin'])
+      .toEqual(['approver', 'auditor', 'qa_manager', 'rectifier', 'sys_admin', 'unit_signer', 'verifier'])
     // 每条绑定：数据范围「全部」、不挂组织、生效日 2026-01-01、不设到期、在用，授权人是演示管理员
     for (const b of bindings) {
       expect([b.scope_mode, b.organization_id, b.valid_from, b.valid_until, b.status]).toEqual(['all', null, '2026-01-01', null, 'active'])
@@ -243,11 +255,11 @@ describe('种子数据（M0（里程碑 0）工单 02）', () => {
     }
   })
 
-  it('九类配置：键名与规格登记一致，各只有一个当前生效版本（修订号 1）', () => {
+  it('十一类配置：键名与规格登记一致，各只有一个当前生效版本（修订号 1）', () => {
     const { sqlite } = buildSeededDb()
     const settings = rows(sqlite, 'app_setting')
     expect([...new Set(settings.map((s) => s.code))].sort()).toEqual([...SEED_SETTING_CODES].sort())
-    expect(SEED_SETTING_CODES).toHaveLength(9)
+    expect(SEED_SETTING_CODES).toHaveLength(11)
     for (const code of SEED_SETTING_CODES) {
       const active = settings.filter((s) => s.code === code && s.status === 'active')
       expect(active, code).toHaveLength(1)
@@ -281,7 +293,7 @@ describe('种子数据（M0（里程碑 0）工单 02）', () => {
     expect(frequency.auditOverdueEscalationDays).toEqual([3, 7])
     expect(frequency.dueWarnDays).toBeUndefined()
     expect(frequency.overdueEscalationDays).toBeUndefined()
-    expect(valueOf('numbering').kinds).toEqual({ AR: '审计报告', FO: '问题编号（发现项与观察项）' })
+    expect(valueOf('numbering').kinds).toEqual({ AR: '审计报告', FO: '问题编号（发现项与观察项）', CF: '现场问题确认单', VR: '整改验证单' })
     expect(valueOf('notification_thresholds')).toEqual({
       taskDueRemindDays: [3, 7],
       rectificationDueRemindDays: [2, 5],
@@ -298,6 +310,18 @@ describe('种子数据（M0（里程碑 0）工单 02）', () => {
     // 适用年度批次、专项立项与计划变更三类——D1，2026-11-25 裁定同意）
     expect(valueOf('plan_workflow')).toEqual({
       nodes: [{ code: 'approve', name: '审批', permission: 'plan.approve' }],
+    })
+    // M3（里程碑 3，整改闭环）工单 01 新增两个流程配置（义务⑪的配置装入侧）：确认单流程
+    // check（核对）与 sign（签认）两节点、办理权限均为 confirmation.sign（被审计单位授权签认人员持有，
+    // 另须与问题责任单位同树——D2）；根因与延期审批共用的单节点 approve、权限 rectify.approve（D1）
+    expect(valueOf('confirmation_workflow')).toEqual({
+      nodes: [
+        { code: 'check', name: '核对', permission: 'confirmation.sign' },
+        { code: 'sign', name: '签认', permission: 'confirmation.sign' },
+      ],
+    })
+    expect(valueOf('rectify_workflow')).toEqual({
+      nodes: [{ code: 'approve', name: '审批', permission: 'rectify.approve' }],
     })
   })
 
@@ -347,6 +371,33 @@ describe('种子数据（M0（里程碑 0）工单 02）', () => {
               (select id from app_user where account = 'admin'), '2026-11-25T00:00:00.000Z')`).run()
     seed(db, SECOND_RUN_AT)
     expect(readBack(3)).toEqual({ auditDueRemindDays: [45] })
+  })
+
+  it('numbering 种类键就地扩（M3（里程碑 3，整改闭环）工单 01）：带旧 kinds 的库重跑种子后修订号 1 就地并入 CF（现场问题确认单）/VR（整改验证单）——同一行、同一修订号、其余键不动；草稿修订不动；再跑不变', () => {
+    const { sqlite, db } = buildSeededDb()
+    // 模拟 M3（里程碑 3，整改闭环）之前的旧库：修订号 1 的 kinds 只有 AR/FO，另有一个修订号 2（草稿）
+    sqlite.prepare(`update app_setting set value_json = '{"pattern":"{YYYYMM}-{TYPE}-{KIND}-{SITE}-{SEQ}","auditTypes":["FA"],"kinds":{"AR":"审计报告","FO":"问题编号（发现项与观察项）"},"sequenceWidth":3}'
+      where code = 'numbering' and revision_no = 1`).run()
+    sqlite.prepare(`insert into app_setting (code, revision_no, name, value_json, status, effective_at, created_by, created_at)
+      values ('numbering', 2, '编号样式', '{"kinds":{"AR":"审计报告"}}', 'draft', null,
+              (select id from app_user where account = 'admin'), '2026-11-26T00:00:00.000Z')`).run()
+    seed(db, SECOND_RUN_AT)
+    const readBack = (revision: number) =>
+      JSON.parse(String(one(sqlite, 'select value_json from app_setting where code = ? and revision_no = ?', 'numbering', revision)?.value_json))
+    // 修订号 1：kinds 就地并入 CF/VR（不整组覆盖——AR/FO 的原值保留），其余键与状态、修订号不动
+    expect(readBack(1)).toEqual({
+      pattern: '{YYYYMM}-{TYPE}-{KIND}-{SITE}-{SEQ}',
+      auditTypes: ['FA'],
+      kinds: { AR: '审计报告', FO: '问题编号（发现项与观察项）', CF: '现场问题确认单', VR: '整改验证单' },
+      sequenceWidth: 3,
+    })
+    expect(one(sqlite, "select status from app_setting where code = 'numbering' and revision_no = 1")?.status).toBe('active')
+    // 修订号 2（草稿）不动——规格编号条：在修订号 1 上就地扩
+    expect(readBack(2)).toEqual({ kinds: { AR: '审计报告' } })
+    // 再跑一遍：两个键已在，整个库不再变化（幂等）
+    const afterExtend = snapshot(sqlite)
+    seed(db, SECOND_RUN_AT)
+    expect(snapshot(sqlite)).toEqual(afterExtend)
   })
 
   it('2026 年日历：只记例外日——工作日放假记休息、周末补班记上班', () => {
