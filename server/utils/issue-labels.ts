@@ -140,6 +140,18 @@ export function actionTypeLabel(type: string): string {
   return ACTION_TYPE_LABELS[type] ?? type
 }
 
+/** 措施类型标签的配色（R14（第 14 轮）判断题⑤收拢：原先整改办理页措施行的内联三元——与执行状态配色
+ *  ACTION_EXECUTION_STATUS_TYPE 同模式收进单一来源；词表外的编码用 info（信息）不猜） */
+export const ACTION_TYPE_TYPE: Record<string, 'success' | 'info' | 'warning' | 'danger' | 'primary'> = {
+  corrective: 'warning',
+  preventive: 'primary',
+}
+
+/** 措施类型标签的配色（词表外的编码用 info（信息）——不猜） */
+export function actionTypeType(type: string): 'success' | 'info' | 'warning' | 'danger' | 'primary' {
+  return ACTION_TYPE_TYPE[type] ?? 'info'
+}
+
 /** 措施执行状态（corrective_action.execution_status 词表，M3（里程碑 3，整改闭环）工单 05——ACTION-03：
  *  planned（待执行）→in_progress（执行中）→completed（已完成）不可跳级；ck_action_execution_status 约束
  *  限枚举）的中文标签：措施服务视图、台账详情措施区块与整改办理页共用 */

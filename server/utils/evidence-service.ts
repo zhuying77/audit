@@ -18,18 +18,16 @@
 // - 业务事件：上传、移除各记一条（对象类型 checklist_execution，动作 evidence_uploaded / evidence_removed）。
 // 报错映射走共用函数 domainResult：被拒绝 400（EvidenceRejected）、找不到 404（EvidenceNotFound）、
 // 无权 403（EvidenceDenied——分工与任务成员层面的拒绝；权限码层面的 403 在接口层 requirePermission）。
-import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { resolve, sep } from 'node:path'
+// 存档落盘/落库与受控打开的机械段自 R14（第 14 轮）起走存档共用件 archive-file-service（三处复抄收拢）。
 import { and, asc, eq, inArray } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import {
   appUser, assessment, checklistExecution, fileLink, storedFile, taskMember,
 } from '../db/schema'
-import { sha256Hex, uploadDir } from './import-service'
+import { openArchiveFile, saveArchiveFile } from './archive-file-service'
 import { recordExecutionEvent } from './execution-service'
 import { permissionsOf } from './permission-service'
-import { chinaDateOf, todayInChina } from '#shared/utils/china-date'
+import { todayInChina } from '#shared/utils/china-date'
 import type { PlanActor } from './plan-service'
 
 type Dbx = BetterSQLite3Database<typeof import('../db/schema')>
@@ -163,10 +161,10 @@ function evidenceViewOf(link: typeof fileLink.$inferSelect, file: typeof storedF
 }
 
 /**
- * 上传证据（工单 06 验收第 1、2、5 条）：校验（分工人、实例状态、类型白名单、20MB 上限）→ 写存档
- * （assessments/<实例标识>/<年-月-日>/，文件名用内容哈希；先写临时文件、库提交后归位——照标准导入上传的写法）
- * → 写 stored_file 与 file_link（同一事务）→ 上传即锁版（first_filled_at 为空时写并转 filling——D8）
- * → 记 evidence_uploaded 业务事件。归位失败时撤销刚写的库行（不留下「元数据在、文件不在」的中间态）。
+ * 上传证据（工单 06 验收第 1、2、5 条）：校验（分工人、实例状态、类型白名单、20MB 上限）→ 落盘与落库
+ * 走存档共用件 saveArchiveFile（assessments/<实例标识>/<年-月-日>/，文件名用内容哈希；先写临时文件、
+ * 库提交后归位——R14（第 14 轮）必改 3 收拢，行为不变）→ 事务内上传即锁版（first_filled_at 为空时写并转
+ * filling——D8）＋记 evidence_uploaded 业务事件。归位失败时撤销刚写的库行（不留下「元数据在、文件不在」的中间态）。
  */
 export function uploadEvidence(db: Dbx, actor: PlanActor, executionId: number, itemKey: string, file: {
   originalName: string
@@ -190,41 +188,26 @@ export function uploadEvidence(db: Dbx, actor: PlanActor, executionId: number, i
     throw new EvidenceDenied(`只有检查项「${itemKey}」的当前分工人可以上传证据；你不是这一项的分工（如需调整分工请联系负责人或组长改派）`)
   assertInstanceWritable(execution)
 
-  const hash = sha256Hex(file.data)
-  // 扩展名按白名单反查（R17（第 17 轮）处置：客户端文件名末段可含路径字符造意外子目录——只认白名单键）
+  // 扩展名按白名单反查（R17（第 17 轮）处置：客户端文件名末段可含路径字符造意外子目录——只认白名单键）；
+  // 落盘与落库（临时文件→二传守卫→事务→归位→失败撤销）走存档共用件，读回按事务返回的文件标识定位——
+  // 不按 storagePath 回查（R17（第 17 轮）判断题 2：同哈希同日重传返回旧关联、归位失败回滚删错行两个隐患一并消除）
   const ext = (() => {
     const tail = name.toLowerCase().split('.').pop() ?? ''
     return EXT_MEDIA_TYPES[tail] !== undefined ? tail : ''
   })()
-  const dir = `${uploadDir()}/assessments/${execution.id}/${chinaDateOf(now)}`
-  mkdirSync(dir, { recursive: true })
-  const storagePath = `assessments/${execution.id}/${chinaDateOf(now)}/${hash}${ext ? `.${ext}` : ''}`
-  const absolutePath = resolve(uploadDir(), storagePath)
-  const tempPath = `${dir}/${hash}.${randomUUID()}.part`
-  writeFileSync(tempPath, file.data)
-
-  // 同内容二传守卫（R17（第 17 轮）处置）：storage_path 唯一索引在「同实例同日同内容」时撞库报 500——
-  // 先查同路径行，命中给可读 400（同内容在清单里已有一份，重复上传不另存）
-  const [dupe] = db.select({ id: storedFile.id, originalName: storedFile.originalName })
-    .from(storedFile).where(eq(storedFile.storagePath, storagePath)).limit(1).all()
-  if (dupe) {
-    rmSync(tempPath, { force: true })
-    throw new EvidenceRejected(`相同内容的文件已上传过（首次上传的文件名「${dupe.originalName}」）——同一检查项当天重复上传同内容不另存一份`)
-  }
-
-  let committedFileId: number
-  try {
-    committedFileId = db.transaction((tx) => {
-      const d = asDb(tx)
-      const inserted = d.insert(storedFile).values({
-        storagePath, originalName: name, mediaType, byteSize: file.data.length,
-        fileHash: hash, uploadedBy: actor.id, uploadedAt: now, status: 'available',
-      }).run()
-      const fileId = Number(inserted.lastInsertRowid)
-      d.insert(fileLink).values({
-        fileId, objectType: 'assessment', objectId: row.id,
-        contentRevision: row.updatedRevision, usage: 'evidence', createdBy: actor.id, createdAt: now,
-      }).run()
+  const saved = saveArchiveFile(db, {
+    rejected: EvidenceRejected,
+    dirKind: 'assessments',
+    dirObjectId: execution.id,
+    linkObjectType: 'assessment',
+    linkObjectId: row.id,
+    usage: 'evidence',
+    contentRevision: row.updatedRevision,
+    objectNoun: '检查项',
+    fileNoun: '证据',
+    logTag: '[证据]',
+    actorId: actor.id,
+    onInserted: (d, fileId) => {
       // 上传即锁版（D8）：与保存同一口径——首次实质填写写 first_filled_at 并转 filling（已锁版不动）
       if (execution.firstFilledAt === null) {
         d.update(checklistExecution).set({
@@ -236,38 +219,12 @@ export function uploadEvidence(db: Dbx, actor: PlanActor, executionId: number, i
         objectType: 'checklist_execution', objectId: execution.id, action: 'evidence_uploaded', actor, now,
         snapshot: { itemKey, fileName: name, fileId, byteSize: file.data.length, mediaType },
       })
-      return fileId
-    })
-  } catch (e) {
-    // 库行已回滚：清掉本请求写的临时文件（清理失败只记日志——不能吞掉原错误）
-    try {
-      rmSync(tempPath, { force: true })
-    } catch (rmErr) {
-      console.error('[证据] 入库失败后的临时文件清理失败：', rmErr)
-    }
-    throw e
-  }
-  // 库行已提交：把临时文件归位到正式存档（同一目录内改名）；归位失败则撤销库行（不留下缺文件的元数据）。
-  // 撤销与读回都按事务返回的文件标识定位——不再按 storagePath 回查（R17（第 17 轮）判断题 2，里程碑末专项清理：
-  // 同哈希同日重传返回旧关联、归位失败回滚删错行两个隐患一并消除；同内容二传守卫不受影响，照旧在前）
-  try {
-    renameSync(tempPath, absolutePath)
-  } catch (e) {
-    console.error('[证据] 证据文件未能归位：', e)
-    try {
-      rmSync(tempPath, { force: true })
-    } catch { /* 同上 */ }
-    db.transaction((tx) => {
-      const d = asDb(tx)
-      d.delete(fileLink).where(and(eq(fileLink.objectType, 'assessment'), eq(fileLink.usage, 'evidence'), eq(fileLink.fileId, committedFileId))).run()
-      d.delete(storedFile).where(eq(storedFile.id, committedFileId)).run()
-    })
-    throw new EvidenceRejected('证据文件未能保存，本次上传已撤销（库里没有留下这次关联），请重新上传')
-  }
+    },
+  }, { originalName: name, mediaType, data: file.data, ext }, now)
 
-  const [fileRow] = db.select().from(storedFile).where(eq(storedFile.id, committedFileId)).limit(1).all()
+  const [fileRow] = db.select().from(storedFile).where(eq(storedFile.id, saved.fileId)).limit(1).all()
   const [linkRow] = db.select().from(fileLink)
-    .where(and(eq(fileLink.objectType, 'assessment'), eq(fileLink.usage, 'evidence'), eq(fileLink.fileId, committedFileId)))
+    .where(and(eq(fileLink.objectType, 'assessment'), eq(fileLink.usage, 'evidence'), eq(fileLink.fileId, saved.fileId)))
     .orderBy(asc(fileLink.id)).limit(1).all()
   if (!fileRow || !linkRow) throw new EvidenceNotFound('上传后的证据关联读不到（异常状态）')
   const uploader = db.select({ displayName: appUser.displayName }).from(appUser)
@@ -343,23 +300,17 @@ export function openEvidence(db: Dbx, actor: PlanActor, fileId: number): {
   executionId: number
   byteSize: number
 } {
-  if (!Number.isInteger(fileId) || fileId <= 0) throw new EvidenceNotFound(`证据文件标识必须是正整数，收到「${String(fileId)}」`)
-  const [file] = db.select().from(storedFile).where(eq(storedFile.id, fileId)).limit(1).all()
-  if (!file) throw new EvidenceNotFound(`证据文件 ${fileId} 不存在`)
-  const [link] = db.select().from(fileLink)
-    .where(and(eq(fileLink.fileId, fileId), eq(fileLink.objectType, 'assessment'), eq(fileLink.usage, 'evidence')))
-    .orderBy(asc(fileLink.id)).limit(1).all()
-  if (!link) throw new EvidenceNotFound(`证据文件 ${fileId} 没有证据关联（不是评估检查项的证据）`)
-  const [row] = db.select().from(assessment).where(eq(assessment.id, link.objectId)).limit(1).all()
+  // 定位与资源层受控（路径限定、存在性校验）走存档共用件 openArchiveFile（R14（第 14 轮）必改 3 收拢，行为不变）
+  const opened = openArchiveFile(db, fileId, {
+    missing: EvidenceNotFound,
+    fileNoun: '证据',
+    linkObjectType: 'assessment',
+    usage: 'evidence',
+    linkMissingMessage: (id) => `证据文件 ${id} 没有证据关联（不是评估检查项的证据）`,
+  })
+  const [row] = db.select().from(assessment).where(eq(assessment.id, opened.link.objectId)).limit(1).all()
   if (!row) throw new EvidenceNotFound(`证据文件 ${fileId} 指向的评估行不存在`)
   const execution = loadExecutionOrThrow(db, row.executionId)
-
-  // 资源层受控：相对路径限定在存档根目录之内、文件必须在
-  const root = resolve(uploadDir())
-  const absolute = resolve(root, file.storagePath)
-  const insideArchiveRoot = absolute.startsWith(root + sep)
-  if (!insideArchiveRoot) throw new EvidenceNotFound('证据文件的存档路径越界（不在存档根目录内）')
-  if (!existsSync(absolute)) throw new EvidenceNotFound('证据文件缺失（存档里没有这个文件）')
 
   // 数据范围（D16）：该任务的成员或持 plan.write
   const { permissions } = permissionsOf(db, actor.id, todayInChina())
@@ -373,12 +324,12 @@ export function openEvidence(db: Dbx, actor: PlanActor, fileId: number): {
     }
   }
   return {
-    absolutePath: absolute,
-    fileName: file.originalName,
-    mediaType: file.mediaType,
+    absolutePath: opened.absolutePath,
+    fileName: opened.file.originalName,
+    mediaType: opened.file.mediaType,
     assessmentId: row.id,
     itemKey: row.itemKey,
     executionId: execution.id,
-    byteSize: file.byteSize,
+    byteSize: opened.file.byteSize,
   }
 }

@@ -19,26 +19,24 @@
 // - 边界：措施在问题关闭前可增改（记事件）；问题关闭后只读；根因批准不锁措施（锁定只及根因与分析说明
 //   ——domain-002 第 4 条字面——批准后仍可增改措施）；
 // - 证据附件（义务⑦⑩）：上传照确认单附件先例（类型白名单与 20MB（兆字节）上限沿评估证据的同一份
-//   EVIDENCE_MEDIA_TYPES/EVIDENCE_MAX_BYTES）；下载与预览的受控打开记操作日志（动作沿用 evidence.download、
-//   对象类型 corrective_action——登记后连同 M2（里程碑 2，计划与执行）两类共五类业务对象；权限码
-//   evidence.download 在接口层 requirePermission 先判）。
+//   EVIDENCE_MEDIA_TYPES/EVIDENCE_MAX_BYTES）；下载与预览的受控打开带路径归属校验（文件必须属于路径中的
+//   措施标识——R14（第 14 轮）规格轴存疑①）并记操作日志（动作沿用 evidence.download、对象类型
+//   corrective_action——登记后连同 M2（里程碑 2，计划与执行）两类共五类业务对象；权限码 evidence.download
+//   在接口层 requirePermission 先判）。存档落盘/落库与受控打开的机械段自 R14（第 14 轮）起走存档共用件
+//   archive-file-service（三处复抄收拢：评估证据、确认单附件、措施执行证据）。
 // 报错走共用映射口径：被拒绝 400（ActionRejected）、找不到 404（ActionNotFound）；原因放消息。
-import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { resolve, sep } from 'node:path'
 import { and, asc, eq, inArray } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import {
   appUser, businessEvent, correctiveAction, fileLink, issue, problemConfirmation, rootCause, storedFile,
 } from '../db/schema'
-import { sha256Hex, uploadDir } from './import-service'
+import { openArchiveFile, saveArchiveFile } from './archive-file-service'
 import {
   actionExecutionStatusLabel, actionTypeLabel,
 } from './issue-labels'
 import { EVIDENCE_MAX_BYTES, EVIDENCE_MEDIA_TYPES, effectiveMediaType, mediaTypeExtension } from './evidence-service'
 import { recordOperation } from './operation-log-service'
 import type { PlanActor } from './plan-service'
-import { chinaDateOf } from '#shared/utils/china-date'
 
 type Dbx = BetterSQLite3Database<typeof import('../db/schema')>
 const asDb = (db: unknown): Dbx => db as Dbx
@@ -219,7 +217,7 @@ export function updateAction(db: Dbx, actor: PlanActor, actionId: number, input:
 
   return db.transaction((tx) => {
     const d = asDb(tx)
-    // 乐观守卫：corrective_action 没有 updated_revision 列——以 updated_at 兜底（同刻并发由 SQLite 单写者串行化）
+    // 乐观守卫：corrective_action 没有 updated_revision 列——以 updated_at 兜底（同刻并发由 SQLite（嵌入式单文件数据库）单写者串行化）
     const updated = d.update(correctiveAction).set({ ...patch, updatedAt: now })
       .where(and(eq(correctiveAction.id, action.id), eq(correctiveAction.updatedAt, action.updatedAt))).run()
     if (updated.changes === 0) reject('措施刚被他人改动，本次修改未生效，请刷新后重试')
@@ -277,12 +275,16 @@ export function transitionAction(db: Dbx, actor: PlanActor, actionId: number, in
     reject(action.executionStatus === 'planned'
       ? '执行状态不可跳级：待执行的措施先转「执行中」，再转「已完成」——planned（待执行）→in_progress（执行中）→completed（已完成）'
       : `措施当前是「${actionExecutionStatusLabel(action.executionStatus)}」，流转目标应是 completed（已完成）`)
+  // 顺带执行说明的清空口径（R14（第 14 轮）规格轴存疑②——与 updateAction「显式 null 才清空」对称）：
+  // 缺省或空串＝不动已有说明；非空＝更新；显式 null＝清空
   let note: string | null | undefined
-  if (input.executionNote !== undefined) {
-    if (input.executionNote !== null && typeof input.executionNote !== 'string')
-      reject('执行说明必须是文本（可空）')
-    const text = typeof input.executionNote === 'string' ? input.executionNote.trim() : ''
-    note = text || null
+  if (input.executionNote === null) {
+    note = null
+  } else if (typeof input.executionNote === 'string') {
+    const text = input.executionNote.trim()
+    if (text) note = text
+  } else if (input.executionNote !== undefined) {
+    reject('执行说明必须是文本（可空——空串不动、null 清空）')
   }
 
   return db.transaction((tx) => {
@@ -409,8 +411,9 @@ export interface ActionEvidenceView {
  * ADR-0002（架构决策记录第 2 号）配套体系「附件存储」行），元数据入 stored_file、关联入 file_link
  * （对象类型 corrective_action、用途 evidence（证据）——content_revision 列对措施无版本可绑，固定 1）；
  * 类型白名单与 20MB（兆字节）上限沿评估证据的同一份（EVIDENCE_MEDIA_TYPES/EVIDENCE_MAX_BYTES——不另写一份）；
- * 记 evidence_uploaded 业务事件（对象类型 corrective_action）。归位失败撤销库行（不留下「元数据在、
- * 文件不在」的中间态——照确认单附件的写法）。
+ * 记 evidence_uploaded 业务事件（对象类型 corrective_action）。落盘与落库（临时文件→二传守卫→事务→归位→
+ * 失败撤销）自 R14（第 14 轮）起走存档共用件 saveArchiveFile（三处复抄收拢，行为不变；归位失败撤销库行
+ * ——不留下「元数据在、文件不在」的中间态）。
  */
 export function uploadActionEvidence(db: Dbx, actor: PlanActor, actionId: number, file: ActionEvidenceInput, now: string): ActionEvidenceView {
   const { cause } = loadActionOrThrow(db, actionId)
@@ -426,37 +429,22 @@ export function uploadActionEvidence(db: Dbx, actor: PlanActor, actionId: number
   if (!(mediaType in EVIDENCE_MEDIA_TYPES))
     reject(`不支持的证据类型「${mediaType}」：只收常见图片（PNG（便携式网络图形）、JPG（联合图像专家组格式）等）与文档（PDF（便携文档格式）、Office（办公软件格式）文档等）`)
 
-  const hash = sha256Hex(file.data)
-  // 扩展段按媒体类型反查（走 evidence-service 的单一来源反查，不复抄映射表）
+  // 扩展段按媒体类型反查（走 evidence-service 的单一来源反查，不复抄映射表）；
+  // 落盘与落库走存档共用件 saveArchiveFile（R14（第 14 轮）必改 3 收拢）
   const ext = mediaTypeExtension(mediaType) ?? ''
-  const dir = `${uploadDir()}/actions/${actionId}/${chinaDateOf(now)}`
-  mkdirSync(dir, { recursive: true })
-  const storagePath = `actions/${actionId}/${chinaDateOf(now)}/${hash}${ext ? `.${ext}` : ''}`
-  const absolutePath = resolve(uploadDir(), storagePath)
-  const tempPath = `${dir}/${hash}.${randomUUID()}.part`
-  writeFileSync(tempPath, file.data)
-
-  // 同内容二传守卫（照确认单附件）：storage_path 唯一索引撞库前先查同路径行，命中给可读 400
-  const [dupe] = db.select({ id: storedFile.id, originalName: storedFile.originalName })
-    .from(storedFile).where(eq(storedFile.storagePath, storagePath)).limit(1).all()
-  if (dupe) {
-    rmSync(tempPath, { force: true })
-    reject(`相同内容的文件已上传过（首次上传的文件名「${dupe.originalName}」）——同一措施当天重复上传同内容不另存一份`)
-  }
-
-  let committedFileId: number
-  try {
-    committedFileId = db.transaction((tx) => {
-      const d = asDb(tx)
-      const inserted = d.insert(storedFile).values({
-        storagePath, originalName: name, mediaType, byteSize: file.data.length,
-        fileHash: hash, uploadedBy: actor.id, uploadedAt: now, status: 'available',
-      }).run()
-      const fileId = Number(inserted.lastInsertRowid)
-      d.insert(fileLink).values({
-        fileId, objectType: 'corrective_action', objectId: actionId,
-        contentRevision: 1, usage: 'evidence', createdBy: actor.id, createdAt: now,
-      }).run()
+  const saved = saveArchiveFile(db, {
+    rejected: ActionRejected,
+    dirKind: 'actions',
+    dirObjectId: actionId,
+    linkObjectType: 'corrective_action',
+    linkObjectId: actionId,
+    usage: 'evidence',
+    contentRevision: 1,
+    objectNoun: '措施',
+    fileNoun: '证据',
+    logTag: '[措施]',
+    actorId: actor.id,
+    onInserted: (d, fileId) => {
       recordActionEvent(d, {
         objectId: actionId,
         action: 'evidence_uploaded',
@@ -464,33 +452,11 @@ export function uploadActionEvidence(db: Dbx, actor: PlanActor, actionId: number
         now,
         snapshot: { fileName: name, fileId, byteSize: file.data.length, mediaType },
       })
-      return fileId
-    })
-  } catch (e) {
-    try {
-      rmSync(tempPath, { force: true })
-    } catch (rmErr) {
-      console.error('[措施] 入库失败后的临时文件清理失败：', rmErr)
-    }
-    throw e
-  }
-  try {
-    renameSync(tempPath, absolutePath)
-  } catch (e) {
-    console.error('[措施] 证据文件未能归位：', e)
-    try {
-      rmSync(tempPath, { force: true })
-    } catch { /* 同上 */ }
-    db.transaction((tx) => {
-      const d = asDb(tx)
-      d.delete(fileLink).where(and(eq(fileLink.objectType, 'corrective_action'), eq(fileLink.usage, 'evidence'), eq(fileLink.fileId, committedFileId))).run()
-      d.delete(storedFile).where(eq(storedFile.id, committedFileId)).run()
-    })
-    reject('证据文件未能保存，本次上传已撤销（库里没有留下这次关联），请重新上传')
-  }
+    },
+  }, { originalName: name, mediaType, data: file.data, ext }, now)
 
   return {
-    fileId: committedFileId,
+    fileId: saved.fileId,
     fileName: name,
     mediaType,
     mediaTypeLabel: EVIDENCE_MEDIA_TYPES[mediaType] ?? mediaType,
@@ -503,11 +469,13 @@ export function uploadActionEvidence(db: Dbx, actor: PlanActor, actionId: number
 /**
  * 执行证据的受控预览与下载（工单 05 验收「证据下载」条——义务⑦）：按文件标识定位——只接受标识、
  * 不接受任何路径；存档路径由服务端从库里取并限定在存档根目录之内（路径越界与文件缺失都按「找不到」404）；
- * 数据范围＝仅权限码（evidence.download 在接口层 requirePermission 先判；不做任务成员范围校验——那是
- * 评估证据的口径）。发送在接口层；成功记操作日志（动作沿用 evidence.download、对象类型 corrective_action、
- * 对象为措施标识——发送前已落）。
+ * 路径归属校验（R14（第 14 轮）规格轴存疑①）：文件所属措施必须就是路径中的措施标识——不属于按
+ * 「找不到」404 拒（可读原因），路径语义不再虚设。数据范围＝仅权限码（evidence.download 在接口层
+ * requirePermission 先判；不做任务成员范围校验——那是评估证据的口径）。发送在接口层；成功记操作日志
+ * （动作沿用 evidence.download、对象类型 corrective_action、对象为措施标识——发送前已落）。
+ * 定位与资源层受控走存档共用件 openArchiveFile（R14（第 14 轮）必改 3 收拢，行为不变）。
  */
-export function openActionEvidence(db: Dbx, actor: PlanActor, fileId: number, disposition: 'inline' | 'attachment' = 'attachment'): {
+export function openActionEvidence(db: Dbx, actor: PlanActor, actionId: number, fileId: number, disposition: 'inline' | 'attachment' = 'attachment'): {
   absolutePath: string
   fileName: string
   mediaType: string
@@ -515,23 +483,20 @@ export function openActionEvidence(db: Dbx, actor: PlanActor, fileId: number, di
   actionId: number
   issueId: number
 } {
-  if (!Number.isInteger(fileId) || fileId <= 0) throw new ActionNotFound(`证据文件标识必须是正整数，收到「${String(fileId)}」`)
-  const [file] = db.select().from(storedFile).where(eq(storedFile.id, fileId)).limit(1).all()
-  if (!file) throw new ActionNotFound(`证据文件 ${fileId} 不存在`)
-  const [link] = db.select().from(fileLink)
-    .where(and(eq(fileLink.fileId, fileId), eq(fileLink.objectType, 'corrective_action'), eq(fileLink.usage, 'evidence')))
-    .orderBy(asc(fileLink.id)).limit(1).all()
-  if (!link) throw new ActionNotFound(`证据文件 ${fileId} 没有措施证据关联（不是措施的执行证据）`)
-  const [action] = db.select().from(correctiveAction).where(eq(correctiveAction.id, link.objectId)).limit(1).all()
+  const opened = openArchiveFile(db, fileId, {
+    missing: ActionNotFound,
+    fileNoun: '证据',
+    linkObjectType: 'corrective_action',
+    usage: 'evidence',
+    linkMissingMessage: (id) => `证据文件 ${id} 没有措施证据关联（不是措施的执行证据）`,
+  })
+  // 路径归属校验：fileId 所属对象＝路径中的措施标识（不属于则 404——可读原因）
+  if (!Number.isInteger(actionId) || actionId !== opened.link.objectId)
+    throw new ActionNotFound(`证据文件 ${fileId} 不属于措施 ${String(actionId)}（下载路径与文件归属不一致，请从措施自己的证据清单打开）`)
+  const [action] = db.select().from(correctiveAction).where(eq(correctiveAction.id, opened.link.objectId)).limit(1).all()
   if (!action) throw new ActionNotFound(`证据文件 ${fileId} 指向的措施不存在`)
   const [cause] = db.select().from(rootCause).where(eq(rootCause.id, action.rootCauseId)).limit(1).all()
   if (!cause) throw new ActionNotFound(`证据文件 ${fileId} 指向的根因条目不存在（异常状态）`)
-
-  // 资源层受控：相对路径限定在存档根目录之内、文件必须在
-  const root = resolve(uploadDir())
-  const absolute = resolve(root, file.storagePath)
-  if (!absolute.startsWith(root + sep)) throw new ActionNotFound('证据文件的存档路径越界（不在存档根目录内）')
-  if (!existsSync(absolute)) throw new ActionNotFound('证据文件缺失（存档里没有这个文件）')
 
   // 下载与预览记操作日志（动作沿用 evidence.download——规格「操作日志」节；对象为措施标识）
   recordOperation(db, {
@@ -541,13 +506,13 @@ export function openActionEvidence(db: Dbx, actor: PlanActor, fileId: number, di
     objectType: 'corrective_action',
     objectId: action.id,
     result: 'success',
-    details: { fileName: file.originalName, fileId, disposition },
+    details: { fileName: opened.file.originalName, fileId, disposition },
   })
   return {
-    absolutePath: absolute,
-    fileName: file.originalName,
-    mediaType: file.mediaType,
-    byteSize: file.byteSize,
+    absolutePath: opened.absolutePath,
+    fileName: opened.file.originalName,
+    mediaType: opened.file.mediaType,
+    byteSize: opened.file.byteSize,
     actionId: action.id,
     issueId: cause.issueId,
   }

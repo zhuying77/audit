@@ -1,9 +1,8 @@
-# 评审请求 R12：rect-m3 工单 04 根因分析与观察项处置（实施第四票）
+# 评审请求 R14：rect-m3 工单 05 措施与执行（实施第五票，低风险——一轮「通过」即关票）
 
-- 评审范围：git diff c34eff1...a8dfc79（当前 HEAD：a8dfc79；18 个文件＋2473/−75）——只读子代理读差异文件 `C:\Users\zkjtAdmin\AppData\Local\Temp\m3-04-r12-diff.txt`（2885 行），需要上下文时读仓库原文件
-- 规格来源：`.scratch/rect-m3/issues/04-root-cause-disposition.md`＋`.scratch/rect-m3/spec.md` 的「根因分析与观察项处置（工单 04）」节、D1、D4、「办理状态映射」表、义务③⑤⑥⑩⑪、「字段撑不住」清单第 5、7、9 条
-- 规范来源：`docs/adr/`（两份连修订记录）、`GLOSSARY.md`、`AGENTS.md` 写作规范、`docs/agents/multi-agent.md`、既有模式（loadActiveWorkflowSetting、异常对与 domainResult、issue-labels 词表、pending/assignedTo、china-date 日期工具）
-- 上一轮报告：无（本票首审；工单 01—03 的 R04—R11 已收口）
+- 评审范围：git diff bb7e4fc...1b79df9（当前 HEAD：1b79df9；17 个文件＋1914/−32）——只读子代理读差异文件 `C:\Users\zkjtAdmin\AppData\Local\Temp\m3-05-r14-diff.txt`（2226 行），需要上下文时读仓库原文件
+- 规格来源：`.scratch/rect-m3/issues/05-action-execution.md`＋`.scratch/rect-m3/spec.md` 的「措施与执行（工单 05）」节、D9、「办理状态映射」表、「权限与菜单」、「操作日志」、「数据约定（跨工单）」、义务③⑥⑦⑩、「字段撑不住」清单第 4 条
+- 规范来源：`docs/adr/`（两份连修订记录）、`GLOSSARY.md`、`AGENTS.md` 写作规范、`docs/agents/multi-agent.md`、既有模式（异常对/domainResult、词表收拢、附件先例、事件记账、双闸显隐——R12 教训）
+- 上一轮报告：无（本票首审；工单 01—04 的 R04—R13 已收口）
 - 输出：按协议第 5 节格式，每轴 400 字以内
-- 背景说明（供知悉）：本票由两个实施子代理接力完成（前任 03:34 撞用量上限中断——两服务草稿＋半途接线；续做者逐段核对草稿〔仅修一处类型错误〕并补齐接口/页面/测试/冒烟）——工单 04 Comments 有分段记录
-- 窗口陈述（供独立判断）：独立验证 typecheck（类型检查）退出码 0、31 个文件 696 项全过（基线 669）；隔离库探针全绿（批准锁定拒、no_action→closed、重复处置拒、403/401）。替用户先做的取舍六条记工单 Comments——①业务事件对象类型统一记 issue（票面允许二选一）；②处置闸顺序＝类别→批准→已处置→词表→理由；③voluntary_action 理由也从紧必填；④归档快照多收 extensionRequests（延期单）区块；⑤台账根因区块做成只读摘要；⑥冒烟处置探针打 voluntary＋no_action 两路（upgrade 由服务层测试覆盖）。另留一处：Nitro（服务端框架）对 submit/approve 同名导出有两条自动导入 WARN（所有调用点均显式导入、无运行时影响——是否消告警请评审裁）。已知边界：端到端形态矩阵留工单 09；upgrade 路径无冒烟探针（服务层测试覆盖）
+- 窗口陈述（供独立判断）：独立验证 typecheck（类型检查）退出码 0（警告 0）、32 个文件 719 项全过（基线 696）；隔离库探针全绿（跳级拒、缺项清单动态收窄、流转联动、403/401）。替用户先做的取舍八条记工单 05 Comments——要点：读视图 GET 系页面必要接线（照 root-analysis GET 先例）；「全部措施完成」不按空集放行（无措施按缺项报出，从严）；证据无移除接口（照确认单先例）；乐观守卫用 `updated_at` 兜底（表无修订号列）；`file_link.content_revision` 固定 1（措施无版本列）；首条联动仅在 action_planning 时翻一次。已知边界：`evidence.download` 的 403 形态未冒烟（种子账号全员持码，代码路径与确认单附件端点一致，401 与服务层日志断言已覆盖）；verify-readiness 收 `rectify.execute` 系任务书口径（放开只读改一行）；端到端矩阵留工单 09。本票含一处服务侧行为变更：closure-service 归档事件并集补 `corrective_action`（R12 存疑①定向对齐，向后兼容，有断言钉住）

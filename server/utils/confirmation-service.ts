@@ -35,16 +35,14 @@
 //   带 content_revision 与旧内容快照。
 // 报错走共用映射口径：被拒绝 400（ConfirmationRejected）、找不到 404（ConfirmationNotFound）、
 // 非同树 403（ConfirmationDenied——D2 的树校验；权限码层面的 403 在接口层 requirePermission）。
-import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { resolve, sep } from 'node:path'
+// 存档落盘/落库与受控打开的机械段自 R14（第 14 轮）起走存档共用件 archive-file-service（三处复抄收拢）。
 import { and, asc, eq, inArray } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import {
   appUser, businessEvent, checklistExecution, fileLink, issue, organization,
   problemConfirmation, role, storedFile, userRole,
 } from '../db/schema'
-import { sha256Hex, uploadDir } from './import-service'
+import { openArchiveFile, saveArchiveFile } from './archive-file-service'
 import { insertWithCodeRetry, nextDocumentNumber } from './numbering-service'
 import { issueNumberSeedOf, loadRiskMatrix, riskTripleOf, type IssueSourceSnapshot } from './submission-service'
 import { usersWithPermission, type PlanActor } from './plan-service'
@@ -54,7 +52,7 @@ import { recordOperation } from './operation-log-service'
 import { confirmationStatusLabel } from './issue-labels'
 import { applyOnEffective, DeadlineRejected } from './deadline-service'
 import { loadActiveWorkflowSetting, type WorkflowNodesSnapshot } from './setting-service'
-import { chinaDateOf, todayInChina } from '#shared/utils/china-date'
+import { todayInChina } from '#shared/utils/china-date'
 
 type Dbx = BetterSQLite3Database<typeof import('../db/schema')>
 const asDb = (db: unknown): Dbx => db as Dbx
@@ -969,7 +967,8 @@ export interface ConfirmationAttachmentInput {
  * 元数据入 stored_file、关联入 file_link（对象类型 problem_confirmation、用途 attachment（附件）、
  * content_revision 绑确认单当前内容版本）；类型白名单与 20MB（兆字节）上限沿评估证据的同一份
  * （EVIDENCE_MEDIA_TYPES/EVIDENCE_MAX_BYTES——不另写一份）；记 attachment_uploaded 业务事件。
- * 归位失败撤销库行（不留下「元数据在、文件不在」的中间态——照 evidence-service 的写法）。
+ * 落盘与落库（临时文件→二传守卫→事务→归位→失败撤销）自 R14（第 14 轮）起走存档共用件
+ * saveArchiveFile（三处复抄收拢，行为不变；归位失败撤销库行——不留下「元数据在、文件不在」的中间态）。
  */
 export function uploadConfirmationAttachment(db: Dbx, actor: PlanActor, issueId: number, file: ConfirmationAttachmentInput, now: string): ConfirmationAttachmentView {
   const issueRow = loadOperableIssueOrThrow(db, issueId)
@@ -986,37 +985,22 @@ export function uploadConfirmationAttachment(db: Dbx, actor: PlanActor, issueId:
   if (!(mediaType in EVIDENCE_MEDIA_TYPES))
     reject(`不支持的附件类型「${mediaType}」：只收常见图片（PNG（便携式网络图形）、JPG（联合图像专家组格式）等）与文档（PDF（便携文档格式）、Office（办公软件格式）文档等）`)
 
-  const hash = sha256Hex(file.data)
-  // 扩展段按媒体类型反查（R07 处置：走 evidence-service 的单一来源反查，不复抄映射表）
+  // 扩展段按媒体类型反查（R07 处置：走 evidence-service 的单一来源反查，不复抄映射表）；
+  // 落盘与落库走存档共用件 saveArchiveFile（R14（第 14 轮）必改 3 收拢）
   const ext = mediaTypeExtension(mediaType) ?? ''
-  const dir = `${uploadDir()}/confirmations/${row.id}/${chinaDateOf(now)}`
-  mkdirSync(dir, { recursive: true })
-  const storagePath = `confirmations/${row.id}/${chinaDateOf(now)}/${hash}${ext ? `.${ext}` : ''}`
-  const absolutePath = resolve(uploadDir(), storagePath)
-  const tempPath = `${dir}/${hash}.${randomUUID()}.part`
-  writeFileSync(tempPath, file.data)
-
-  // 同内容二传守卫（照 evidence-service）：storage_path 唯一索引撞库前先查同路径行，命中给可读 400
-  const [dupe] = db.select({ id: storedFile.id, originalName: storedFile.originalName })
-    .from(storedFile).where(eq(storedFile.storagePath, storagePath)).limit(1).all()
-  if (dupe) {
-    rmSync(tempPath, { force: true })
-    reject(`相同内容的文件已上传过（首次上传的文件名「${dupe.originalName}」）——同一确认单当天重复上传同内容不另存一份`)
-  }
-
-  let committedFileId: number
-  try {
-    committedFileId = db.transaction((tx) => {
-      const d = asDb(tx)
-      const inserted = d.insert(storedFile).values({
-        storagePath, originalName: name, mediaType, byteSize: file.data.length,
-        fileHash: hash, uploadedBy: actor.id, uploadedAt: now, status: 'available',
-      }).run()
-      const fileId = Number(inserted.lastInsertRowid)
-      d.insert(fileLink).values({
-        fileId, objectType: 'problem_confirmation', objectId: row.id,
-        contentRevision: row.contentRevision, usage: 'attachment', createdBy: actor.id, createdAt: now,
-      }).run()
+  const saved = saveArchiveFile(db, {
+    rejected: ConfirmationRejected,
+    dirKind: 'confirmations',
+    dirObjectId: row.id,
+    linkObjectType: 'problem_confirmation',
+    linkObjectId: row.id,
+    usage: 'attachment',
+    contentRevision: row.contentRevision,
+    objectNoun: '确认单',
+    fileNoun: '附件',
+    logTag: '[确认单]',
+    actorId: actor.id,
+    onInserted: (d, fileId) => {
       recordConfirmationEvent(d, {
         objectId: row.id,
         action: 'attachment_uploaded',
@@ -1025,33 +1009,11 @@ export function uploadConfirmationAttachment(db: Dbx, actor: PlanActor, issueId:
         contentRevision: row.contentRevision,
         snapshot: { fileName: name, fileId, byteSize: file.data.length, mediaType, contentRevision: row.contentRevision },
       })
-      return fileId
-    })
-  } catch (e) {
-    try {
-      rmSync(tempPath, { force: true })
-    } catch (rmErr) {
-      console.error('[确认单] 入库失败后的临时文件清理失败：', rmErr)
-    }
-    throw e
-  }
-  try {
-    renameSync(tempPath, absolutePath)
-  } catch (e) {
-    console.error('[确认单] 附件文件未能归位：', e)
-    try {
-      rmSync(tempPath, { force: true })
-    } catch { /* 同上 */ }
-    db.transaction((tx) => {
-      const d = asDb(tx)
-      d.delete(fileLink).where(and(eq(fileLink.objectType, 'problem_confirmation'), eq(fileLink.usage, 'attachment'), eq(fileLink.fileId, committedFileId))).run()
-      d.delete(storedFile).where(eq(storedFile.id, committedFileId)).run()
-    })
-    reject('附件文件未能保存，本次上传已撤销（库里没有留下这次关联），请重新上传')
-  }
+    },
+  }, { originalName: name, mediaType, data: file.data, ext }, now)
 
   return {
-    fileId: committedFileId,
+    fileId: saved.fileId,
     fileName: name,
     mediaType,
     mediaTypeLabel: EVIDENCE_MEDIA_TYPES[mediaType] ?? mediaType,
@@ -1078,21 +1040,16 @@ export function openConfirmationAttachment(db: Dbx, actor: PlanActor, fileId: nu
   confirmationNumber: string
   contentRevision: number
 } {
-  if (!Number.isInteger(fileId) || fileId <= 0) throw new ConfirmationNotFound(`附件文件标识必须是正整数，收到「${String(fileId)}」`)
-  const [file] = db.select().from(storedFile).where(eq(storedFile.id, fileId)).limit(1).all()
-  if (!file) throw new ConfirmationNotFound(`附件文件 ${fileId} 不存在`)
-  const [link] = db.select().from(fileLink)
-    .where(and(eq(fileLink.fileId, fileId), eq(fileLink.objectType, 'problem_confirmation'), eq(fileLink.usage, 'attachment')))
-    .orderBy(asc(fileLink.id)).limit(1).all()
-  if (!link) throw new ConfirmationNotFound(`附件文件 ${fileId} 没有确认单附件关联（不是确认单的依据附件）`)
-  const [confirmation] = db.select().from(problemConfirmation).where(eq(problemConfirmation.id, link.objectId)).limit(1).all()
+  // 定位与资源层受控（路径限定、存在性校验）走存档共用件 openArchiveFile（R14（第 14 轮）必改 3 收拢，行为不变）
+  const opened = openArchiveFile(db, fileId, {
+    missing: ConfirmationNotFound,
+    fileNoun: '附件',
+    linkObjectType: 'problem_confirmation',
+    usage: 'attachment',
+    linkMissingMessage: (id) => `附件文件 ${id} 没有确认单附件关联（不是确认单的依据附件）`,
+  })
+  const [confirmation] = db.select().from(problemConfirmation).where(eq(problemConfirmation.id, opened.link.objectId)).limit(1).all()
   if (!confirmation) throw new ConfirmationNotFound(`附件文件 ${fileId} 指向的确认单不存在`)
-
-  // 资源层受控：相对路径限定在存档根目录之内、文件必须在
-  const root = resolve(uploadDir())
-  const absolute = resolve(root, file.storagePath)
-  if (!absolute.startsWith(root + sep)) throw new ConfirmationNotFound('附件的存档路径越界（不在存档根目录内）')
-  if (!existsSync(absolute)) throw new ConfirmationNotFound('附件文件缺失（存档里没有这个文件）')
 
   // 下载与预览记操作日志（动作沿用 evidence.download——规格「操作日志」节；对象为确认单标识）
   recordOperation(db, {
@@ -1102,16 +1059,16 @@ export function openConfirmationAttachment(db: Dbx, actor: PlanActor, fileId: nu
     objectType: 'problem_confirmation',
     objectId: confirmation.id,
     result: 'success',
-    details: { fileName: file.originalName, fileId, disposition, contentRevision: link.contentRevision },
+    details: { fileName: opened.file.originalName, fileId, disposition, contentRevision: opened.link.contentRevision },
   })
   return {
-    absolutePath: absolute,
-    fileName: file.originalName,
-    mediaType: file.mediaType,
-    byteSize: file.byteSize,
+    absolutePath: opened.absolutePath,
+    fileName: opened.file.originalName,
+    mediaType: opened.file.mediaType,
+    byteSize: opened.file.byteSize,
     confirmationId: confirmation.id,
     confirmationNumber: confirmation.number,
-    contentRevision: link.contentRevision,
+    contentRevision: opened.link.contentRevision,
   }
 }
 

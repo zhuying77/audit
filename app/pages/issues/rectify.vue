@@ -21,7 +21,7 @@ import {
   issueCategoryLabel, issueStatusLabel, issueStatusType, ISSUE_STATUS_LABELS,
   OBSERVATION_DISPOSITION_LABELS, rootApprovalStatusLabel, rootApprovalStatusType,
   rootCauseActionLabel, rootCauseMethodLabel, ACTION_TYPE_LABELS, actionEventLabel,
-  actionExecutionStatusType,
+  actionExecutionStatusType, actionTypeType,
 } from '~~/server/utils/issue-labels'
 import { errorReason } from '~/utils/error-reason'
 import { useAuthStore } from '~/stores/auth'
@@ -866,7 +866,7 @@ const canRequest = computed(() => {
               <p class="form-title">根因 {{ g.sortOrder }}：{{ g.description }}</p>
               <div v-for="row in g.actions" :key="row.id" class="action-row">
                 <div class="detail-head">
-                  <el-tag size="small" :type="row.actionType === 'corrective' ? 'warning' : 'primary'">{{ row.actionTypeLabel }}</el-tag>
+                  <el-tag size="small" :type="actionTypeType(row.actionType)">{{ row.actionTypeLabel }}</el-tag>
                   <el-tag size="small" :type="actionExecutionStatusType(row.executionStatus)">{{ row.executionStatusLabel }}</el-tag>
                   <span class="action-desc">{{ row.description }}</span>
                   <span v-if="row.completedAt" class="muted">完成于 {{ row.completedAt }}</span>

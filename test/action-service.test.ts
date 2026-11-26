@@ -21,7 +21,9 @@
 //   计划与执行）两类共五类业务对象）；
 // - 归档快照的事件并集（R12（第 12 轮）对齐）：措施事件以 corrective_action 类型记账且出现在
 //   closeAndArchive 的 archive_snapshot_json 全程快照 events 并集里（工单 04 建立时并集不含该类型——
-//   本票补齐并在此钉住）。
+//   本票补齐并在此钉住）；
+// - R14（第 14 轮）处置补例：流转顺带执行说明的清空口径（空串/缺省＝不动、非空＝更新、显式 null＝清空
+//  ——与 updateAction 对称）＋证据下载路径归属校验（文件不属于路径中的措施标识则 404 可读原因）。
 //
 // 隔离：全程只用本文件专属的隔离库 data/test-m3-action.db 与存档目录 data/test-m3-action-uploads
 //（先清旁文件再建，跑完整条迁移链并装入种子；连库经 DATABASE_URL 显式指向专属库），
@@ -232,7 +234,7 @@ describe('工单 05：制定（createAction——只能挂在已批准的根因�
     expect(reloadIssue(findingIssues[0]!.id).status).toBe('action_planning')
     const causes = rootCauseRowsOf(findingIssues[0]!.id)
     expect(causes).toHaveLength(2)
-    // 不属于这个问题的根因条目标识按找不到拒（F0 已批准——先过批准闸再查归属；外来/不存在的标识同走这一拒）
+    // 不属于这个问题的根因条目标识按找不到拒（主链问题的根因已批准——先过批准闸再查归属；外来/不存在的标识同走这一拒）
     expect(() => createAction(db, ACTOR, findingIssues[0]!.id, { rootCauseId: 999999, actionType: 'corrective', description: '外来' }, NOW))
       .toThrow(ActionNotFound)
     expect(() => createAction(db, ACTOR, findingIssues[0]!.id, { rootCauseId: 'abc', actionType: 'corrective', description: 'x' }, NOW))
@@ -383,7 +385,7 @@ describe('工单 05：修改（updateAction——类型/描述/执行说明选�
 
 describe('工单 05：提交验证的前提（validateReadyForVerification——每类缺项一个用例＋全齐通过）', () => {
   it('没有任何措施：缺项报出（「全部措施完成」不按空集放行）＋确认单未生效一并报出', () => {
-    // F2 还在待确认（没有确认单、根因未批准）——两类缺项同报
+    // 第三条发现项还在待确认（没有确认单、根因未批准）——两类缺项同报
     const result = validateReadyForVerification(db, findingIssues[2]!.id)
     expect(result.ready).toBe(false)
     expect(result.missing.some((m) => m.includes('确认单未生效'))).toBe(true)
@@ -391,7 +393,7 @@ describe('工单 05：提交验证的前提（validateReadyForVerification——
   })
 
   it('措施未完成／缺执行说明／缺证据附件各逐条报出（按措施描述定位）', () => {
-    // F0 现状：根因一纠正已完成（有说明、无证据）、根因一预防执行中（无说明、无证据）、根因二纠正待执行（有说明、无证据）
+    // 主链问题现状：根因一纠正已完成（有说明、无证据）、根因一预防执行中（无说明、无证据）、根因二纠正待执行（有说明、无证据）
     const result = validateReadyForVerification(db, findingIssues[0]!.id)
     expect(result.ready).toBe(false)
     expect(result.missing.some((m) => m.includes('纠正：更新现场作业指导书并逐项核对签署') && m.includes('没有证据附件'))).toBe(true)
@@ -489,7 +491,7 @@ describe('工单 05：证据附件（uploadActionEvidence／openActionEvidence�
     const target = actionRowsOf(causes[0]!.id)[0]!
     const [file] = db.select().from(storedFile).where(eq(storedFile.id, SUPPLEMENT_FILE_ID)).limit(1).all()
     expect(file).toBeDefined()
-    const opened = openActionEvidence(db, ACTOR, file!.id, 'attachment')
+    const opened = openActionEvidence(db, ACTOR, target.id, file!.id, 'attachment')
     expect(opened.actionId).toBe(target.id)
     expect(opened.issueId).toBe(findingIssues[0]!.id)
     expect(opened.absolutePath).toBe(resolve(repoRoot, UPLOADS, file!.storagePath)) // 存档根限定内的受控路径
@@ -501,8 +503,8 @@ describe('工单 05：证据附件（uploadActionEvidence／openActionEvidence�
   })
 
   it('找不到形态：不存在的文件与非措施证据关联都按找不到拒', () => {
-    expect(() => openActionEvidence(db, ACTOR, 999999)).toThrow(ActionNotFound)
-    expect(() => openActionEvidence(db, ACTOR, 0)).toThrow(/正整数/)
+    expect(() => openActionEvidence(db, ACTOR, 1, 999999)).toThrow(ActionNotFound)
+    expect(() => openActionEvidence(db, ACTOR, 1, 0)).toThrow(/正整数/)
   })
 })
 
@@ -541,5 +543,53 @@ describe('工单 05：关闭归档——措施事件进归档快照的 events �
       .toThrow(/已关闭/)
     // 视图的编辑口径关闭
     expect(getActionView(db, findingIssues[0]!.id).can.edit).toBe(false)
+  })
+})
+
+// ———————————————— R14（第 14 轮）处置补例：流转顺带说明的清空口径＋证据下载路径归属校验 ————————————————
+
+describe('工单 05（R14（第 14 轮）处置）：流转顺带执行说明的清空口径与证据下载路径归属校验', () => {
+  /** 归属校验用例的措施（挂在第二条发现项名下——独立于已关闭的主链问题） */
+  let sideActionId = 0
+
+  it('空串不清空：已有执行说明的措施转完成时顺带传空串——说明保持原值（缺省/空串＝不动、非空＝更新、显式 null＝清空）', () => {
+    // 第二条发现项的确认单已在「制定」组走到生效（根因还是草稿）——这里补走批准，独立成链不影响主链断言
+    approveRootCauseOf(findingIssues[1]!.id, NOW)
+    expect(reloadIssue(findingIssues[1]!.id).status).toBe('action_planning')
+    const causes = rootCauseRowsOf(findingIssues[1]!.id)
+    createAction(db, ACTOR, findingIssues[1]!.id, {
+      rootCauseId: causes[0]!.id, actionType: 'preventive', description: '清空口径用：把核对要点写进交接单。',
+    }, NOW)
+    const target = actionRowsOf(causes[0]!.id)[0]!
+    sideActionId = target.id
+    updateAction(db, ACTOR, target.id, { executionNote: '先落一份执行说明。' }, NOW)
+    transitionAction(db, ACTOR, target.id, { to: 'in_progress' }, NOW)
+    // 空串（含纯空白）＝不动已有说明——与「显式 null 才清空」对称（R14（第 14 轮）规格轴存疑②）
+    transitionAction(db, ACTOR, target.id, { to: 'completed', executionNote: '   ' }, NOW)
+    let [row] = db.select().from(correctiveAction).where(eq(correctiveAction.id, target.id)).limit(1).all()
+    expect(row!.executionStatus).toBe('completed')
+    expect(row!.executionNote).toBe('先落一份执行说明。') // 空串没有清掉
+    // 对称的另一侧一并钉住：显式 null 才清空（updateAction 既有口径）
+    updateAction(db, ACTOR, target.id, { executionNote: null }, NOW)
+    ;[row] = db.select().from(correctiveAction).where(eq(correctiveAction.id, target.id)).limit(1).all()
+    expect(row!.executionNote).toBeNull()
+  })
+
+  it('证据下载路径归属校验：文件不属于路径中的措施标识——404 可读原因；正确归属仍可打开', () => {
+    // 给上一用例的措施传一条证据，再借主链问题（已关闭）的措施标识打开——归属不符被拒
+    expect(sideActionId).toBeGreaterThan(0)
+    const uploaded = uploadActionEvidence(db, ACTOR, sideActionId, {
+      originalName: '归属校验证据.txt', mediaType: 'text/plain',
+      data: Buffer.from('路径归属校验用执行证据。', 'utf8'),
+    }, NOW)
+    const f0Causes = rootCauseRowsOf(findingIssues[0]!.id)
+    const f0Main = actionRowsOf(f0Causes[0]!.id)[0]!
+    expect(f0Main.id).not.toBe(sideActionId)
+    expect(() => openActionEvidence(db, ACTOR, f0Main.id, uploaded.fileId)).toThrow(ActionNotFound)
+    expect(() => openActionEvidence(db, ACTOR, f0Main.id, uploaded.fileId)).toThrow(/不属于措施/)
+    // 正确归属仍可打开（返回带归属的受控路径）
+    const opened = openActionEvidence(db, ACTOR, sideActionId, uploaded.fileId, 'inline')
+    expect(opened.actionId).toBe(sideActionId)
+    expect(opened.issueId).toBe(findingIssues[1]!.id)
   })
 })

@@ -96,3 +96,17 @@ Status: ready-for-agent
 4. 页面走查只做到无头浏览器断言（区块渲染、按钮链路端到端、缺项逐条定位），视觉细节（间距/折叠/滚动）留人工抽查批次。
 5. 冒烟浏览器（IAB（内置浏览器））对该应用取不到 ARIA（无障碍）树快照——走查用页面文本＋文本限定定位器兜底，断言以页面可见文本为准；这是走查手段差异不是应用缺陷。
 
+### 2026-11-27（实施子代理）R14 处置——退回五项全部落实（未提交——提交由窗口做）
+
+R14 结论「有条件通过」（报告 `reviews/R14-review.md`）；必改 1、2 窗口已直改（SQLite（嵌入式单文件数据库）补注、state.md 裸轮次号补注），其余五项本代理处置如下：
+
+1. **抽存档共用件（必改 3——硬违规②，R07（第 7 轮）留档条件触发）**：新建 `server/utils/archive-file-service.ts`，收拢两段机械件——`saveArchiveFile`（临时文件→同内容二传守卫→事务入库〔stored_file＋file_link＋调用方副作用回调〕→归位→失败撤销）与 `openArchiveFile`（按文件标识定位 file_link〔对象类型＋用途〕→存档根目录限定→存在性校验）。差异点全部参数化：存档子目录对象段与标识、file_link 三要素与内容版本列、各服务的 Rejected/NotFound 异常类（接口层 400/404 形态不变）、守卫与撤销文案的对象称呼（检查项/确认单/措施）与文件称呼（证据/附件）、日志前缀、扩展段（调用方按自己口径算好传入——评估证据认文件名白名单尾段〔R17（第 17 轮）口径保持〕、确认单与措施按媒体类型反查）、事务内副作用回调（评估证据的锁版＋事件、确认单与措施的事件）。三处改调：`evidence-service.ts`（uploadEvidence/openEvidence）、`confirmation-service.ts`（uploadConfirmationAttachment/openConfirmationAttachment）、`action-service.ts`（uploadActionEvidence/openActionEvidence）——三份约 90 行的复抄各删一份，评估证据的「上传后读回视图」与各打开段的归属/范围校验/操作日志留在调用方（语义各不相同）。**行为不变背书达成**：`test/evidence-service.test.ts`（10 项）与 `test/confirmation-service.test.ts`（40 项）一字未动全过；action 测试的既有断言未动（仅受控打开用例按新签名补传路径措施标识一个实参——必改 6 所致）。
+2. **测试注释代号改白话（必改 4——判断题④）**：自造代号 F0/F2 三处注释改为白话（「主链问题」「第三条发现项」），不改断言。
+3. **措施类型配色收拢（必改 5——判断题⑤）**：`issue-labels.ts` 新增 `ACTION_TYPE_TYPE`＋`actionTypeType()`（corrective→warning、preventive→primary，词表外 info（信息）不猜——与 ACTION_EXECUTION_STATUS_TYPE 同模式）；`rectify.vue` 措施行类型标签改引函数，删内联三元。
+4. **证据下载路径归属校验（必改 6——规格轴存疑①）**：`openActionEvidence` 签名加路径措施标识（endpoint 从路由 [id] 透传），定位关联后校验 fileId 所属对象＝路径措施标识，不属于按 ActionNotFound 404 拒（可读原因「下载路径与文件归属不一致，请从措施自己的证据清单打开」）；补跨措施访问被拒用例（借已关闭主链问题的措施标识打开另一问题的证据被拒＋正确归属可打开）。
+5. **流转清空口径对齐（必改 7——规格轴存疑②）**：`transitionAction` 顺带执行说明改为「缺省/空串＝不动、非空＝更新、显式 null＝清空」（与 updateAction 对称）；补「空串不清空」用例（转完成传纯空白——已有说明保持原值；顺带钉住 updateAction 显式 null 清空的对称侧）。
+
+**验证数字**：`npm run typecheck`（类型检查）退出码 0（错误 0、WARN（警告）0）；`npm run test` 32 个文件 **721 项全过**（R14 基线 719，＋2 个新用例，只增不减；三个存档相关测试文件先行复跑全过）；真实开发库 data/audit.db（mtime 2026-11-26 22:54 未变）与 data/uploads 全程未触碰。
+
+**拿不准/留给窗口的点**：①评估证据与确认单附件的校验段（内容缺失/文件名/空文件/上限/白名单五检）仍各留一份——两处文案有「证据/附件」用词差且未列入必改范围，共用件只收拢了点名的两段机械件；要继续收拢时把五检也参数化进 saveArchiveFile 即可（约二十行）。②确认单附件「存档路径越界」文案从「附件的」统一为「附件文件的」（共用件按文件称呼组词；无测试断言该全文，评估证据侧逐字不变）。③R14 判断题⑥（台账详情摘要连带现算 readiness）按窗口裁定留里程碑末专项清理，未动。
+
