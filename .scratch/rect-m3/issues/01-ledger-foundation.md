@@ -9,7 +9,11 @@
 Spec: `.scratch/rect-m3/spec.md`（「问题台账（工单 01）」节、「权限与菜单」、「操作日志」、「数据约定（跨工单）」、必列义务①（本票部分）⑥⑧（本票部分）⑨（服务扩展）⑩（登记）、待用户裁定 D6、「登记的新增与补登记」；每张票的共同约定在 Further Notes）
 
 Category: enhancement
-Status: ready-for-agent
+Status: done
+
+## 关票记录（2026-11-27）
+
+实施 3f26033（实施子代理；窗口四步流水线前三步记录见工单末条 Comments 与 state.md 日志 2026-11-27 00:4x）→ R04 有条件通过（六条必改——规范轴两代码硬违规＋簿记漏注、规格轴存疑②条款筛选；报告 `reviews/R04-review.md`）→ 处置 fd9b39e（窗口直改三条＋实施子代理三条：http-query（共用查询取参）复用、LIKE（模糊查询）转义＋displayNo（显示编号）前缀锚定＋反向断言回归用例、issue-labels 词表收拢）→ R05 有条件通过（规范轴唯一遗留：冒烟清单同段三处裸 ORG（组织）——R04 处置不彻底，报告 `reviews/R05-review.md`）→ 处置 28f2229（三处补注＋顺带 AP（审计项目））→ R06 两轴通过（微确认轮，报告 `reviews/R06-review.md`）——按 process-001（v0.4 分级计数）达成高风险两轮，关票。关票口径：typecheck（类型检查）退出码 0、28 个文件 603 项全过（基线 580→603）、真实库一族文件与真实存档全程未触碰。遗留（不阻塞后续票）：clauseNo 语义为 displayNo（显示编号）前缀匹配（R05 规格轴确认可接受）；「入账时结论」固定文案（R04 追认）；evidence.download 整改侧附件范围校验随工单 02/05/06 落地（工单 Comments 有衔接提示）。
 
 - [ ] 种子扩展·六个权限码进角色矩阵：`confirmation.write`（质量审计管理人员、审计员）、`confirmation.sign`（被审计单位授权签认人员）、`rectify.execute`（整改责任人）、`rectify.approve`（被审计单位授权签认人员）、`rectify.verify`（审计员、验证人员）、`ledger.manage`（质量审计管理人员）——幂等合并不整组覆盖、不复活已停用角色（义务⑥）（证据：种子测试）
 - [ ] 种子扩展·演示绑定：演示管理员追加绑定 `unit_signer`（被审计单位授权签认人员角色）、`rectifier`（整改责任人角色）、`verifier`（验证人员角色）三行——兼演单位领导、整改责任人与验证人员，不替真人指派（M1（里程碑 1，检查单）D4 口径）（证据：种子测试）
