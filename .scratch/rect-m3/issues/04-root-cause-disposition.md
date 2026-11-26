@@ -56,3 +56,42 @@ Status: ready-for-agent
 - 观察项处置决定的反改与已关闭问题重开（ARCH-04 属后续受控流程）；批准后评估更正。
 
 ## Comments
+
+### 2026-11-27（续做实施子代理）前任产出核对＋续做交付（未提交——提交由窗口做）
+
+**背景**：前任实施子代理 2026-11-27 03:5x—03:34 撞 5 小时用量上限中断，产出未经自测（typecheck 退出码 2——接线半途）。本段为续做代理按票面逐段核对后的如实记录：不替前任编取舍，前任的取舍判断只记事实与我的核对结论。
+
+**前任产出（工作树现状，未提交）与逐项核对结论**：
+
+- `server/utils/root-cause-service.ts`（589 行：saveAnalysis/submit/approve/returnAnalysis/getRootCauseView 六导出）与 `server/utils/closure-service.ts`（335 行：disposeObservation/closeAndArchive/closeAndArchiveTx 三导出）：**逐段对照票面核对通过**——阶段闸（assertEditable：仅 root_analysis 阶段且 draft/returned 可编辑，submitted/approved 各拒）、条目清单同步（带 id 更新/不带 id 新增/清单外删除，sortOrder 服务端按清单顺序落）、提交锁定（乐观守卫带 root_approval_status＋updated_revision）、退回（意见必填入 root_approval_comment、给提交人留 pending 待办）、批准（批准列＋issue.status 转 action_planning＋守卫含 status=root_analysis）、批准后锁定（全部写路径经 assertEditable）、三路径处置（类别/批准/已处置闸在前、决定词表与理由在后；upgrade 翻 finding＋original_category 保持＋编号不变；no_action 同事务调 closeAndArchiveTx）、关闭归档（四列同事务＋addCalendarYears 保留期＋快照八区块＋file_link 链文件只延不缩＋closed_archived 事件带归因）。**发现并修的唯一问题**：closure-service.ts 处置乐观守卫 `eq(issue.observationDisposition, row.observationDisposition)` 在值必为 null 时把 `string | null` 传给 eq——TS2769 编译错误（这就是中断时 typecheck 退出码 2 的全部错误，共一处）；改为 `isNull(issue.observationDisposition)`（语义等价：进入该行时处置列必为空，期间被他人处置 updated_revision 也会变，双重拦）并补 isNull 导入。
+- `shared/utils/china-date.ts` 新增 `addCalendarYears`：核对通过——按日历年加年、闰年 2 月 29 日目标年不存在取 3 月 1 日（ isValidCalendarDate 往返校验兜底），年数须正整数；手工核算 2024-02-29＋3＝2027-03-01、＋4＝2028-02-29（闰年保持）、2026-11-26＋3＝2029-11-26 全对。
+- `server/utils/issue-labels.ts` 新词表（root_approval_status/root_analysis_json 方法/observation_disposition 三组标签＋配色）：核对通过——收拢模式与既有词表一致，词表外照原样显示不猜。
+- `server/utils/confirmation-service.ts`：仅两处可见性改动（sameTree/orgOfUser 由私有改导出，注释说明根因提交待办落点沿用确认单先例共用一份树判定）——票面范围内（「待办落点＝流程权限＋责任单位树第一人」需要这两件），无行为变更。
+- `server/utils/issue-ledger-service.ts`：台账详情 rootCauseAnalysis 区块点亮到一半（RootCauseSummary 接口＋getIssueDetail 接线）——核对通过，本次续做补完页面侧（见下）。
+
+**续做清单（本代理新增/修改）**：
+
+1. 六个接口文件：`server/api/issues/[id]/root-analysis/`（index.get.ts 读视图〔requireLogin〕、index.put.ts 保存〔rectify.execute〕、submit.post.ts 提交〔rectify.execute〕、approve.post.ts 通过〔rectify.approve〕、return.post.ts 退回〔rectify.approve〕）＋`observation-disposition.post.ts` 处置〔ledger.manage〕——权限闸全部在取 body 之前，报错走 domainResult（异常对模式照工单 02/03），问题不存在 404（missingMessage）。GET/PUT 落在 root-analysis/ 目录内用 index.get/put（照 confirmation/ 目录先例，不混文件＋目录形态）。submit/approve 以别名导入（submit as submitRootCause）——Nitro 自动导入对同名导出有告警（见「留给窗口核实」④）。
+2. `app/pages/issues/rectify.vue`：根因区块点亮——分析方法下拉＋三方法指引文本（5Why（五问法）/鱼骨图/自由分析，不做画板）、分析过程/人员/证据依据说明字段、条目列表（增删＋上移下移排序）、保存/提交（rectify.execute 显隐）、通过/退回（rectify.approve 显隐，ElMessageBox 意见输入、退回必填校验）、锁定后只读展示（分析方法/过程/条目表）、根因事件轨迹时间线；观察项处置——未处置且 can.disposeObservation 给入口（决定人 ledger.manage 才显按钮否则提示）、三路径对话框（decision 三选一＋理由必填前端校验），已处置展示决定事实（标签/理由/决定人/时间＋「不提供反改」）。openPanel/reloadPanel 改为三块（期限/延期/根因）共装载。
+3. `app/pages/issues/index.vue`：台账详情根因区块点亮（只读摘要——审批状态标签、提交/批准事实、分析方法与过程、条目表、最近退回意见、处置事实；尚未进入根因分析阶段显示占位文案）；办理时间线 ACTION_LABELS 补六个新动作中文（root_analysis_saved/root_submitted/root_approved/root_returned/observation_disposed/closed_archived——词表外仍照原样显示）。
+4. `test/root-cause-service.test.ts`（新建，27 项）：专属库 data/test-m3-root.db，数据准备照工单 03 写法（真实 ORG（组织）分册→22 张标准检查单→批次→两条计划条目：ORG（组织）1.1 四个 S（强制标准）项全入账为发现项、ORG（组织）2.2/2.3/2.4 的五个 RP（建议措施）项入账为观察项）——覆盖：待确认阶段保存被拒、保存落列/条目/排序/旧内容留事件、再次保存同步（更新/删除/重排）、入参校验六形态、空内容提交被拒、提交（流程快照记 pending 事件＋assignedTo 同树第一人＋义务⑪）、提交后编辑被拒、退回（意见必填/落列/停阶/给提交人留待办/退回态审批被拒）、补充重提（历次事件全留）、批准（批准列/action_planning/待办置完成）、重复审批被拒、批准后锁定（增/改/删各一拒＋行逐字节不变＋can 全 false）、非观察项被拒、根因未批准被拒、决定词表外与理由空白被拒、voluntary_action（落列/不关单/四列不落/事件）、已处置反改被拒、upgrade（category 翻/original_category 保持/编号与 assessmentId 不变/事件快照）、no_action 闰年用例（归档 2024-02-29→retention 2027-03-01 手工核算＋四列齐写）、快照完整性（八区块＋内容对上）、存档文件只延不缩（空→2027-03-01；2030-01-01 不动）、no_action 平年（2026-11-26→2029-11-26 手工算年＋归因）、重复关闭被拒、closeAndArchive 直接调用（verification_pass 归因——工单 06 复用先例）、addCalendarYears 纯函数（闰年/平年/非法输入）。真实数据守卫照既有写法（afterAll 比对 data/audit.db 指纹与 data/uploads 快照）。
+5. `tools/smoke-m3-prep.ts` 加 `--with-root-cause`（隐含 --with-confirmation）：计划条目追加 ORG（组织）2.2；第三条（发现项）走完根因批准；两条观察项（RP（建议措施）项入账）确认单生效——第四条根因留草稿（全链留给探针经接口打）、第五条根因走批到 approved（no_action 探针直接用）。未带参数时行为与工单 03 版本完全一致（回归兼容）。
+6. 无头冒烟（隔离库 data/test-m3-smoke.db＋data/test-m3-smoke-uploads 双环境变量，PORT=3211 起服务，探针后按 PID（进程标识符）停服务、产物已清）——断言清单：①探针数据准备 5 条问题（3 发现＋2 观察）、003 根因已批准（GET root-analysis：approved＋action_planning＋can 全 false）；②004 全链经接口：PUT 保存（draft＋2 条目）→submit（submitted）→再 PUT 400「提交后至审批办结前不可编辑」→return（returned＋意见落列）→退回态 PUT 200（编辑窗重开＋3 条目）→重提（submitted）→approve（approved＋action_planning）→重复 approve 400「不能重复审批」→批准后 PUT 400「批准后锁定」；③两路处置：004 voluntary_action 200（issueStatus=action_planning＋archive=null）→再处置 400「已处置过…不提供反改」；005 no_action 200（closed＋archivedOn=2026-11-27＋retentionUntil=2029-11-27 手工算年＋快照区块）；003 发现项处置 400「只有观察项」；④权限与形态：未登录处置 401、审计员（无 ledger.manage）403（可读原因）、审计员 PUT 根因 403、未登录 GET 401、不存在问题 404（可读 message）；⑤页面区块（无头浏览器走查）：整改办理页列表五条、004 抽屉根因区块完整渲染（整体审批：已批准标签、提交/批准事实、观察项处置决定事实块、只读分析方法与条目表、事件轨迹六条、措施占位）；台账详情抽屉 005 根因区块（审批事实、分析概要、条目表、处置行「不整改关闭」）＋时间线中文标签。**已知探针侧假象**：探针 curl 内联中文经 Git Bash GBK（汉字内码扩展规范）控制台发出产生乱码（快照里 ð… 形态）——是探针编码问题不是应用缺陷：prep 脚本（UTF-8（八位元统一字符编码）源文件）写的同名数据在页面上显示正确，接口层 400 消息（服务端中文常量）显示正确；冒烟库已删除不留档。
+
+**替用户先做的取舍（延续前任已做＋本代理补记）**：
+
+1. 业务事件对象类型统一记 `issue`（票面「对象类型 root_cause 或 issue」二选一）——保存/提交/审批/处置都是问题级动作，台账时间线与根因区块共用一份；工单 05 的措施级事件再按对象各归各类型。
+2. 处置闸核对顺序＝类别→根因批准→已处置→决定词表→理由（服务层拒绝文案的先后即此序）；理由必填对三路径统一（no_action＝不整改理由、upgrade＝升级理由、voluntary_action＝处置理由——票面只对 no_action/upgrade 明写必填，voluntary 按任务书「三路径对话框理由必填」从紧）。
+3. 快照在义务⑪要求的区块外多收 extensionRequests（延期单）——ARCH-02「全程快照」取宽不取窄，工单 06 复用时不用改形状。
+4. rectify_workflow 装载缺失/缺 approve 节点时提交给可读拒绝（沿工单 03 延期申请同款）；根因审批不做同树校验（D2 的树校验规格明文只落在确认单核对/签认，工单 03 已有同款取舍）——待办落点仍按「权限＋责任单位同树第一人」筛。
+5. 台账详情根因区块做成只读摘要（不含事件清单——全量事件在整改办理页根因区块与时间线），RootCauseSummary 由 getRootCauseView 摘取；台账时间线 ACTION_LABELS 补六个新动作中文（页面可读性，词表外仍原样显示）。
+6. 观察项处置探针用 voluntary_action＋no_action 两路（no_action 顺带验关闭归档与保留期）；upgrade 路径的页面对话框与接口形态同构、服务层测试已覆盖（升级后编号与 original_category 不变断言）——三路径中 upgrade 不再单独起服务冒烟。
+
+**留给窗口核实的点**：
+
+1. 本代理未提交任何 commit；工作树含前任＋续做全部改动（git status 见上文清单），提交与评审送审（R12 起，高风险两轮）由窗口做。
+2. `npm run typecheck` 退出码 0（本机复跑两次）；`npm run test` 31 个文件 696 项全过（基线 30 文件 669 项，＋1 文件＋27 项，只增不减）；真实开发库 data/audit.db（mtime 2026-11-26 22:54 未变）与 data/uploads（1 项未变）前后未触碰；冒烟/探针产物（data/test-m3-smoke.* 与 uploads、/tmp 探针文件）已清理，服务按 PID（进程标识符）终止。
+3. Nitro 自动导入对 submit/approve 同名导出有两条 WARN（root-cause-service vs submission-service/extension-service）——所有调用点均显式导入、无运行时影响；要不要消告警（如别名导出）留评审裁。
+4. 页面走查只做到无头浏览器断言（区块渲染、状态与只读锁定），视觉细节（间距/折叠/滚动）留人工抽查批次。
+5. 前任未留下的取舍由本代理按「票面＋任务书」从紧补齐（见上六条）；若用户对 voluntary_action 理由必填或快照超集有异议，改动面各为一处校验/一个快照键。
+

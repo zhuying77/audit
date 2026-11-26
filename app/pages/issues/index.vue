@@ -1,18 +1,23 @@
 <script setup lang="ts">
-// 不符合项台账页（M3（里程碑 3，整改闭环）工单 01，ISSUE-01—05；工单 02 起详情抽屉的「确认单」区块点亮）：
-// 列表＋八项筛选＋详情抽屉（事实、风险三值与矩阵快照、来源追溯、办理时间线；确认单区块随工单 02 点亮，
-// 根因/措施/验证三个占位随工单 04—06 逐张点亮）。只读对全体登录用户开放（需求 4.1 节管理层/查询人员行：
+// 不符合项台账页（M3（里程碑 3，整改闭环）工单 01，ISSUE-01—05；工单 02 起详情抽屉的「确认单」区块点亮、
+// 工单 04 起「根因分析」区块点亮——只读摘要，办理入口在整改办理页）：列表＋八项筛选＋详情抽屉（事实、
+// 风险三值与矩阵快照、来源追溯、办理时间线）；措施/验证两个占位随工单 05、06 逐张点亮。
+// 只读对全体登录用户开放（需求 4.1 节管理层/查询人员行：
 // 读接口登录即可且全量）；撤销按钮按 ledger.manage 显示、确认单各动作按 confirmation.write /
 // confirmation.sign / evidence.download 显示（服务端校验不依赖按钮显隐——签认的同树校验（D2）在服务端，
 // 按钮照权限码显示）；来源差异「源评估已变化」由服务端现算（推导不写库——M2（里程碑 2，计划与执行）
 // D21 移交的问题侧）。
 import type { ConfirmationContentSnapshot, ConfirmationView } from '~~/server/utils/confirmation-service'
 import type { IssueDetail, IssueLedgerRow } from '~~/server/utils/issue-ledger-service'
+import type { RootCauseSummary } from '~~/server/utils/issue-ledger-service'
 import type { OrgNode } from '~~/server/utils/user-service'
 import type { TrackingView } from '~~/server/utils/tracking-service'
 // 状态/类别/台账状态/确认单状态的中文词表从服务端单一来源导入（R04（第 4 轮）处置：原先页面手抄副本、
 // 口径易走样——照 execution-labels.ts／monthly.vue 先例收拢；该模块零依赖，页面打包无服务端代码）
-import { issueCategoryLabel, issueStatusLabel, issueStatusType, ISSUE_STATUS_LABELS } from '~~/server/utils/issue-labels'
+import {
+  issueCategoryLabel, issueStatusLabel, issueStatusType, ISSUE_STATUS_LABELS,
+  rootApprovalStatusType, rootCauseMethodLabel,
+} from '~~/server/utils/issue-labels'
 import { flattenOrgs } from '~/utils/org-tree'
 import { useAuthStore } from '~/stores/auth'
 import { errorReason } from '~/utils/error-reason'
@@ -35,6 +40,9 @@ const categoryLabel = (c: string | null) => (c === null ? '—' : issueCategoryL
 /** 时间线动作的中文显示（与 M2（里程碑 2，计划与执行）写入的动作名对应；未识别的照原样显示） */
 const ACTION_LABELS: Record<string, string> = {
   registered: '正式入账', withdrawn: '受控撤销', draft_discarded: '草稿废弃',
+  // 根因侧与关闭归档动作（工单 04 点亮根因区块后时间线上会出现——词表外仍照原样显示）
+  root_analysis_saved: '保存根因分析', root_submitted: '提交根因审批', root_approved: '根因审批通过',
+  root_returned: '根因退回', observation_disposed: '观察项处置', closed_archived: '关闭归档',
 }
 const actionLabel = (a: string) => ACTION_LABELS[a] ?? a
 
@@ -704,10 +712,54 @@ async function withdraw(row: IssueLedgerRow) {
           </p>
         </div>
 
+        <!-- 根因分析区块（工单 04 点亮：只读摘要——审批状态、分析概要、条目、提交/审批事实与观察项处置事实；
+             办理入口在整改办理页） -->
         <div class="block">
-          <h4>根因 / 措施 / 验证（占位）</h4>
-          <el-space wrap>
-            <el-tag type="info">根因与处置：随工单 04 点亮</el-tag>
+          <h4>根因分析</h4>
+          <template v-if="detail.rootCauseAnalysis">
+            <div class="detail-head">
+              <el-tag size="small" :type="rootApprovalStatusType(detail.rootCauseAnalysis.rootApprovalStatus)">
+                整体审批：{{ detail.rootCauseAnalysis.rootApprovalStatusLabel }}
+              </el-tag>
+              <span v-if="detail.rootCauseAnalysis.submittedAt" class="muted">
+                提交 {{ detail.rootCauseAnalysis.submittedAt }}（{{ detail.rootCauseAnalysis.submittedBy?.name ?? detail.rootCauseAnalysis.submittedBy?.id ?? '—' }}）
+              </span>
+              <span v-if="detail.rootCauseAnalysis.approvedAt" class="muted">
+                批准 {{ detail.rootCauseAnalysis.approvedAt }}（{{ detail.rootCauseAnalysis.approvedBy?.name ?? detail.rootCauseAnalysis.approvedBy?.id ?? '—' }}）
+              </span>
+            </div>
+            <template v-if="detail.rootCauseAnalysis.analysis">
+              <p>
+                分析方法：<b>{{ rootCauseMethodLabel(detail.rootCauseAnalysis.analysis.method) }}</b> ·
+                分析人员：{{ detail.rootCauseAnalysis.analysis.analyst || '—' }}
+                <template v-if="detail.rootCauseAnalysis.analysis.evidenceNote">
+                  · 证据依据说明：{{ detail.rootCauseAnalysis.analysis.evidenceNote }}
+                </template>
+              </p>
+              <p class="fact-text">{{ detail.rootCauseAnalysis.analysis.process || '—' }}</p>
+            </template>
+            <p v-else class="muted">还没有根因分析内容（确认单生效后由整改责任人在整改办理页填报）。</p>
+            <el-table v-if="detail.rootCauseAnalysis.causes.length" :data="detail.rootCauseAnalysis.causes" border size="small" class="history-table">
+              <el-table-column label="#" width="46">
+                <template #default="{ $index }">{{ $index + 1 }}</template>
+              </el-table-column>
+              <el-table-column label="根因描述" min-width="200">
+                <template #default="{ row }">{{ (row as RootCauseSummary['causes'][number]).description }}</template>
+              </el-table-column>
+              <el-table-column label="依据" min-width="140">
+                <template #default="{ row }">{{ (row as RootCauseSummary['causes'][number]).basis ?? '—' }}</template>
+              </el-table-column>
+            </el-table>
+            <p v-if="detail.rootCauseAnalysis.approvalComment" class="muted">最近退回意见：{{ detail.rootCauseAnalysis.approvalComment }}</p>
+            <p v-if="detail.rootCauseAnalysis.disposition" class="muted">
+              观察项处置：{{ detail.rootCauseAnalysis.disposition.dispositionLabel }} ·
+              理由：{{ detail.rootCauseAnalysis.disposition.reason }} ·
+              决定人：{{ detail.rootCauseAnalysis.disposition.by?.name ?? detail.rootCauseAnalysis.disposition.by?.id ?? '—' }}
+              · 时间：{{ detail.rootCauseAnalysis.disposition.at ?? '—' }}（决定记录后不提供反改——重开属后续受控流程 ARCH-04）
+            </p>
+          </template>
+          <p v-else class="muted">还没进入根因分析阶段（确认单生效后点亮）。</p>
+          <el-space wrap class="placeholder-row">
             <el-tag type="info">措施执行：随工单 05 点亮</el-tag>
             <el-tag type="info">整改验证：随工单 06 点亮</el-tag>
           </el-space>
@@ -764,4 +816,6 @@ async function withdraw(row: IssueLedgerRow) {
 .form-title { font-weight: 600; }
 .form-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
 .file-input { display: none; }
+.history-table { margin-top: 8px; }
+.placeholder-row { margin-top: 6px; }
 </style>

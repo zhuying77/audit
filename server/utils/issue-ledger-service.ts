@@ -28,6 +28,8 @@ import {
   issueCategoryLabel, issueStatusLabel, ISSUE_STATUS_LABELS, ledgerStatusLabel,
 } from './issue-labels'
 import { confirmationView, type ConfirmationView } from './confirmation-service'
+import type { ObservationDispositionFact, RootAnalysisContent, RootCauseEntryView } from './root-cause-service'
+import { getRootCauseView } from './root-cause-service'
 import type { PlanActor } from './plan-service'
 import { chinaDateOf } from '#shared/utils/china-date'
 
@@ -379,8 +381,24 @@ function issueEvents(db: Dbx, issueId: number): IssueEventRow[] {
 /** 撤销事件快照里读回的形状（ISSUE-05：原因等） */
 interface WithdrawEventSnapshot { reason?: unknown }
 
+/** 台账详情「根因分析」区块的摘要（工单 04 点亮：审批状态、分析概要、条目、提交/审批事实与处置事实；
+ *  办理入口在整改办理页，这里只读展示——轻量摘要不含事件清单，全量视图走 root-cause-service） */
+export interface RootCauseSummary {
+  rootApprovalStatus: string
+  rootApprovalStatusLabel: string
+  analysis: RootAnalysisContent | null
+  causes: RootCauseEntryView[]
+  submittedBy: { id: number; name: string | null } | null
+  submittedAt: string | null
+  approvedBy: { id: number; name: string | null } | null
+  approvedAt: string | null
+  approvalComment: string | null
+  disposition: ObservationDispositionFact | null
+}
+
 /** 问题详情（工单 01 验收「详情抽屉」条）：事实、风险三值与矩阵快照、来源与追溯区块、办理时间线；
- *  确认单/根因/措施/验证四个区块占位（null/空——随工单 02—06 逐张点亮）；撤销事实（已撤销时）从撤销事件读回 */
+ *  确认单与根因区块随工单 02、04 点亮；措施/验证两个占位随工单 05、06 逐张点亮；
+ *  撤销事实（已撤销时）从撤销事件读回 */
 export interface IssueDetail {
   issueId: number
   number: string
@@ -446,8 +464,9 @@ export interface IssueDetail {
   withdrawal: { reason: string | null; at: string | null; byName: string | null } | null
   /** 确认单区块（工单 02 点亮：单据事实、内容快照、附件与版本历史；没有确认单为 null——页面显示「编制确认单」入口） */
   confirmation: ConfirmationView | null
-  /** 三个占位区块（随工单 04—06 逐张点亮；本票一律空） */
-  rootCauseAnalysis: null
+  /** 根因区块（工单 04 点亮：审批状态、分析概要、条目、提交/审批事实与处置事实；还没进入根因分析阶段为 null） */
+  rootCauseAnalysis: RootCauseSummary | null
+  /** 两个占位区块（随工单 05、06 逐张点亮；本票一律空） */
   actions: []
   verification: null
   timeline: IssueEventRow[]
@@ -550,7 +569,25 @@ export function getIssueDetail(db: Dbx, issueId: number): IssueDetail {
         }
       : null,
     confirmation: confirmationRow ? confirmationView(db, confirmationRow) : null,
-    rootCauseAnalysis: null,
+    // 根因区块（工单 04 点亮）：还没进入根因分析阶段（仍在待确认，或已撤销）没有内容——null；
+    // 进入后按 root-cause-service 的视图摘概要（办理入口在整改办理页，这里只读）
+    rootCauseAnalysis: row.status !== 'awaiting_confirmation' && row.ledgerStatus === 'registered'
+      ? (() => {
+          const view = getRootCauseView(db, row.id)
+          return {
+            rootApprovalStatus: view.rootApprovalStatus,
+            rootApprovalStatusLabel: view.rootApprovalStatusLabel,
+            analysis: view.analysis,
+            causes: view.causes,
+            submittedBy: view.submittedBy,
+            submittedAt: view.submittedAt,
+            approvedBy: view.approvedBy,
+            approvedAt: view.approvedAt,
+            approvalComment: view.approvalComment,
+            disposition: view.observationDisposition,
+          }
+        })()
+      : null,
     actions: [],
     verification: null,
     timeline: events,

@@ -58,6 +58,62 @@ export function extensionStatusLabel(status: string): string {
   return EXTENSION_STATUS_LABELS[status] ?? status
 }
 
+/** 根因整体审批状态（issue.root_approval_status 词表，M3（里程碑 3，整改闭环）工单 04——RCA-02：
+ *  填报（draft（草稿））→ 提交审批（submitted（待审批））→ 单位领导通过（approved（已批准））/
+ *  退回（returned（已退回），意见必填、可补充后重提）；批准后分析内容与条目锁定）的中文标签：
+ *  根因服务视图、台账详情根因区块与整改办理页共用 */
+export const ROOT_APPROVAL_STATUS_LABELS: Record<string, string> = {
+  draft: '草稿',
+  submitted: '待审批',
+  returned: '已退回',
+  approved: '已批准',
+}
+
+/** 根因整体审批状态的中文标签（词表外的编码照原样显示，不猜） */
+export function rootApprovalStatusLabel(status: string): string {
+  return ROOT_APPROVAL_STATUS_LABELS[status] ?? status
+}
+
+/** 根因审批状态的配色（根因区块的状态标签用；词表外的编码用 info（信息）不猜） */
+export const ROOT_APPROVAL_STATUS_TYPE: Record<string, 'success' | 'info' | 'warning' | 'danger' | 'primary'> = {
+  draft: 'info',
+  submitted: 'primary',
+  returned: 'danger',
+  approved: 'success',
+}
+
+/** 根因审批状态标签的配色（词表外的编码用 info（信息）——不猜） */
+export function rootApprovalStatusType(status: string): 'success' | 'info' | 'warning' | 'danger' | 'primary' {
+  return ROOT_APPROVAL_STATUS_TYPE[status] ?? 'info'
+}
+
+/** 根因分析方法（issue.root_analysis_json 的 method 词表，M3（里程碑 3，整改闭环）工单 04——RCA-01：
+ *  辅助方式与指引，人工判断为准，不做画板）的中文标签 */
+export const ROOT_CAUSE_METHOD_LABELS: Record<string, string> = {
+  five_why: '5Why（五问法）',
+  fishbone: '鱼骨图',
+  free: '自由分析',
+}
+
+/** 根因分析方法的中文标签（词表外的编码照原样显示，不猜） */
+export function rootCauseMethodLabel(method: string): string {
+  return ROOT_CAUSE_METHOD_LABELS[method] ?? method
+}
+
+/** 观察项处置路径（issue.observation_disposition 词表，M3（里程碑 3，整改闭环）工单 04——OBS-01、OBS-02、
+ *  确认记录第 2 节第 7 项：根因批准后三选一——no_action（不整改关闭）/voluntary_action（自愿整改）/
+ *  upgrade（升级为发现项））的中文标签：观察项处置视图、台账详情与整改办理页共用 */
+export const OBSERVATION_DISPOSITION_LABELS: Record<string, string> = {
+  no_action: '不整改关闭',
+  voluntary_action: '自愿整改',
+  upgrade: '升级为发现项',
+}
+
+/** 观察项处置路径的中文标签（词表外的编码照原样显示，不猜） */
+export function observationDispositionStatusLabel(disposition: string): string {
+  return OBSERVATION_DISPOSITION_LABELS[disposition] ?? disposition
+}
+
 /** 问题办理状态的中文标签（词表外的编码照原样显示，不猜） */
 export function issueStatusLabel(status: string): string {
   return ISSUE_STATUS_LABELS[status] ?? status

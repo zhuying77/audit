@@ -1,14 +1,20 @@
 <script setup lang="ts">
-// 整改办理页（M3（里程碑 3，整改闭环）工单 03）：问题列表＋期限区块（当前期限、初始期限、计算依据快照——
-// 对照快照里的工作日清单核对届满日）＋延期申请/审批动作与延期历史；根因/措施区块占位（随工单 04、05 点亮）。
-// 只读对全体登录用户开放（4.1 节管理层/查询人员行）；延期申请按钮按 rectify.execute、审批按钮按
-// rectify.approve 显示（服务端校验不依赖按钮显隐）。期限与延期口径的唯一全列处是规格「期限计算与延期
-// （工单 03）」节：确认单生效的同一事务落期限三列与快照、配置变化不静默重算历史、批准前不改当前期限、
-// 批准时核对旧值、延期单不编号。
+// 整改办理页（M3（里程碑 3，整改闭环）工单 03；工单 04 起根因区块点亮）：问题列表＋期限区块（当前期限、
+// 初始期限、计算依据快照——对照快照里的工作日清单核对届满日）＋延期申请/审批动作与延期历史＋根因分析
+// 区块（方法指引与文本字段——5Why（五问法）/鱼骨图/自由分析，不做画板、条目列表、提交/审批/退回）＋
+// 观察项处置入口（三路径对话框，理由必填——D4 决定人持 ledger.manage）；措施区块占位（随工单 05 点亮）。
+// 只读对全体登录用户开放（4.1 节管理层/查询人员行）；根因填报与提交按 rectify.execute、整体审批按
+// rectify.approve（D1）、观察项处置按 ledger.manage 显示（服务端校验不依赖按钮显隐）。根因与处置口径的
+// 唯一全列处是规格「根因分析与观察项处置（工单 04）」节：批准后分析内容与条目锁定（domain-002 第 4 条）、
+// 观察项三路径——no_action（不整改关闭）/voluntary_action（自愿整改）/upgrade（升级为发现项）。
 import type { IssueLedgerRow } from '~~/server/utils/issue-ledger-service'
 import type { DeadlineBasisSnapshot, DeadlineView } from '~~/server/utils/deadline-service'
 import type { ExtensionIssueView, ExtensionView } from '~~/server/utils/extension-service'
-import { issueCategoryLabel, issueStatusLabel, issueStatusType, ISSUE_STATUS_LABELS } from '~~/server/utils/issue-labels'
+import type { RootCauseView } from '~~/server/utils/root-cause-service'
+import {
+  issueCategoryLabel, issueStatusLabel, issueStatusType, ISSUE_STATUS_LABELS,
+  OBSERVATION_DISPOSITION_LABELS, rootApprovalStatusLabel, rootApprovalStatusType, rootCauseMethodLabel,
+} from '~~/server/utils/issue-labels'
 import { errorReason } from '~/utils/error-reason'
 import { useAuthStore } from '~/stores/auth'
 
@@ -19,6 +25,8 @@ const auth = useAuthStore()
 const canExecute = computed(() => auth.can('rectify.execute'))
 /** 延期审批（rectify.approve——单位领导，D1：被审计单位授权签认人员） */
 const canApprove = computed(() => auth.can('rectify.approve'))
+/** 观察项处置（ledger.manage——质量审计管理人员，D4） */
+const canDispose = computed(() => auth.can('ledger.manage'))
 
 // 办理状态标签的文字与配色都从服务端 issue-labels.ts 单一来源导入（配色原先与台账页各抄一份——R10 判断题①收拢）
 const statusLabel = (s: string) => issueStatusLabel(s)
@@ -52,11 +60,12 @@ async function loadIssues() {
 watch(() => ({ ...filterForm }), () => { void loadIssues() })
 onMounted(() => { void loadIssues() })
 
-// ---------- 办理抽屉：期限区块＋延期区块（工单 03 的两块；根因/措施占位随工单 04、05 点亮） ----------
+// ---------- 办理抽屉：期限区块＋延期区块＋根因区块（工单 04 点亮）＋措施占位 ----------
 
 const detailOpen = ref(false)
 const deadline = ref<DeadlineView | null>(null)
 const extensions = ref<ExtensionIssueView | null>(null)
+const rootCause = ref<RootCauseView | null>(null)
 const panelError = ref<string | null>(null)
 const panelLoading = ref(false)
 
@@ -70,21 +79,30 @@ const extensionBusy = ref<string | null>(null)
 
 const issueIdOfPanel = () => extensions.value?.issueId
 
+/** 抽屉三块数据的共用装载（期限、延期、根因——根因视图同时是观察项处置入口的状态来源） */
+async function fetchPanel(issueId: number) {
+  const [deadlineView, extensionView, rootView] = await Promise.all([
+    $fetch<DeadlineView>(`/api/issues/${issueId}/deadline`),
+    $fetch<ExtensionIssueView>(`/api/issues/${issueId}/extensions`),
+    $fetch<RootCauseView>(`/api/issues/${issueId}/root-analysis`),
+  ])
+  deadline.value = deadlineView
+  extensions.value = extensionView
+  rootCause.value = rootView
+  syncRootForm(rootView)
+}
+
 async function openPanel(row: IssueLedgerRow) {
   detailOpen.value = true
   deadline.value = null
   extensions.value = null
+  rootCause.value = null
   panelError.value = null
   extensionForm.requestedDueOn = null
   extensionForm.reason = ''
   panelLoading.value = true
   try {
-    const [deadlineView, extensionView] = await Promise.all([
-      $fetch<DeadlineView>(`/api/issues/${row.issueId}/deadline`),
-      $fetch<ExtensionIssueView>(`/api/issues/${row.issueId}/extensions`),
-    ])
-    deadline.value = deadlineView
-    extensions.value = extensionView
+    await fetchPanel(row.issueId)
   } catch (err) {
     panelError.value = errorReason(err, '办理信息加载失败')
   } finally {
@@ -92,16 +110,11 @@ async function openPanel(row: IssueLedgerRow) {
   }
 }
 
-/** 重载抽屉数据（各延期动作成功后刷新整块） */
+/** 重载抽屉数据（各动作成功后刷新整块） */
 async function reloadPanel() {
   const issueId = issueIdOfPanel()
   if (issueId === undefined) return
-  const [deadlineView, extensionView] = await Promise.all([
-    $fetch<DeadlineView>(`/api/issues/${issueId}/deadline`),
-    $fetch<ExtensionIssueView>(`/api/issues/${issueId}/extensions`),
-  ])
-  deadline.value = deadlineView
-  extensions.value = extensionView
+  await fetchPanel(issueId)
 }
 
 /** 延期动作的共用骨架：跑一个动作、成功提示＋重载、失败提示 */
@@ -177,6 +190,193 @@ async function rejectExtension(pending: ExtensionView) {
   )
 }
 
+// ---------- 根因区块（工单 04）：方法指引与文本字段、条目列表、提交/审批/退回；观察项处置入口 ----------
+
+/** 根因分析方法指引（RCA-01：辅助方式与指引——人工判断为准，不做画板） */
+const METHOD_GUIDES: Record<string, string> = {
+  five_why: '指引：沿「为什么」逐层追问（通常五层），从现象追到可纠正的系统性原因。',
+  fishbone: '指引：按人、机、料、法、环等维度分类列举候选原因，再逐项核证取舍。',
+  free: '指引：按实际情况叙述分析过程与结论（方法仅辅助，人工判断为准）。',
+}
+/** 根因侧动作标签（事件轨迹展示用；词表外照原样显示——不猜） */
+const ROOT_ACTION_LABELS: Record<string, string> = {
+  root_analysis_saved: '保存根因分析', root_submitted: '提交根因审批',
+  root_approved: '根因审批通过', root_returned: '根因退回',
+}
+const rootActionLabel = (a: string) => ROOT_ACTION_LABELS[a] ?? a
+
+/** 分析填报表单（条目按清单顺序保存——排序由服务端落 sortOrder，这里提供上移/下移） */
+const analysisForm = reactive({
+  method: 'five_why' as string,
+  process: '',
+  analyst: '',
+  evidenceNote: '',
+  causes: [] as { id: number | null; description: string; basis: string }[],
+})
+/** 根因动作的忙碌态 */
+const rootBusy = ref<string | null>(null)
+/** 观察项处置对话框（三路径；理由必填——no_action（不整改关闭）为不整改理由、upgrade（升级为发现项）为升级理由） */
+const disposeForm = reactive({
+  open: false,
+  decision: 'no_action' as keyof typeof OBSERVATION_DISPOSITION_LABELS,
+  reason: '',
+})
+
+/** 服务端视图回填表单（保存/提交/审批动作成功重载后，以库里最新内容为准） */
+function syncRootForm(view: RootCauseView) {
+  analysisForm.method = view.analysis?.method ?? 'five_why'
+  analysisForm.process = view.analysis?.process ?? ''
+  analysisForm.analyst = view.analysis?.analyst ?? ''
+  analysisForm.evidenceNote = view.analysis?.evidenceNote ?? ''
+  analysisForm.causes = view.causes.map((c) => ({ id: c.id, description: c.description, basis: c.basis ?? '' }))
+}
+
+function addCause() {
+  analysisForm.causes.push({ id: null, description: '', basis: '' })
+}
+function removeCause(index: number) {
+  analysisForm.causes.splice(index, 1)
+}
+function moveCause(index: number, dir: -1 | 1) {
+  const target = index + dir
+  if (target < 0 || target >= analysisForm.causes.length) return
+  const [row] = analysisForm.causes.splice(index, 1)
+  analysisForm.causes.splice(target, 0, row!)
+}
+
+/** 根因动作的共用骨架：跑一个动作、成功提示＋重载整块、失败提示 */
+async function runRootAction(key: string, run: () => Promise<unknown>, successText: string) {
+  rootBusy.value = key
+  try {
+    await run()
+    ElMessage.success(successText)
+    await reloadPanel()
+    await loadIssues() // 列表的办理状态列随审批/处置变化
+  } catch (err) {
+    ElMessage.error(errorReason(err, '操作失败，请稍后重试'))
+  } finally {
+    rootBusy.value = null
+  }
+}
+
+/** 保存根因分析（rectify.execute；仅 root_analysis（根因分析）阶段且 draft（草稿）/returned（已退回）——
+ *  submitted（待审批）与 approved（已批准）服务端拒改——批准后锁定） */
+function saveRootAnalysis() {
+  const issueId = issueIdOfPanel()
+  if (issueId === undefined) return
+  if (!analysisForm.process.trim() || !analysisForm.analyst.trim()) {
+    ElMessage.warning('分析过程与分析人员必填（方法与指引仅辅助，人工判断为准）')
+    return
+  }
+  if (analysisForm.causes.some((c) => !c.description.trim())) {
+    ElMessage.warning('每条根因条目的描述必填（一个问题可有多条根因；没有条目可先留空草稿）')
+    return
+  }
+  void runRootAction(
+    'save',
+    () => $fetch<unknown>(`/api/issues/${issueId}/root-analysis`, {
+      method: 'PUT',
+      body: {
+        method: analysisForm.method,
+        process: analysisForm.process.trim(),
+        analyst: analysisForm.analyst.trim(),
+        evidenceNote: analysisForm.evidenceNote.trim(),
+        causes: analysisForm.causes.map((c) => ({ ...(c.id !== null ? { id: c.id } : {}), description: c.description.trim(), basis: c.basis.trim() })),
+      },
+    }),
+    '根因分析已保存（旧内容留业务事件快照）',
+  )
+}
+
+/** 提交根因审批（rectify.execute；draft（草稿）/returned（已退回）可提交——退回补充后重提沿用同一内容） */
+function submitRootAnalysis() {
+  const issueId = issueIdOfPanel()
+  if (issueId === undefined) return
+  if (!analysisForm.process.trim() || !analysisForm.analyst.trim() || analysisForm.causes.length === 0) {
+    ElMessage.warning('先保存分析内容并至少录入一条根因条目，再提交审批（送审后至办结前不可编辑）')
+    return
+  }
+  void runRootAction(
+    'submit',
+    () => $fetch<unknown>(`/api/issues/${issueId}/root-analysis/submit`, { method: 'POST' }),
+    '已提交根因审批（待单位领导通过或退回；提交后至办结前分析内容与条目锁定）',
+  )
+}
+
+/** 通过根因审批（rectify.approve——D1 单位领导；批准后锁定，问题转措施计划阶段） */
+async function approveRootAnalysis() {
+  const issueId = issueIdOfPanel()
+  if (issueId === undefined) return
+  let comment = ''
+  try {
+    const boxed = await ElMessageBox.prompt(
+      '通过后根因分析内容与条目锁定（批准后不得增删改），问题转入措施计划阶段。审批意见可空。', '通过根因审批确认',
+      { type: 'warning', confirmButtonText: '通过', cancelButtonText: '取消', inputPlaceholder: '审批意见（可空）' },
+    )
+    comment = String(boxed.value ?? '').trim()
+  } catch {
+    return
+  }
+  void runRootAction(
+    'approve',
+    () => $fetch<unknown>(`/api/issues/${issueId}/root-analysis/approve`, { method: 'POST', body: comment ? { comment } : {} }),
+    '根因审批已通过（批准后锁定；问题转措施计划阶段）',
+  )
+}
+
+/** 退回根因（rectify.approve；意见必填——退回后整改责任人可补充重提） */
+async function returnRootAnalysis() {
+  const issueId = issueIdOfPanel()
+  if (issueId === undefined) return
+  let comment: string
+  try {
+    const boxed = await ElMessageBox.prompt('退回意见必填（落审批意见列并留业务事件；整改责任人可补充后重提）。', '退回根因',
+      { type: 'warning', confirmButtonText: '退回', cancelButtonText: '取消', inputPlaceholder: '退回意见（必填）', inputValidator: (v: string) => (v && v.trim() ? true : '退回意见必填') },
+    )
+    comment = String(boxed.value ?? '').trim()
+  } catch {
+    return
+  }
+  void runRootAction(
+    'return',
+    () => $fetch<unknown>(`/api/issues/${issueId}/root-analysis/return`, { method: 'POST', body: { comment } }),
+    '已退回根因（整改责任人可补充后重提；历次提交与意见留业务事件）',
+  )
+}
+
+/** 打开观察项处置对话框（三路径；入口仅 root_analysis 已批准的观察项显示——决定人须 ledger.manage（D4）） */
+function openDisposeDialog() {
+  disposeForm.open = true
+  disposeForm.decision = 'no_action'
+  disposeForm.reason = ''
+}
+
+/** 提交观察项处置（ledger.manage——D4；no_action（不整改关闭）同一事务关闭归档；决定记录后不提供反改） */
+function confirmDispose() {
+  const issueId = issueIdOfPanel()
+  if (issueId === undefined) return
+  if (!disposeForm.reason.trim()) {
+    ElMessage.warning('处置理由必填（不整改关闭填不整改理由、升级为发现项填升级理由）')
+    return
+  }
+  const decision = disposeForm.decision
+  void runRootAction(
+    'dispose',
+    async () => {
+      await $fetch<unknown>(`/api/issues/${issueId}/observation-disposition`, {
+        method: 'POST',
+        body: { decision, reason: disposeForm.reason.trim() },
+      })
+      disposeForm.open = false
+    },
+    decision === 'no_action'
+      ? '已处置：不整改关闭（同一事务关闭归档——保留期＝归档日加三个日历年，到期不自动删除）'
+      : decision === 'upgrade'
+        ? '已处置：升级为发现项（编号与问题身份不变、升级理由留痕；升级后走完整闭环）'
+        : '已处置：自愿整改（决定已记录；转入措施执行——与发现项同流程）',
+  )
+}
+
 // ---------- 期限区块的展示辅助 ----------
 
 /** 已延期过（当前期限晚于初始期限——延期批准的痕迹；初始期限不改写） */
@@ -196,7 +396,7 @@ const canRequest = computed(() => {
   <div class="rectify-page">
     <h2>整改办理</h2>
     <el-alert type="info" :closable="false" class="head-note"
-      title="期限在确认单生效的同一事务按工作日历计算（初始期限此后不改写；日历或规则变化不静默重算历史）。延期由整改责任人申请、单位领导逐次审批：批准前当前期限不变，批准后旧值与新值都留在延期历史（延期不删除历史逾期事实）。根因填报与措施执行随后续工单点亮。" />
+      title="期限在确认单生效的同一事务按工作日历计算（初始期限此后不改写；日历或规则变化不静默重算历史）。延期由整改责任人申请、单位领导逐次审批：批准前当前期限不变，批准后旧值与新值都留在延期历史（延期不删除历史逾期事实）。根因分析在确认生效后填报、单位领导整体审批（批准后锁定）；观察项在根因批准后由质量审计管理人员三选一处置（不整改关闭／自愿整改／升级为发现项）。措施与执行随后续工单点亮。" />
 
     <!-- 紧凑筛选条（办理相关的两项） -->
     <div class="filter-bar">
@@ -346,11 +546,130 @@ const canRequest = computed(() => {
           <p v-else class="muted">还没有延期记录<template v-if="extensions.dueOn !== null">（无次数与时长硬上限，需要时按上方入口申请）</template>。</p>
         </div>
 
-        <!-- 根因/措施占位（随工单 04、05 点亮） -->
+        <!-- 根因区块（工单 04）：填报（方法指引与文本字段——不做画板）、条目列表、提交/审批/退回动作＋观察项处置入口 -->
         <div class="block">
-          <h4>根因 / 措施（占位）</h4>
+          <h4>根因分析</h4>
+          <template v-if="rootCause">
+            <div class="detail-head">
+              <el-tag size="small" :type="rootApprovalStatusType(rootCause.rootApprovalStatus)">
+                整体审批：{{ rootApprovalStatusLabel(rootCause.rootApprovalStatus) }}
+              </el-tag>
+              <span v-if="rootCause.submittedAt" class="muted">
+                提交 {{ rootCause.submittedAt }}（{{ rootCause.submittedBy?.name ?? rootCause.submittedBy?.id ?? '—' }}）
+              </span>
+              <span v-if="rootCause.approvedAt" class="muted">
+                批准 {{ rootCause.approvedAt }}（{{ rootCause.approvedBy?.name ?? rootCause.approvedBy?.id ?? '—' }}）
+              </span>
+              <el-tag v-if="rootCause.categoryUpgraded" type="warning" size="small">由观察项升级（编号不变）</el-tag>
+            </div>
+            <p v-if="rootCause.approvalComment" class="muted">最近退回意见：{{ rootCause.approvalComment }}</p>
+
+            <!-- 观察项处置：已处置展示决定事实（不提供反改）；未处置且状态达标给出入口（决定人 ledger.manage——D4） -->
+            <div v-if="rootCause.observationDisposition" class="subform">
+              <p class="form-title">
+                观察项处置：{{ rootCause.observationDisposition.dispositionLabel }}
+                <el-tag size="small" :type="rootCause.observationDisposition.disposition === 'no_action' ? 'success' : 'warning'">
+                  {{ rootCause.observationDisposition.disposition === 'no_action' ? '已关闭归档' : '决定已记录' }}
+                </el-tag>
+              </p>
+              <p>理由：{{ rootCause.observationDisposition.reason }}</p>
+              <p class="muted">
+                决定人：{{ rootCause.observationDisposition.by?.name ?? rootCause.observationDisposition.by?.id ?? '—' }}
+                · 时间：{{ rootCause.observationDisposition.at ?? '—' }}；决定记录后不提供反改（重开属后续受控流程——ARCH-04）。
+              </p>
+            </div>
+            <div v-else-if="rootCause.can.disposeObservation" class="subform">
+              <p class="form-title">观察项处置（根因已批准——三选一，理由必填）</p>
+              <div v-if="canDispose" class="form-row">
+                <el-button size="small" type="primary" :loading="rootBusy === 'dispose'" @click="openDisposeDialog">处置这条观察项…</el-button>
+                <span class="muted">no_action（不整改关闭，理由必填，直接关闭归档）／voluntary_action（自愿整改，与发现项同流程）／upgrade（升级为发现项，编号不变、理由必填）。</span>
+              </div>
+              <p v-else class="muted">观察项处置由质量审计管理人员办理（需台账管理权限 ledger.manage）。</p>
+            </div>
+
+            <!-- 分析填报（rectify.execute 可编辑窗口内；锁定后只读展示） -->
+            <div v-if="rootCause.can.edit" class="subform">
+              <p class="form-title">分析填报（方法指引与文本字段——方法仅辅助，人工判断为准，不做画板）</p>
+              <div class="form-row">
+                <span class="muted">分析方法</span>
+                <el-select v-model="analysisForm.method" style="width: 200px">
+                  <el-option label="5Why（五问法）" value="five_why" />
+                  <el-option label="鱼骨图" value="fishbone" />
+                  <el-option label="自由分析" value="free" />
+                </el-select>
+                <span class="muted">{{ METHOD_GUIDES[analysisForm.method] ?? '' }}</span>
+              </div>
+              <p class="muted">{{ rootCauseMethodLabel(analysisForm.method) }}——辅助方式与指引，人工判断为准。</p>
+              <div class="form-row">
+                <el-input v-model="analysisForm.analyst" placeholder="分析人员（必填，可填实际参与分析的人员）" style="width: 240px" />
+                <el-input v-model="analysisForm.evidenceNote" placeholder="证据依据说明（可空：引用的记录、数据与访谈线索）" style="width: 320px" />
+              </div>
+              <el-input v-model="analysisForm.process" type="textarea" :rows="4" class="reason-input"
+                placeholder="分析过程（必填：5Why（五问法）逐问、鱼骨图分类要点或自由叙述都记在这里）" />
+              <p class="form-title" style="margin-top: 8px">根因条目（一个问题多条——domain-001 第 4 条；顺序即保存后的排序）</p>
+              <div v-for="(cause, index) in analysisForm.causes" :key="`${cause.id ?? 'new'}-${index}`" class="form-row cause-row">
+                <span class="muted">{{ index + 1 }}.</span>
+                <el-input v-model="cause.description" placeholder="根因描述（必填）" style="width: 320px" />
+                <el-input v-model="cause.basis" placeholder="依据（可空）" style="width: 220px" />
+                <el-button link size="small" :disabled="index === 0" @click="moveCause(index, -1)">上移</el-button>
+                <el-button link size="small" :disabled="index === analysisForm.causes.length - 1" @click="moveCause(index, 1)">下移</el-button>
+                <el-button link type="danger" size="small" @click="removeCause(index)">删除</el-button>
+              </div>
+              <div class="form-row">
+                <el-button size="small" @click="addCause">加一条根因</el-button>
+                <el-button size="small" type="primary" :loading="rootBusy === 'save'" @click="saveRootAnalysis">保存分析</el-button>
+                <el-button size="small" type="success" :loading="rootBusy === 'submit'" @click="submitRootAnalysis">提交审批</el-button>
+                <span class="muted">提交后至审批办结前不可编辑；保存与提交需整改办理权限（rectify.execute）。</span>
+              </div>
+            </div>
+            <div v-else class="subform">
+              <template v-if="rootCause.analysis">
+                <p class="form-title">分析方法：{{ rootCauseMethodLabel(rootCause.analysis.method) }} · 分析人员：{{ rootCause.analysis.analyst || '—' }}</p>
+                <p class="fact-text">{{ rootCause.analysis.process || '—' }}</p>
+                <p v-if="rootCause.analysis.evidenceNote" class="muted">证据依据说明：{{ rootCause.analysis.evidenceNote }}</p>
+              </template>
+              <p v-else class="muted">
+                <template v-if="rootCause.status === 'awaiting_confirmation'">确认单生效后进入根因分析阶段（当前还在待确认）。</template>
+                <template v-else-if="rootCause.rootApprovalStatus === 'submitted'">根因已提交审批（提交后至审批办结前不可编辑）——等单位领导通过或退回。</template>
+                <template v-else>还没有根因分析内容。</template>
+              </p>
+              <el-table v-if="rootCause.causes.length" :data="rootCause.causes" border size="small" class="history-table">
+                <el-table-column label="#" width="46">
+                  <template #default="{ $index }">{{ $index + 1 }}</template>
+                </el-table-column>
+                <el-table-column label="根因描述" min-width="200">
+                  <template #default="{ row }">{{ (row as RootCauseView['causes'][number]).description }}</template>
+                </el-table-column>
+                <el-table-column label="依据" min-width="140">
+                  <template #default="{ row }">{{ (row as RootCauseView['causes'][number]).basis ?? '—' }}</template>
+                </el-table-column>
+              </el-table>
+            </div>
+
+            <!-- 审批动作（rectify.approve——D1 单位领导；仅 submitted（待审批）显示） -->
+            <div v-if="rootCause.can.approve && canApprove" class="form-row">
+              <el-button size="small" type="success" :loading="rootBusy === 'approve'" @click="approveRootAnalysis">通过</el-button>
+              <el-button size="small" type="danger" :loading="rootBusy === 'return'" @click="returnRootAnalysis">退回（意见必填）</el-button>
+              <span class="muted">通过＝批准后锁定（分析内容与条目不得增删改）且问题转措施计划阶段；退回＝可补充后重提。</span>
+            </div>
+            <p v-else-if="rootCause.can.approve" class="muted">等待单位领导审批（须持根因整体审批权限 rectify.approve——D1）。</p>
+
+            <!-- 根因事件轨迹（保存/提交/通过/退回——历次提交与意见留业务事件） -->
+            <el-timeline v-if="rootCause.events.length" class="root-timeline">
+              <el-timeline-item v-for="e in rootCause.events" :key="e.id" :timestamp="`${e.occurredAt} · ${e.actorName || '—'}`"
+                :type="e.state === 'pending' ? 'warning' : undefined">
+                <b>{{ rootActionLabel(e.action) }}</b>
+                <span v-if="e.comment" class="muted">（{{ e.comment }}）</span>
+              </el-timeline-item>
+            </el-timeline>
+          </template>
+          <p v-else class="muted">根因分析信息加载失败或问题不存在。</p>
+        </div>
+
+        <!-- 措施占位（随工单 05 点亮） -->
+        <div class="block">
+          <h4>措施 / 执行（占位）</h4>
           <el-space wrap>
-            <el-tag type="info">根因分析与观察项处置：随工单 04 点亮</el-tag>
             <el-tag type="info">措施与执行：随工单 05 点亮</el-tag>
           </el-space>
         </div>
@@ -386,4 +705,7 @@ const canRequest = computed(() => {
 .reason-input { margin-top: 6px; }
 .pending-box { border-color: var(--el-color-warning-light-5); }
 .history-table { margin-top: 8px; }
+.cause-row { flex-wrap: nowrap; }
+.root-timeline { margin-top: 10px; padding-left: 4px; }
+.root-timeline :deep(.el-timeline-item__timestamp) { font-size: 12px; }
 </style>

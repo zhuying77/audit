@@ -1,5 +1,5 @@
-// 冒烟前置数据脚本（M3（里程碑 3，整改闭环）工单 01「不符合项台账」、工单 02「现场问题确认单」与
-// 工单 03「期限计算与延期」无头冒烟专用；不进测试基线）：
+// 冒烟前置数据脚本（M3（里程碑 3，整改闭环）工单 01「不符合项台账」、工单 02「现场问题确认单」、
+// 工单 03「期限计算与延期」与工单 04「根因分析与观察项处置」无头冒烟专用；不进测试基线）：
 // 向专属隔离库写入「发布分册→标准检查单→批次审批发布→任务/成员/负责人→下发→填写→提交入账」的链条数据，
 // 产出两条已入账问题（第一条的源评估结论已翻转——台账差异标记用；第二条保持待确认——受控撤销用）。
 // 工单 02 起加参数 --with-confirmation：再产出第三条已入账问题，并把它的确认单在脚本里走到签认生效
@@ -7,11 +7,16 @@
 // 生效事务同刻落期限三列与计算依据快照——工单 03 已接入），供台账页「确认单」区块与状态翻转展示用。
 // 工单 03 起加参数 --with-extension（隐含 --with-confirmation）：对第三条问题再走一次「申请延期→单位领导批准」，
 // 产出带期限与一次已批准延期的问题，供整改办理页的期限区块（对照快照工作日清单核对届满日）与延期历史展示用。
-// 运行：npx tsx tools/smoke-m3-prep.ts [--with-confirmation] [--with-extension]（连库经 DATABASE_URL 显式指向专属库
-// data/test-m3-smoke.db；存档目录同查 UPLOAD_DIR——两个环境变量都显式指向 data/test- 前缀，写法照 tools/smoke-m2-prep.ts）
+// 工单 04 起加参数 --with-root-cause（隐含 --with-confirmation）：计划条目追加 ORG 2.2（两个 RP（建议措施）项），
+// 第三条（发现项）走「保存根因分析→提交审批→单位领导批准」（根因已批准的发现项——整改办理页根因区块展示用）；
+// 另产出两条观察项问题（第四、五条）各走完确认单生效与根因批准，供观察项处置探针（voluntary_action 与
+// no_action 两路——处置动作本身留给冒烟探针经接口打）。
+// 运行：npx tsx tools/smoke-m3-prep.ts [--with-confirmation] [--with-extension] [--with-root-cause]
+//（连库经 DATABASE_URL 显式指向专属库 data/test-m3-smoke.db；存档目录同查 UPLOAD_DIR——两个环境变量都显式
+// 指向 data/test- 前缀，写法照 tools/smoke-m2-prep.ts）
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { asc, eq } from 'drizzle-orm'
+import { asc, eq, inArray } from 'drizzle-orm'
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator'
 import { useDb } from '../server/db'
 import { seed } from '../server/db/seed'
@@ -31,8 +36,12 @@ import {
   uploadConfirmationAttachment,
 } from '../server/utils/confirmation-service'
 import { approve, request } from '../server/utils/extension-service'
+import {
+  approve as approveRootCause, saveAnalysis, submit as submitRootCause,
+} from '../server/utils/root-cause-service'
 
-const WITH_CONFIRMATION = process.argv.includes('--with-confirmation') || process.argv.includes('--with-extension')
+const WITH_ROOT_CAUSE = process.argv.includes('--with-root-cause')
+const WITH_CONFIRMATION = process.argv.includes('--with-confirmation') || process.argv.includes('--with-extension') || WITH_ROOT_CAUSE
 
 const dbUrl = process.env.DATABASE_URL
 if (!dbUrl || !dbUrl.startsWith('data/test-')) {
@@ -82,7 +91,9 @@ async function main() {
     if (!row) throw new Error(`检查单 ${code} 不存在`)
     return row.id
   }
-  setPlanChecklists(db, ACTOR, e1, [{ checklistId: checklistIdOf('ORG 1.1') }], NOW)
+  setPlanChecklists(db, ACTOR, e1, WITH_ROOT_CAUSE
+    ? [{ checklistId: checklistIdOf('ORG 1.1') }, { checklistId: checklistIdOf('ORG 2.2') }] // 2.2＝两个 S（强制标准）＋两个 RP（建议措施）项——RP（建议措施）项入账即观察项
+    : [{ checklistId: checklistIdOf('ORG 1.1') }], NOW)
   submitBatch(db, ACTOR, batchId, NOW)
   reviewBatch(db, ACTOR, batchId, { decision: 'approve' }, NOW)
   publishPlanBatch(db, ACTOR, batchId, NOW)
@@ -91,39 +102,47 @@ async function main() {
   setMembers(db, ACTOR, taskId, [SHI.id], NOW)
   const rows = db.select({ id: planChecklist.id }).from(planChecklist)
     .where(eq(planChecklist.planEntryId, e1)).orderBy(asc(planChecklist.id)).all()
-  updateSchedule(db, ACTOR, taskId, { leaderId: SHI.id, dates: { [String(rows[0]!.id)]: '2027-11-20' } }, NOW)
-  assignOwner(db, ACTOR, taskId, rows[0]!.id, SHI.id, NOW)
-  const outcome = dispatch(db, ACTOR, taskId, [rows[0]!.id], NOW)
-  const [execution] = db.select().from(checklistExecution).where(eq(checklistExecution.planChecklistId, rows[0]!.id)).limit(1).all()
-  if (!execution) throw new Error('没有实例')
+  const scheduleDates: Record<string, string> = {}
+  for (const row of rows) scheduleDates[String(row.id)] = '2027-11-20'
+  updateSchedule(db, ACTOR, taskId, { leaderId: SHI.id, dates: scheduleDates }, NOW)
+  for (const row of rows) assignOwner(db, ACTOR, taskId, row.id, SHI.id, NOW)
+  const outcome = dispatch(db, ACTOR, taskId, rows.map((r) => r.id), NOW)
 
-  // 填写：前两或三个检查项定为不符合（草稿资料齐全），其余符合——提交后入账对应数量的问题
+  // 填写并提交：第一张检查单（ORG（组织）1.1）前两或三个检查项定为不符合（草稿资料齐全），其余符合；
+  // 第二张检查单（ORG（组织）2.2——仅 --with-root-cause 时在计划里）按来源性质定问题（RP（建议措施）项＝观察项）
   const problemCount = WITH_CONFIRMATION ? 3 : 2
-  const items = db.select().from(assessment).where(eq(assessment.executionId, execution.id)).orderBy(asc(assessment.sortOrder)).all()
-  for (const [index, item] of items.entries()) {
-    const isProblem = index < problemCount
-    saveAssessment(db, SHI, execution.id, item.itemKey, {
-      updatedRevision: item.updatedRevision,
-      checklistVersionId: execution.checklistVersionId,
-      conclusion: isProblem ? 'documented_only' : 'documented_implemented',
-      assessedOn: '2027-11-20',
-      ...(isProblem
-        ? { draftIssue: { fact: `冒烟用不符合事实（第 ${index + 1} 项）：手册已更新但现场作业指导书未同步。`, severity: index === 0 ? 2 : 4, likelihood: index === 0 ? 3 : 5, departmentId: orgRow.id, responsiblePersonId: SHI.id } }
-        : {}),
-    }, NOW)
+  const registeredNumbers: string[] = []
+  for (const [rowIndex, row] of rows.entries()) {
+    const [execution] = db.select().from(checklistExecution).where(eq(checklistExecution.planChecklistId, row.id)).limit(1).all()
+    if (!execution) throw new Error('没有实例')
+    const items = db.select().from(assessment).where(eq(assessment.executionId, execution.id)).orderBy(asc(assessment.sortOrder)).all()
+    for (const [index, item] of items.entries()) {
+      const isProblem = rowIndex === 0 ? index < problemCount : isRpItem(item)
+      saveAssessment(db, SHI, execution.id, item.itemKey, {
+        updatedRevision: item.updatedRevision,
+        checklistVersionId: execution.checklistVersionId,
+        conclusion: isProblem ? 'documented_only' : 'documented_implemented',
+        assessedOn: '2027-11-20',
+        ...(isProblem
+          ? { draftIssue: { fact: `冒烟用不符合事实（第 ${index + 1} 项）：手册已更新但现场作业指导书未同步。`, severity: index === 0 ? 2 : 4, likelihood: index === 0 ? 3 : 5, departmentId: orgRow.id, responsiblePersonId: SHI.id } }
+          : {}),
+      }, NOW)
+    }
+    const submitted = submit(db, SHI, execution.id, NOW)
+    const expected = rowIndex === 0 ? problemCount : 2
+    if (submitted.registeredIssues.length !== expected) throw new Error(`入账问题数不对：${submitted.registeredIssues.length}（期望 ${expected}）`)
+    registeredNumbers.push(...submitted.registeredIssues.map((r) => r.number))
   }
-  const submitted = submit(db, SHI, execution.id, NOW)
-  if (submitted.registeredIssues.length !== problemCount) throw new Error(`入账问题数不对：${submitted.registeredIssues.length}`)
 
   // 第一条的源评估结论翻转为符合（直改评估行构造 M2（里程碑 2，计划与执行）D21 场景）——台账差异标记用
-  const first = db.select().from(issue).where(eq(issue.number, submitted.registeredIssues[0]!.number)).limit(1).all()[0]!
+  const first = db.select().from(issue).where(eq(issue.number, registeredNumbers[0]!)).limit(1).all()[0]!
   db.update(assessment).set({ conclusion: 'documented_implemented' }).where(eq(assessment.id, first.assessmentId)).run()
 
   // --with-confirmation：第三条的确认单在脚本里走到签认生效（工单 02 冒烟——台账页「确认单」区块与状态翻转展示用）。
   // 生效事务同刻落期限三列（工单 03 真实现）：生效日＝中国时区 2026-11-26（周四）→ 起算 11-27（周五）、
   // 手工重算工作日 27、30、12-01..04、12-07..10——届满 2026-12-10（11/12 月无例外日，纯周末规则）
   if (WITH_CONFIRMATION) {
-    const third = db.select().from(issue).where(eq(issue.number, submitted.registeredIssues[2]!.number)).limit(1).all()[0]!
+    const third = db.select().from(issue).where(eq(issue.number, registeredNumbers[2]!)).limit(1).all()[0]!
     const created = createConfirmation(db, ACTOR, third.id, NOW)
     updateContent(db, ACTOR, third.id, { fact: '冒烟第三项（补充后）：手册与作业指导书均已更新，残留一处签署缺失。' }, NOW)
     uploadConfirmationAttachment(db, ACTOR, third.id, {
@@ -151,11 +170,74 @@ async function main() {
         throw new Error(`延期批准后期限不对：dueOn=${extended!.dueOn} originalDueOn=${extended!.originalDueOn}`)
       console.log(`  延期链用（当前期限 2026-12-31、初始期限 2026-12-10、延期历史 1 条已批准）：${third.number}`)
     }
+
+      // --with-root-cause（工单 04 冒烟）：第三条（发现项）走「保存根因分析→提交审批→单位领导批准」——
+      // 根因已批准的发现项（整改办理页根因区块展示用）；第四、五条（观察项）各走完确认单生效——
+      // 第四条根因留在草稿（全链「保存→提交→退回→重提→批准」由冒烟探针经接口打）、第五条根因走批到
+      // approved（no_action 处置探针直接用）——处置动作本身都留给冒烟探针经接口打
+      if (WITH_ROOT_CAUSE) {
+        saveAnalysis(db, ACTOR, third.id, {
+          method: 'five_why',
+          process: '冒烟根因：为什么未同步→发布无现场核对→发布清单缺检查点→流程设计缺陷。',
+          analyst: '史国向',
+          evidenceNote: '冒烟依据附件与发布记录。',
+          causes: [
+            { description: '手册发布流程缺少现场核对环节（冒烟）', basis: '发布清单' },
+            { description: '作业指导书版本管理责任不明确（冒烟）', basis: '访谈记录' },
+          ],
+        }, NOW)
+        submitRootCause(db, ACTOR, third.id, NOW)
+        approveRootCause(db, ACTOR, third.id, { comment: '冒烟批准：根因分析到位。' }, NOW)
+        const [approvedIssue] = db.select().from(issue).where(eq(issue.id, third.id)).limit(1).all()
+        if (approvedIssue!.rootApprovalStatus !== 'approved' || approvedIssue!.status !== 'action_planning')
+          throw new Error(`根因批准后状态不对：rootApprovalStatus=${approvedIssue!.rootApprovalStatus} status=${approvedIssue!.status}`)
+        console.log(`  根因已批准的发现项（措施计划阶段）：${third.number}`)
+
+        const observationRows = db.select().from(issue).where(inArray(issue.number, registeredNumbers)).all()
+          .filter((r) => r.category === 'observation').sort((a, b) => a.number.localeCompare(b.number))
+        if (observationRows.length !== 2) throw new Error(`观察项数量不对：${observationRows.length}（期望 2）`)
+        for (const [index, obs] of observationRows.entries()) {
+          createConfirmation(db, ACTOR, obs.id, NOW)
+          submitConfirmation(db, ACTOR, obs.id, NOW)
+          checkConfirmation(db, ACTOR, obs.id, { decision: 'pass' }, NOW)
+          signConfirmation(db, ACTOR, obs.id, {}, NOW)
+          if (index === 1) {
+            saveAnalysis(db, ACTOR, obs.id, {
+              method: 'free',
+              process: '冒烟根因（观察项 2）：现状核对项已满足要求，分析记录备查。',
+              analyst: '史国向',
+              evidenceNote: '',
+              causes: [{ description: '冒烟观察项根因（第 2 条）', basis: '' }],
+            }, NOW)
+            submitRootCause(db, ACTOR, obs.id, NOW)
+            approveRootCause(db, ACTOR, obs.id, {}, NOW)
+            const [obsAfter] = db.select().from(issue).where(eq(issue.id, obs.id)).limit(1).all()
+            if (obsAfter!.rootApprovalStatus !== 'approved' || obsAfter!.status !== 'action_planning')
+              throw new Error(`观察项根因批准后状态不对：${obsAfter!.number}`)
+            console.log(`  观察项 no_action 处置探针用（根因已批准）：${obs.number}`)
+          } else {
+            const [obsDraft] = db.select().from(issue).where(eq(issue.id, obs.id)).limit(1).all()
+            if (obsDraft!.rootApprovalStatus !== 'draft' || obsDraft!.status !== 'root_analysis')
+              throw new Error(`观察项草稿态不对：${obsDraft!.number}`)
+            console.log(`  观察项全链探针用（根因草稿——探针经接口走保存→提交→退回→重提→批准＋voluntary_action 处置）：${obs.number}`)
+          }
+        }
+      }
   }
   const [entry] = db.select({ code: auditPlanEntry.code }).from(auditPlanEntry).where(eq(auditPlanEntry.id, e1)).limit(1).all()
-  console.log(`冒烟前置数据就绪：下发 ${outcome.dispatchedCount} 张（任务 ${taskId}、条目 ${entry?.code}）；入账问题 ${submitted.registeredIssues.length} 条——`)
-  console.log(`  差异标记用（源评估已翻转）：${submitted.registeredIssues[0]!.number}`)
-  console.log(`  受控撤销用（待确认）：${submitted.registeredIssues[1]!.number}`)
+  console.log(`冒烟前置数据就绪：下发 ${outcome.dispatchedCount} 张（任务 ${taskId}、条目 ${entry?.code}）；入账问题 ${registeredNumbers.length} 条——`)
+  console.log(`  差异标记用（源评估已翻转）：${registeredNumbers[0]}`)
+  console.log(`  受控撤销用（待确认）：${registeredNumbers[1]}`)
+}
+
+/** 来源快照的宽松解析（读 nature（来源性质）判 RP（建议措施）——观察项类别由此而来） */
+function isRpItem(item: typeof assessment.$inferSelect): boolean {
+  try {
+    const parsed = JSON.parse(item.sourceSnapshotJson ?? '{}') as { nature?: string | null }
+    return parsed.nature === 'RP'
+  } catch {
+    return false
+  }
 }
 
 main().then(() => process.exit(0)).catch((error) => {

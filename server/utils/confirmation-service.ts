@@ -211,8 +211,10 @@ function rootOrgOf(db: Dbx, orgId: number): number | null {
   return null
 }
 
-/** 两个组织是否同一棵树（同一树根即同树——演示种子全公司一棵树；多树见于按分公司分建的场合） */
-function sameTree(db: Dbx, a: number | null, b: number | null): boolean {
+/** 两个组织是否同一棵树（同一树根即同树——演示种子全公司一棵树；多树见于按分公司分建的场合）。
+ *  M3（里程碑 3，整改闭环）工单 04 起导出：根因提交的 pending（待办）落点也要「按流程权限＋同问题
+ *  责任单位树筛第一人」（票面口径——沿用确认单先例），树判定收在这一份，不另抄 */
+export function sameTree(db: Dbx, a: number | null, b: number | null): boolean {
   if (a === null || b === null) return false
   const rootA = rootOrgOf(db, a)
   const rootB = rootOrgOf(db, b)
@@ -770,8 +772,8 @@ export function submitConfirmation(db: Dbx, actor: PlanActor, issueId: number, n
   })
 }
 
-/** 用户的组织标识 */
-function orgOfUser(db: Dbx, userId: number): number | null {
+/** 用户的组织标识（工单 04 起导出：根因提交的待办落点筛同树候选人用，与 sameTree 一份） */
+export function orgOfUser(db: Dbx, userId: number): number | null {
   const [row] = db.select({ organizationId: appUser.organizationId }).from(appUser).where(eq(appUser.id, userId)).limit(1).all()
   return row?.organizationId ?? null
 }
