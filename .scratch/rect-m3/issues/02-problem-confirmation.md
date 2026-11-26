@@ -9,7 +9,11 @@
 Spec: `.scratch/rect-m3/spec.md`（「现场问题确认单（工单 02）」节、「办理状态映射」表、「权限与菜单」、「操作日志」、「数据约定（跨工单）」、必列义务②⑥⑦⑨⑩⑪、待用户裁定 D2、D3；每张票的共同约定在 Further Notes）
 
 Category: enhancement
-Status: ready-for-agent
+Status: done
+
+## 关票记录（2026-11-27）
+
+实施 606b5f5（实施子代理；窗口四步前三步记录见工单 Comments 与 state.md 日志 2026-11-27 02:0x）→ R07 有条件通过（四条必改——取舍①失实陈述更正、六处缩写补注、EXT_OF_MEDIA_TYPE 复抄改调单一来源反查、非同树拒绝抽共用辅助；报告 `reviews/R07-review.md`）→ 处置 499d5ea → R08 有条件通过（规范轴唯一遗留：工单 82 行裸 CF（现场问题确认单）同段漏网；报告 `reviews/R08-review.md`）→ 处置 0711392（按「点到一处全量扫同类」教训两处一起改净）→ R09 两轴通过（微确认轮，报告 `reviews/R09-review.md`）——按 process-001（v0.4 分级计数）达成高风险两轮，关票。关票口径：typecheck（类型检查）退出码 0、29 个文件 643 项全过（基线 603→643）、真实库一族文件与真实存档全程未触碰。留档（不阻塞后续票）：快照鉴权在配置体系演进时须跟随快照节点权限（延后账本提示）；重提不递增内容版本、内容修订才递增（追认，合设计 7.2 本意）；signing 态从严冻结（取舍①按更正后口径登记延后账本）；上传结构与 parseSourceSnapshot（来源快照解析）收拢排里程碑末专项清理。
 
 - [ ] 一对一与编号（义务②⑨）：`problem_confirmation.issue_id` 唯一，每问题一份（domain-001 第 3 条）；重复建单被唯一索引兜底、服务层给可读原因；编号在创建时按 CF（现场问题确认单）种类码分配——规则以规格「数据约定（跨工单）」编号条为准（唯一全列处，票面不复述）（证据：服务层测试——重复建单被拒且原因可读）
 - [ ] 流程与状态（CONFIRM-02、确认记录第 2 节第 5 项）：编制（`draft`）→ 提交核对（`checking`）→ 接口人核对：通过转 `signing`、退回转 `returned`（意见必填）→ 单位领导签认：生效 `effective`（`signed_by`/`signed_at`/`effective_at`/`signer_snapshot_json` 齐写，`ck_confirmation_effective_complete` 兜底）；`returned` 后修改重提沿用同一单（状态回 `checking`），不另加审计组长审批节点（证据：服务层测试——含退回重提的全路径，每个非法流转一个被拒用例）
