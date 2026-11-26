@@ -25,7 +25,7 @@
 // 不触碰真实开发库 data/audit.db 一族文件与真实存档 data/uploads；结束时比对两者前后状态。
 // 前置数据照工单 04 的下发链构造：发布真实 ORG（组织）分册并生成标准检查单（22 张）→ 批次预挂 4 行
 //（ORG（组织）1.1 / ORG（组织）1.2 / ORG（组织）1.5〔含 RP（建议措施）条款〕/ 内部项模板）→ 任务、成员、负责人 → 模板转单审批
-// 生效 → 下发 4 行得 4 个实例（exA＝ORG 1.1 史国向；exB＝ORG 1.2、exC＝ORG 1.5、exD＝自制检查单均为张志明）。
+// 生效 → 下发 4 行得 4 个实例（exA＝ORG（组织）1.1 史国向；exB＝ORG（组织）1.2、exC＝ORG（组织）1.5、exD＝自制检查单均为张志明）。
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import Database from 'better-sqlite3'
@@ -444,9 +444,9 @@ describe('工单 07：提交校验（缺项逐条列出并可定位）', () => {
     expect(check.ready).toBe(true)
   })
 
-  it('草稿四类缺项逐条列出（R13 补）：未填严重度、未填可能性、风险等级未生成、类别未判定（临时项无风险则类别不判）', () => {
+  it('草稿四类缺项逐条列出（R13（第 13 轮）补）：未填严重度、未填可能性、风险等级未生成、类别未判定（临时项无风险则类别不判）', () => {
     // exD（自制检查单，张志明）新追加一个临时项构造全新空草稿——C:1 的草稿已被风险用例填过值，合并语义会保留
-    appendTemporaryItem(db, ZHANG, exD, { requirementText: '四类缺项用例的临时项。', appendReason: 'R13 用例构造' }, NOW)
+    appendTemporaryItem(db, ZHANG, exD, { requirementText: '四类缺项用例的临时项。', appendReason: 'R13（第 13 轮）用例构造' }, NOW)
     saveAssessment(db, ZHANG, exD, 'T:1', {
       updatedRevision: itemRow(exD, 'T:1').updatedRevision,
       checklistVersionId: reloadExecution(exD).checklistVersionId,
@@ -466,7 +466,7 @@ describe('工单 07：提交校验（缺项逐条列出并可定位）', () => {
     expect(gap.displayNo).toMatch(/^TMP-/)
   })
 
-  it('uq_submission_pending 直测（R13 补）：同一实例直插第二份 pending 被库拒绝', () => {
+  it('uq_submission_pending 直测（R13（第 13 轮）补）：同一实例直插第二份 pending 被库拒绝', () => {
     // exC 从未提交——直插两份 pending 提交记录，第二份应撞唯一索引；用完清掉，不留状态污染
     const insertPending = (no: number) => db.insert(executionSubmission).values({
       executionId: exC, submissionNo: no, contentSnapshotJson: '{}',

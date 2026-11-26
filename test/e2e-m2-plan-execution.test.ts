@@ -581,7 +581,7 @@ describe('工单 05：实施队列、评估保存与锁版、临时项、改派'
   const enc = encodeURIComponent
 
   it('队列两页的可见范围：负责人/分工成员/持 plan.write 者全量；无关审计员看不到；未登录 401', async () => {
-    // 工单 04 下发的两张实例按检查单种类定位（ORG 1.1＝标准单、模板转单＝自制单）
+    // 工单 04 下发的两张实例按检查单种类定位（ORG（组织）1.1＝标准单、模板转单＝自制单）
     const executions = db.select({ id: checklistExecution.id, kind: checklist.kind })
       .from(checklistExecution)
       .innerJoin(checklist, eq(checklistExecution.checklistId, checklist.id)).all()

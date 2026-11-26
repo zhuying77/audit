@@ -2,7 +2,7 @@
 // 「id」路径参数取正整数（执行实例标识，非法 400）＋把当前用户组装成服务层操作人；
 // 「itemKey」路径参数含冒号与点（S:ORG 1.1.1 / C:1 / T:1），客户端 encodeURIComponent 编码，
 // 服务端拿到后若仍是百分号编码形态再解码一次（框架已解码时原样使用——双保险，键空间里没有字面百分号）；
-// 报错映射走共用 domainResult（R13 评审后收回另写的一份——共用函数扩展了可选 403）：ExecutionRejected（被拒绝）
+// 报错映射走共用 domainResult（R13（第 13 轮）评审后收回另写的一份——共用函数扩展了可选 403）：ExecutionRejected（被拒绝）
 // 转 400、ExecutionNotFound（找不到）转 404、ExecutionDenied（无权——分工与任务角色层面的拒绝）转 403，
 // 原因一律放响应体 message。
 // 队列与详情读取只要登录（requireLogin——范围过滤在服务层按查看者做）；保存、改派、追加临时项、提交、复核
@@ -35,7 +35,7 @@ export function requireExecutionActor(event: H3Event): PlanActor {
 }
 
 /**
- * 执行侧领域异常到接口响应的映射（共用 domainResult 的執行侧预设）：ExecutionRejected（被拒绝）转 400、
+ * 执行侧领域异常到接口响应的映射（共用 domainResult 的执行侧预设）：ExecutionRejected（被拒绝）转 400、
  * ExecutionNotFound（找不到）转 404、ExecutionDenied（无权）转 403；原因一律放响应体 message。
  */
 export function executionResult<T>(run: () => T): T {

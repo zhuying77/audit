@@ -5,7 +5,6 @@
 import type { ExecutionQueueRow } from '~~/server/utils/execution-service'
 import type { ExecutionDetailView } from '~~/server/utils/execution-service'
 import { errorReason } from '~/utils/error-reason'
-import { useAuthStore } from '~/stores/auth'
 
 useHead({ title: '已实施检查单' })
 
