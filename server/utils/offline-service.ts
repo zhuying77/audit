@@ -1,7 +1,7 @@
 // 离线导出与回传服务（M2（里程碑 2，计划与执行）工单 08，需求 OFFLINE-01—OFFLINE-08、EXPORT-06）。
 // 口径（.scratch/plan-m2/spec.md「离线导出与回传」一节为唯一全列处；D9、D14、D15 已裁定同意，权威记录
 // .scratch/plan-m2/ruling.md；ADR-0001（架构决策记录第 1 号）裁剪 3「离线审计＝JSON（JavaScript 对象表示法）
-// 文件导出/回传」、ADR-0002（架构决策记录第 2 号）配套体系「离线导出/回传＝JSON 包简版」行）：
+// 文件导出/回传」、ADR-0002（架构决策记录第 2 号）配套体系「离线导出/回传＝JSON（JavaScript 对象表示法）包简版」行）：
 // - 导出（OFFLINE-01—OFFLINE-03）：对单个实例导出 JSON（JavaScript 对象表示法）文件（格式标记
 //   audit-offline-package、结构版本 1——EXPORT-06），内容＝基线快照（任务、实例、检查单与版本、条款范围、
 //   导出时间、操作者、逐项 updated_revision）＋请求者可编辑范围内的逐项评估内容；导出前未锁版先懒换版（D9，
