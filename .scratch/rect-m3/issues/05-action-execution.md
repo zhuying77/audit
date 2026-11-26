@@ -9,7 +9,11 @@
 Spec: `.scratch/rect-m3/spec.md`（「措施与执行（工单 05）」节、「办理状态映射」表、「权限与菜单」、必列义务③⑥⑦⑩、待用户裁定 D9；每张票的共同约定在 Further Notes）
 
 Category: enhancement
-Status: ready-for-agent
+Status: done
+
+## 关票记录（2026-11-27）
+
+实施 1b79df9（实施子代理；窗口四步前三步记录见工单 Comments 与 state.md 日志 2026-11-27 06:4x）→ R14（第 14 轮）有条件通过（两轴零缺失；越界两处声明判可接受；三硬违规〔SQLite（嵌入式单文件数据库）括注、上传与受控打开段第三处复抄触发 R07（第 7 轮）留档收拢条件、簿记裸 R 轮次号〕＋判断题三条＋规格轴存疑两条；报告 `reviews/R14-review.md`）→ 处置 5907d9b（**抽存档共用件 archive-file-service**——差异点全参数化、三处各删约 90 行复抄、行为不变背书＝evidence 10 项＋confirmation 40 项两测试文件 diff 为零全过；测试代号白话、类型配色收拢、证据下载归属校验 404、流转空串不清空口径对齐；窗口直改括注与轮次号补注）→ R15（第 15 轮）两轴通过（报告 `reviews/R15-review.md`；批量补注误伤的文件名引用随关票补正）——低风险票按 process-001（v0.4）达成，关票。关票口径：typecheck（类型检查）退出码 0（警告 0）、32 个文件 721 项全过（基线 696→721）、真实库一族文件与真实存档全程未触碰。留档（不阻塞后续票）：取舍八条登延后账本待汇总；详情摘要连带现算 readiness 留里程碑末；五检校验段两处各留一份（用词差异、约二十行——后续需要时参数化进共用件）。
 
 - [ ] 制定（ACTION-01、domain-002 第 2、3、5 条、义务③）：措施只能挂在已批准的根因下（`corrective_action.root_cause_id` 外键＋服务层校验根因 `root_approval_status=approved`）；每项措施只属一个根因；`action_type` 限 corrective（纠正）/preventive（预防）（`ck_action_type` 兜底）；责任部门与完成日期继承问题——不设独立部门与期限列（「字段撑不住」清单第 4 条），页面展示问题的当前期限（证据：服务层测试——未批准根因挂措施被拒、类型枚举外被拒）
 - [ ] 执行流转（ACTION-03）：`execution_status` planned→in_progress→completed 不可跳级（跳级被拒，`ck_action_execution_status` 限枚举）；`completed_at` 记实际完成事实；执行说明 `execution_note` 与证据（`file_link` 对象类型 `corrective_action`、用途 evidence（证据）——义务⑩使用侧）随执行维护；每次流转记业务事件（证据：服务层测试——跳级被拒、正向全路径、事件齐全）
