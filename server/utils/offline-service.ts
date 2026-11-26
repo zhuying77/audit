@@ -32,11 +32,13 @@ import {
   appUser, assessment, auditPlanEntry, auditTask, businessEvent, checklist, checklistExecution,
   checklistVersion, offlineTransfer, organization, storedFile, taskMember,
 } from '../db/schema'
-import { chinaDateOf } from './plan-derivation'
+import { chinaDateOf } from '#shared/utils/china-date'
 import { uploadDir, sha256Hex } from './import-service'
 import {
   refreshToEffectiveVersion, saveAssessment, ExecutionDenied, ExecutionNotFound, ExecutionRejected,
-  type SaveAssessmentInput,
+  editableStatusOf, displayNoOf, parseSourceSnapshot, parseMaturity, safeStringArray,
+  STANDARD_CONCLUSIONS, INTERNAL_CONCLUSIONS,
+  type SaveAssessmentInput, type MaturityRecord,
 } from './execution-service'
 import type { PlanActor } from './plan-service'
 
@@ -102,13 +104,15 @@ export interface OfflinePackage {
 
 // ---------- 共用小件 ----------
 
-/** 实例当前是否处于可离线往返的状态（与在线填写同闸：submitted/approved 只读、withdrawn 已撤回；调减退出队列） */
+/** 实例当前是否处于可离线往返的状态（与在线填写同闸：submitted/approved 只读、withdrawn 已撤回；调减退出队列）。
+ *  可填写判定复用执行服务导出的 editableStatusOf（R19 判断题，里程碑末专项清理——原先字面重写同一状态集） */
 function assertTransferable(execution: typeof checklistExecution.$inferSelect, forReturn: boolean): void {
   const action = forReturn ? '回传' : '导出'
   if (execution.scopeStatus === 'reduced') reject(`实例已随计划调减退出实施队列，不能${action}离线文件`)
-  if (execution.status === 'submitted' || execution.status === 'approved')
-    reject(`实例当前状态是「${execution.status === 'submitted' ? '已提交待复核' : '已复核'}」，评估已只读，不能${action}离线文件（复核通过不更正——domain-002 第 7 条）`)
-  if (execution.status === 'withdrawn') reject(`实例已撤回，不能${action}离线文件（重新下发复活后可再试）`)
+  if (!editableStatusOf(execution))
+    reject(execution.status === 'withdrawn'
+      ? `实例已撤回，不能${action}离线文件（重新下发复活后可再试）`
+      : `实例当前状态是「${execution.status === 'submitted' ? '已提交待复核' : '已复核'}」，评估已只读，不能${action}离线文件（复核通过不更正——domain-002 第 7 条）`)
 }
 
 function loadExecutionOrThrow(db: Dbx, executionId: number): typeof checklistExecution.$inferSelect {
@@ -137,46 +141,16 @@ function scopedRows(db: Dbx, execution: typeof checklistExecution.$inferSelect, 
   return scope === 'owner' ? rows : rows.filter((r) => r.assigneeId === actorId)
 }
 
-/** 来源快照的宽松解析（评估行的 source_snapshot_json；坏 JSON（JavaScript 对象表示法）按空对象） */
-function snapshotOf(row: typeof assessment.$inferSelect): Record<string, unknown> {
-  try {
-    const parsed = JSON.parse(row.sourceSnapshotJson) as unknown
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {}
-  } catch {
-    return {}
-  }
-}
+// 来源快照、显示编号、成熟度与字符串清单的解析原先在本文件各有一份宽松重写（R19 判断题，里程碑末专项清理），
+// 现复用执行服务导出的同一套：parseSourceSnapshot / displayNoOf / parseMaturity / safeStringArray。
+// 显示编号口径＝标准项取来源快照的条款编号、内部项 CUS（自定义）-<序号>、临时项 TMP（临时）-<序号>。
+const displayNoOfRow = (row: Pick<typeof assessment.$inferSelect, 'itemKey' | 'sourceType'> & { sourceSnapshotJson: string }): string =>
+  displayNoOf(row, parseSourceSnapshot(row.sourceSnapshotJson))
 
-/** 评估行显示编号（与执行服务同一口径：标准项＝条款编号、内部＝CUS-<序号>、临时＝TMP-<序号>） */
-function displayNoOf(row: typeof assessment.$inferSelect): string {
-  const source = snapshotOf(row)
-  if (row.sourceType === 'standard') return typeof source.code === 'string' ? source.code : row.itemKey
-  if (row.sourceType === 'internal') return /^C:(\d+)$/.exec(row.itemKey) ? `CUS-${/^C:(\d+)$/.exec(row.itemKey)![1]}` : row.itemKey
-  const m = /^T:(\d+)$/.exec(row.itemKey)
-  return m ? `TMP-${m[1]}` : row.itemKey
-}
-
-/** 成熟度记录的宽松解析（maturity_json） */
-function maturityOf(row: typeof assessment.$inferSelect): { tier: string | null; note: string | null } | null {
-  if (!row.maturityJson) return null
-  try {
-    const parsed = JSON.parse(row.maturityJson) as { tier?: unknown; note?: unknown }
-    if (!parsed || typeof parsed !== 'object') return null
-    const tier = typeof parsed.tier === 'string' ? parsed.tier : null
-    const note = typeof parsed.note === 'string' ? parsed.note : null
-    return tier === null && note === null ? null : { tier, note }
-  } catch {
-    return null
-  }
-}
-
-const stringListOf = (json: string): string[] => {
-  try {
-    const parsed = JSON.parse(json) as unknown
-    return Array.isArray(parsed) ? parsed.filter((s): s is string => typeof s === 'string') : []
-  } catch {
-    return []
-  }
+/** 成熟度记录（复用执行服务的 parseMaturity；两键全空归一为 null——离线文件里空档位不占段，与原实现一致） */
+const maturityOf = (row: Pick<typeof assessment.$inferSelect, 'maturityJson'>): MaturityRecord | null => {
+  const parsed = parseMaturity(row.maturityJson)
+  return parsed && (parsed.tier !== null || parsed.note !== null) ? parsed : null
 }
 
 // ---------- 业务事件（对象类型 offline_transfer——登记白名单十一个之一） ----------
@@ -253,7 +227,7 @@ export function exportOfflinePackage(db: Dbx, actor: PlanActor, executionId: num
     .orderBy(asc(assessment.sortOrder), asc(assessment.id)).all()
   const standardCodes = [...new Set(activeRows
     .filter((r) => r.sourceType === 'standard')
-    .map((r) => snapshotOf(r).code)
+    .map((r) => parseSourceSnapshot(r.sourceSnapshotJson).code)
     .filter((c): c is string => typeof c === 'string'))]
 
   const baseline: OfflinePackageBaseline = {
@@ -273,12 +247,12 @@ export function exportOfflinePackage(db: Dbx, actor: PlanActor, executionId: num
   }
   const scopeItems: OfflinePackageItem[] = rows.map((r) => ({
     itemKey: r.itemKey,
-    displayNo: displayNoOf(r),
+    displayNo: displayNoOfRow(r),
     conclusion: r.conclusion,
     notApplicableReason: r.notApplicableReason,
     comment: r.comment,
-    referenceDocuments: stringListOf(r.referenceDocumentsJson),
-    actions: stringListOf(r.actionsJson),
+    referenceDocuments: safeStringArray(r.referenceDocumentsJson),
+    actions: safeStringArray(r.actionsJson),
     maturity: maturityOf(r),
     assessedOn: r.assessedOn,
   }))
@@ -344,7 +318,8 @@ export function exportOfflinePackage(db: Dbx, actor: PlanActor, executionId: num
       throw error
     }
 
-    // 库行已提交：临时文件归位（照证据上传的收尾——归位失败撤销库行，不留「元数据在、文件不在」的中间态）
+    // 库行已提交：临时文件归位（照证据上传的收尾——归位失败撤销库行，不留「元数据在、文件不在」的中间态；
+    // 两行撤销包进一个事务对齐 evidence-service 的既有模式——R19 判断题，里程碑末专项清理）
     try {
       renameSync(tempPath, absolutePath)
     } catch (e) {
@@ -352,8 +327,11 @@ export function exportOfflinePackage(db: Dbx, actor: PlanActor, executionId: num
       try {
         rmSync(tempPath, { force: true })
       } catch { /* 同上 */ }
-      db.delete(offlineTransfer).where(eq(offlineTransfer.id, committed.transferId)).run()
-      db.delete(storedFile).where(eq(storedFile.id, committed.fileId)).run()
+      db.transaction((tx) => {
+        const d = asDb(tx)
+        d.delete(offlineTransfer).where(eq(offlineTransfer.id, committed.transferId)).run()
+        d.delete(storedFile).where(eq(storedFile.id, committed.fileId)).run()
+      })
       throw new ExecutionRejected('离线文件未能保存到存档，本次导出已撤销（库里没有留下这次记录），请重新导出')
     }
     return {
@@ -487,7 +465,7 @@ function classify(db: Dbx, execution: typeof checklistExecution.$inferSelect, ac
       outcomes.push({ itemKey, displayNo: itemKey, outcome: 'reject', category: 'unknown', reason: '不是这张检查单在范围的检查项（键不存在或已移出范围）' })
       continue
     }
-    const display = displayNoOf(row)
+    const display = displayNoOfRow(row)
     // 逐项权限（D15）：成员只回传本人分工项；分工人已变化的按越权拒绝
     if (scope === 'member' && row.assigneeId !== actor.id) {
       outcomes.push({ itemKey, displayNo: display, outcome: 'reject', category: 'forbidden', reason: '不是你分工的检查项（成员的离线文件只含本人分工项——D15）' })
@@ -518,11 +496,10 @@ function classify(db: Dbx, execution: typeof checklistExecution.$inferSelect, ac
   return outcomes
 }
 
-/** 一行文件内容的字段形状校验（结论分域、日期格式、清单类型、成熟度形状、不适用理由）；返回 null＝形状合法 */
+/** 一行文件内容的字段形状校验（结论分域、日期格式、清单类型、成熟度形状、不适用理由）；返回 null＝形状合法。
+ *  结论域复用执行服务导出的两常量（R19 判断题，里程碑末专项清理——原先字面重写五态/三态域） */
 function itemFieldProblem(sourceType: string, item: Record<string, unknown>): string | null {
-  const allowed: readonly string[] = sourceType === 'standard'
-    ? ['documented_implemented', 'documented_only', 'implemented_only', 'neither', 'not_applicable']
-    : ['conforming', 'nonconforming', 'not_applicable']
+  const allowed: readonly string[] = sourceType === 'standard' ? STANDARD_CONCLUSIONS : INTERNAL_CONCLUSIONS
   const conclusion = item.conclusion
   if (conclusion !== undefined && conclusion !== null && conclusion !== ''
     && (typeof conclusion !== 'string' || !allowed.includes(conclusion)))
@@ -622,8 +599,9 @@ export function applyOfflineReturn(db: Dbx, actor: PlanActor, executionId: numbe
 
   const scope = scopeOf(db, execution, actor)
 
-  // 实例状态闸：已锁定（submitted/approved）回传 400 且导出记录转 rejected（票面验收第 7 条）
-  if (execution.scopeStatus === 'reduced' || !['not_started', 'filling', 'returned'].includes(execution.status)) {
+  // 实例状态闸：已锁定（submitted/approved）回传 400 且导出记录转 rejected（票面验收第 7 条）；
+  // 可填写判定复用执行服务的 editableStatusOf（R19 判断题，里程碑末专项清理——原先字面重写状态集）
+  if (execution.scopeStatus === 'reduced' || !editableStatusOf(execution)) {
     const why = execution.scopeStatus === 'reduced'
       ? '实例已随计划调减退出实施队列，不能回传'
       : execution.status === 'withdrawn'

@@ -16,7 +16,7 @@ type Db = BetterSQLite3Database<typeof import('../db/schema')>
 /** 动作清单与中文名，在这里定义一处（规格「操作日志」一节）。查询接口的动作筛选只认清单内的值；
  *  页面动作下拉的中文名是照这份清单独立抄录的显示副本（页面不导入服务端代码）。
  *  M2（里程碑 2，计划与执行）：工单 06 接入 evidence.download，工单 08 接入 offline.export 与
- *  offline.return（规格登记 M2 侧三个动作，登记后共十个） */
+ *  offline.return（规格登记 M2（里程碑 2，计划与执行）侧三个动作，登记后共十个） */
 export const OPERATION_ACTIONS = {
   'login.success': '登录成功',
   'login.failure': '登录失败',

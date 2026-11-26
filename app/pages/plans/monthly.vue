@@ -11,6 +11,9 @@ import type {
 } from '~~/server/utils/task-dispatch-service'
 import type { UserProfile } from '~~/server/utils/user-service'
 import { DISCIPLINE_NAMES } from '~~/server/utils/disciplines'
+// 状态的中文词表从服务端单一来源导入（R11 判断题，里程碑末专项清理——原先页面自抄一份、口径易走样）；
+// 该模块零依赖，页面打包无服务端代码（同 disciplines 的口径）
+import { executionStatusLabel, taskStatusLabel } from '~~/server/utils/execution-labels'
 import { useAuthStore } from '~/stores/auth'
 import { errorReason } from '~/utils/error-reason'
 import { formatChinaTime, todayInChina } from '~/utils/china-time'
@@ -23,26 +26,17 @@ const canWrite = computed(() => auth.can('plan.write'))
 
 const disciplineText = (codes: string[]) => codes.map((c) => DISCIPLINE_NAMES[c as keyof typeof DISCIPLINE_NAMES] ?? c).join('、')
 
-/** 任务与实例状态的中文标签（schema 的状态词表） */
-const TASK_STATUS: Record<string, { label: string; type: 'success' | 'info' | 'warning' | 'danger' | 'primary' }> = {
-  preparing: { label: '排期准备', type: 'warning' },
-  dispatched: { label: '已下发', type: 'primary' },
-  in_progress: { label: '进行中', type: 'primary' },
-  completed: { label: '已完成', type: 'success' },
-  withdrawn: { label: '已撤回', type: 'info' },
+/** 任务与实例状态标签的配色（文字词表见服务端 execution-labels.ts） */
+const TASK_STATUS_TYPE: Record<string, 'success' | 'info' | 'warning' | 'danger' | 'primary'> = {
+  preparing: 'warning', dispatched: 'primary', in_progress: 'primary', completed: 'success', withdrawn: 'info',
 }
-const EXECUTION_STATUS: Record<string, { label: string; type: 'success' | 'info' | 'warning' | 'danger' | 'primary' }> = {
-  not_started: { label: '未开始', type: 'primary' },
-  filling: { label: '填写中', type: 'warning' },
-  submitted: { label: '已提交', type: 'success' },
-  returned: { label: '退回补充', type: 'danger' },
-  approved: { label: '已复核', type: 'success' },
-  withdrawn: { label: '已撤回', type: 'info' },
+const EXECUTION_STATUS_TYPE: Record<string, 'success' | 'info' | 'warning' | 'danger' | 'primary'> = {
+  not_started: 'primary', filling: 'warning', submitted: 'success', returned: 'danger', approved: 'success', withdrawn: 'info',
 }
-const taskTag = (status: string) => TASK_STATUS[status]?.type ?? 'info'
-const taskLabel = (status: string) => TASK_STATUS[status]?.label ?? status
-const executionTag = (status: string) => EXECUTION_STATUS[status]?.type ?? 'info'
-const executionLabel = (status: string) => EXECUTION_STATUS[status]?.label ?? status
+const taskTag = (status: string) => TASK_STATUS_TYPE[status] ?? 'info'
+const taskLabel = (status: string) => taskStatusLabel(status)
+const executionTag = (status: string) => EXECUTION_STATUS_TYPE[status] ?? 'info'
+const executionLabel = (status: string) => executionStatusLabel(status)
 /** 任务事件动作的中文标签 */
 const EVENT_ACTION_LABELS: Record<string, string> = {
   created: '创建任务',

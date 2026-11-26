@@ -10,24 +10,21 @@
 import { like } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import { appSetting, auditPlanBatch, auditPlanEntry, auditTask, issue } from '../db/schema'
-import { CHINA_OFFSET_MS } from '#shared/utils/china-date'
+import { chinaDateOf } from '#shared/utils/china-date'
 
 type Dbx = BetterSQLite3Database<typeof import('../db/schema')>
 
 // ---------- 「今天」的年与年月（中国时区） ----------
 
-/** 零时区时间串 → 中国时区的「年」（如 2026）；时间串无时区标记时按原样取前四位 */
+/** 零时区时间串 → 中国时区的「年」（如 2026）；换算共用 shared/utils/china-date.ts 的 chinaDateOf
+ *  （R09 判断题，里程碑末专项清理——原先这里的偏移换算与 plan-derivation、shared 三处并行） */
 function chinaYearPart(now: string): string {
-  const ms = now.endsWith('Z') ? Date.parse(now) : Number.NaN
-  const shifted = Number.isNaN(ms) ? now : new Date(ms + CHINA_OFFSET_MS).toISOString()
-  return shifted.slice(0, 4)
+  return chinaDateOf(now).slice(0, 4)
 }
 
-/** 零时区时间串 → 中国时区的「年月」（如 202611） */
+/** 零时区时间串 → 中国时区的「年月」（如 202611）；换算同上共用 chinaDateOf */
 function chinaYearMonthPart(now: string): string {
-  const ms = now.endsWith('Z') ? Date.parse(now) : Number.NaN
-  const shifted = Number.isNaN(ms) ? now : new Date(ms + CHINA_OFFSET_MS).toISOString()
-  return shifted.slice(0, 7).replaceAll('-', '') // 'YYYY-MM' → 'YYYYMM'
+  return chinaDateOf(now).slice(0, 7).replaceAll('-', '') // 'YYYY-MM' → 'YYYYMM'
 }
 
 // ---------- 序号扫描的共用骨架 ----------

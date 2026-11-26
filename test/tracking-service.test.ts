@@ -100,7 +100,7 @@ const userIdByAccount = (account: string) => {
   if (!row) throw new Error(`用户 ${account} 不存在`)
   return row.id
 }
-/** 标准检查单（编号如 ORG 1.1）的标识与其当前生效版本标识 */
+/** 标准检查单（编号如 ORG（组织）1.1）的标识与其当前生效版本标识 */
 const stdChecklist = (code: string) => {
   const [cl] = db.select().from(checklist).where(eq(checklist.code, code)).limit(1).all()
   if (!cl) throw new Error(`检查单 ${code} 不存在`)
@@ -230,11 +230,11 @@ beforeAll(async () => {
   submitBatch(db, ACTOR, b1, NOW)
   reviewBatch(db, ACTOR, b1, { decision: 'approve' }, NOW)
   publishPlanBatch(db, ACTOR, b1, NOW)
-  // ORG 1.2 行调减（直改行状态模拟工单 03 的审批结果）：退出完成率分母
+  // ORG（组织）1.2 行调减（直改行状态模拟工单 03 的审批结果）：退出完成率分母
   const org12Row = planRowsOf(e1).find((r) => r.checklistId === org12.id)!
   db.update(planChecklist).set({ status: 'reduced' }).where(eq(planChecklist.id, org12Row.id)).run()
 
-  // 专项条目 S1（南京 SP ORG，独立立项批准）
+  // 专项条目 S1（南京 SP（专项审计）ORG（组织），独立立项批准）
   s1 = upsertEntry(db, ACTOR, {
     sourceType: 'special', name: '南京专项核对（跟踪）', auditedUnitId: orgIdByCode(NJ), auditType: 'SP',
     disciplineCodes: ['ORG'], plannedMonthFrom: '2026-11', plannedMonthUntil: '2026-11',
@@ -244,7 +244,7 @@ beforeAll(async () => {
   reviewSpecialEntry(db, ACTOR, s1, { decision: 'approve' }, NOW)
 
   // 任务与实例事实（固定日期）：
-  // T1（e1）2027-03 全月：不临期；ORG 1.1 已提交（批准）、MNT 未开始
+  // T1（e1）2027-03 全月：不临期；ORG（组织）1.1 已提交（批准）、MNT（维修）未开始
   const rowsE1 = planRowsOf(e1)
   const rowOrg11OfE1 = rowsE1.find((r) => r.checklistId === org11.id)!
   const rowMntOfE1 = rowsE1.find((r) => r.checklistId === mnt.id)!
@@ -317,14 +317,14 @@ describe('工单 09：跟踪查询、完成率与筛选', () => {
     const pendingInstance = t1Row.instances.find((i) => i.firstSubmittedAt === null)!
     expect(pendingInstance).toMatchObject({ checklistCode: 'CK-T-MNT', ownerName: '张志明', scheduledDate: '2027-03-05', statusLabel: '未开始' })
     // 总体完成率（手工重算真值：分母 6＝e1 两行＋e2 一行＋e3 一行＋e5 一行＋专项一行，调减行退出；
-    // 分子 4＝e1 ORG 1.1＋e3＋e5＋专项的退回补充实例——退回不扣减）与同一份函数相等
+    // 分子 4＝e1 ORG（组织）1.1＋e3＋e5＋专项的退回补充实例——退回不扣减）与同一份函数相等
     expect(view.completion).toEqual({ numerator: 4, denominator: 6, rate: 4 / 6 })
     expect(view.completion).toEqual(completionRate(db, {}, NOW))
   })
 
   it('按条目完成率：手工重算比对（调减行退出、退回不扣减、专项计入）；空分母给 null', () => {
     const byEntry = completionRateByEntry(db, {}, NOW)
-    // 排序按条目编号（专项 PE-2026-0001 在前——编号年取计划开始月的年）
+    // 排序按条目编号（专项 PE（计划条目）-2026-0001 在前——编号年取计划开始月的年）
     expect(byEntry).toEqual([
       { entryId: s1, entryCode: 'PE-2026-0001', entryName: '南京专项核对（跟踪）', numerator: 1, denominator: 1, rate: 1 },
       { entryId: e1, entryCode: 'PE-2027-0001', entryName: '南京全面审计（跟踪）', numerator: 1, denominator: 2, rate: 0.5 },
@@ -354,7 +354,7 @@ describe('工单 09：跟踪查询、完成率与筛选', () => {
     const yx = listTracking(db, { unitId: orgIdByCode(YXKZ) }, NOW)
     expect(yx.tasks.map((t) => t.taskId)).toEqual([t4])
     expect(yx.completion).toEqual({ numerator: 1, denominator: 1, rate: 1 })
-    // 审计类型：SP 只命中专项任务
+    // 审计类型：SP（专项审计）只命中专项任务
     expect(listTracking(db, { auditType: 'SP' }, NOW).tasks.map((t) => t.taskId)).toEqual([t3])
     // 组长：史国向名下 T1、T2、T3
     expect(listTracking(db, { leaderId: shiId }, NOW).tasks.map((t) => t.taskId).sort()).toEqual([t1, t2, t3].sort())

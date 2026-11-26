@@ -24,13 +24,15 @@ import {
   checklistExecution, checklistVersion, notification, organization,
 } from '../db/schema'
 import {
-  chinaDateOf, completionRate, completionRateByEntry, dueHint, lastAuditFacts, loadAuditFrequency,
+  completionRate, completionRateByEntry, daysBetween, dueHint, lastAuditFacts, loadAuditFrequency,
   nextDueDate, type CompletionRate,
 } from './plan-derivation'
+import { chinaDateOf } from '#shared/utils/china-date'
 import { AUDIT_TYPES, AUDIT_TYPE_NAMES, type AuditType, type PlanActor } from './plan-service'
 // 异常类与任务侧共用同一对「被拒绝（TaskRejected→400）/找不到（TaskNotFound→404）」——数据约定的共用映射；
 // 接口层从 task-dispatch-service 直接取，不在本文件转出（转出会与 Nuxt 的服务端自动导入撞名）
 import { TaskNotFound, TaskRejected } from './task-dispatch-service'
+import { executionStatusLabel, taskStatusLabel } from './execution-labels'
 import { DISCIPLINE_NAMES } from './disciplines'
 
 type Dbx = BetterSQLite3Database<typeof import('../db/schema')>
@@ -40,18 +42,6 @@ function reject(message: string): never {
 }
 
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/
-
-/** 两个「年-月-日」之间的天数（a−b；零时区口径取整） */
-const daysBetween = (a: string, b: string): number =>
-  Math.round((Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86400000)
-
-/** 实例状态的中文标签（schema 的状态词表；与任务工作区同一套显示） */
-const executionStatusLabel = (status: string) =>
-  ({ not_started: '未开始', filling: '填写中', submitted: '已提交', returned: '退回补充', approved: '已复核', withdrawn: '已撤回' })[status] ?? status
-
-/** 任务状态的中文标签 */
-const taskStatusLabel = (status: string) =>
-  ({ preparing: '排期准备', dispatched: '已下发', in_progress: '进行中', completed: '已完成', withdrawn: '已撤回' })[status] ?? status
 
 // ---------- notification_thresholds 配置（长风格键——义务⑦） ----------
 

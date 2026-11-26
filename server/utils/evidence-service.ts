@@ -29,8 +29,7 @@ import {
 import { sha256Hex, uploadDir } from './import-service'
 import { recordExecutionEvent } from './execution-service'
 import { permissionsOf } from './permission-service'
-import { chinaDateOf } from './plan-derivation'
-import { todayInChina } from '#shared/utils/china-date'
+import { chinaDateOf, todayInChina } from '#shared/utils/china-date'
 import type { PlanActor } from './plan-service'
 
 type Dbx = BetterSQLite3Database<typeof import('../db/schema')>
@@ -199,8 +198,9 @@ export function uploadEvidence(db: Dbx, actor: PlanActor, executionId: number, i
     throw new EvidenceRejected(`相同内容的文件已上传过（首次上传的文件名「${dupe.originalName}」）——同一检查项当天重复上传同内容不另存一份`)
   }
 
+  let committedFileId: number
   try {
-    db.transaction((tx) => {
+    committedFileId = db.transaction((tx) => {
       const d = asDb(tx)
       const inserted = d.insert(storedFile).values({
         storagePath, originalName: name, mediaType, byteSize: file.data.length,
@@ -233,7 +233,9 @@ export function uploadEvidence(db: Dbx, actor: PlanActor, executionId: number, i
     }
     throw e
   }
-  // 库行已提交：把临时文件归位到正式存档（同一目录内改名）；归位失败则撤销库行（不留下缺文件的元数据）
+  // 库行已提交：把临时文件归位到正式存档（同一目录内改名）；归位失败则撤销库行（不留下缺文件的元数据）。
+  // 撤销与读回都按事务返回的文件标识定位——不再按 storagePath 回查（R17 判断题 2，里程碑末专项清理：
+  // 同哈希同日重传返回旧关联、归位失败回滚删错行两个隐患一并消除；同内容二传守卫不受影响，照旧在前）
   try {
     renameSync(tempPath, absolutePath)
   } catch (e) {
@@ -243,19 +245,15 @@ export function uploadEvidence(db: Dbx, actor: PlanActor, executionId: number, i
     } catch { /* 同上 */ }
     db.transaction((tx) => {
       const d = asDb(tx)
-      const fileIds = d.select({ id: storedFile.id }).from(storedFile)
-        .where(eq(storedFile.storagePath, storagePath)).all().map((r) => r.id)
-      if (fileIds.length) {
-        d.delete(fileLink).where(and(eq(fileLink.objectType, 'assessment'), eq(fileLink.usage, 'evidence'), eq(fileLink.fileId, fileIds[0]!))).run()
-        d.delete(storedFile).where(eq(storedFile.id, fileIds[0]!)).run()
-      }
+      d.delete(fileLink).where(and(eq(fileLink.objectType, 'assessment'), eq(fileLink.usage, 'evidence'), eq(fileLink.fileId, committedFileId))).run()
+      d.delete(storedFile).where(eq(storedFile.id, committedFileId)).run()
     })
     throw new EvidenceRejected('证据文件未能保存，本次上传已撤销（库里没有留下这次关联），请重新上传')
   }
 
-  const [fileRow] = db.select().from(storedFile).where(eq(storedFile.storagePath, storagePath)).limit(1).all()
+  const [fileRow] = db.select().from(storedFile).where(eq(storedFile.id, committedFileId)).limit(1).all()
   const [linkRow] = db.select().from(fileLink)
-    .where(and(eq(fileLink.objectType, 'assessment'), eq(fileLink.usage, 'evidence'), eq(fileLink.fileId, fileRow!.id)))
+    .where(and(eq(fileLink.objectType, 'assessment'), eq(fileLink.usage, 'evidence'), eq(fileLink.fileId, committedFileId)))
     .orderBy(asc(fileLink.id)).limit(1).all()
   if (!fileRow || !linkRow) throw new EvidenceNotFound('上传后的证据关联读不到（异常状态）')
   const uploader = db.select({ displayName: appUser.displayName }).from(appUser)

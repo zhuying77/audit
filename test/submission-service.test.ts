@@ -106,7 +106,7 @@ const SHI = actorOf('shiguoxiang') // 组长兼 ORG（组织）1.1 负责人
 const ZHANG = actorOf('zhangzhiming') // ORG（组织）1.2 / 1.5 / 自制检查单负责人
 const NOW = '2026-11-26T08:00:00.000Z' // 中国时区 2026-11-26 16:00；「今天」＝2026-11-26
 const SITE = 'NJFGS' // 南京分公司编码（问题编号的 SITE 段）
-const NUMBER_PREFIX = '202611-SA-FO-NJFGS-' // 编号模式 {YYYYMM}-{TYPE}-{KIND}-{SITE}-{SEQ}（TYPE＝SA、KIND＝FO）
+const NUMBER_PREFIX = '202611-SA-FO-NJFGS-' // 编号模式 {YYYYMM}-{TYPE}-{KIND}-{SITE}-{SEQ}（TYPE＝SA（系统审计）、KIND＝FO（问题编号，发现项与观察项））
 
 // ---------- 公共小助手 ----------
 

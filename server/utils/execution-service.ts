@@ -40,7 +40,8 @@ import {
   appUser, assessment, auditItem, auditPlanEntry, auditTask, businessEvent, checklist, checklistExecution,
   checklistItem, checklistVersion, executionSubmission, issue, organization, taskMember,
 } from '../db/schema'
-import { chinaDateOf } from './plan-derivation'
+import { chinaDateOf } from '#shared/utils/china-date'
+import { executionStatusLabel } from './execution-labels'
 import { listChecklistVersions, customDisplayNo } from './checklist-query-service'
 import { checkAuthorization } from './task-dispatch-service'
 import { permissionsOf } from './permission-service'
@@ -136,7 +137,9 @@ export interface AssessmentSourceSnapshot {
   checkInstruction?: string | null
 }
 
-function parseSourceSnapshot(json: string): AssessmentSourceSnapshot {
+/** 来源快照的宽松解析（坏 JSON（JavaScript 对象表示法）按内部来源空快照处理）。
+ *  里程碑末专项清理起导出：离线服务与提交复核服务共用同一份（R13/R19 判断题） */
+export function parseSourceSnapshot(json: string): AssessmentSourceSnapshot {
   try {
     const parsed = JSON.parse(json) as AssessmentSourceSnapshot
     return parsed && typeof parsed === 'object' ? parsed : { sourceType: 'internal' }
@@ -158,7 +161,9 @@ export interface MaturityRecord {
   note: string | null
 }
 
-function parseMaturity(json: string | null): MaturityRecord | null {
+/** 成熟度记录的宽松解析（坏 JSON（JavaScript 对象表示法）按无记录处理）。
+ *  里程碑末专项清理起导出：离线服务的导出组装共用同一份（R19 判断题） */
+export function parseMaturity(json: string | null): MaturityRecord | null {
   if (!json) return null
   try {
     const parsed = JSON.parse(json) as Partial<MaturityRecord>
@@ -187,13 +192,11 @@ function loadAssessmentOrThrow(db: Dbx, executionId: number, itemKey: string): t
   return row
 }
 
-/** 实例当前是否处于可填写状态（submitted/approved 只读——复核通过不许更正（domain-002 第 7 条）；withdrawn 不可填写） */
-function editableStatusOf(execution: typeof checklistExecution.$inferSelect): boolean {
+/** 实例当前是否处于可填写状态（submitted/approved 只读——复核通过不许更正（domain-002 第 7 条）；withdrawn 不可填写）。
+ *  里程碑末专项清理起导出：离线服务的导出/回传状态闸与保存路径共用同一份判定（R19 判断题） */
+export function editableStatusOf(execution: typeof checklistExecution.$inferSelect): boolean {
   return execution.status === 'not_started' || execution.status === 'filling' || execution.status === 'returned'
 }
-
-const executionStatusLabel = (status: string) =>
-  ({ not_started: '未开始', filling: '填写中', submitted: '已提交', returned: '退回补充', approved: '已复核', withdrawn: '已撤回' })[status] ?? status
 
 // ---------- 业务事件 ----------
 
@@ -494,8 +497,9 @@ export interface AssessmentItemView {
   } | null
 }
 
-/** 字符串清单列的解析（reference_documents_json / actions_json；坏 JSON（JavaScript 对象表示法）按空清单处理） */
-function safeStringArray(json: string): string[] {
+/** 字符串清单列的解析（reference_documents_json / actions_json；坏 JSON（JavaScript 对象表示法）按空清单处理）。
+ *  里程碑末专项清理起导出：离线服务的导出组装共用同一份（R19 判断题） */
+export function safeStringArray(json: string): string[] {
   try {
     const parsed = JSON.parse(json) as unknown
     return Array.isArray(parsed) ? parsed.filter((s): s is string => typeof s === 'string') : []

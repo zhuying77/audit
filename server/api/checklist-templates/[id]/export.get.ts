@@ -2,7 +2,7 @@
 // audit-checklist-template、结构版本号 1 与模板种类；标准项按「条款编号＋标准版本」写，不带库内标识（EXPORT-06）。
 // 按人授权：需 checklist.template.manage——未登录 401（登录门先拦），无权 403（权限闸在取模板之前，
 // 模板不存在时无权者也得到 403）；成功在发送之前记操作日志 template.export（对象为模板修订，SYS-04/EXPORT-04）。
-// 文件名 <编码>-template.json（编码 TP-数字 本就是 ASCII（美国信息交换标准代码），编码形式照批次原件下载接口的写法）。
+// 文件名 <编码>-template.json（编码 TP（模板）-数字 本就是 ASCII（美国信息交换标准代码），编码形式照批次原件下载接口的写法）。
 import { eq } from 'drizzle-orm'
 import { useDb } from '../../../db'
 import { checklistTemplate } from '../../../db/schema'

@@ -14,32 +14,26 @@ export default defineEventHandler(async (event) => {
   const body = await readBody<Record<string, unknown>>(event).catch(() => null) ?? {}
   const now = new Date().toISOString()
   const db = useDb()
+  // 四个更新段共用的异常映射（R11 判断题，里程碑末专项清理——原先四份逐字重复）
+  const taskErrors = { rejected: TaskRejected, missing: TaskNotFound, missingMessage: `审计任务 ${id} 不存在` }
   let touched = false
   if (body.schedule !== undefined) {
-    domainResult(() => updateSchedule(db, actor, id, body.schedule as Record<string, unknown>, now), {
-      rejected: TaskRejected, missing: TaskNotFound, missingMessage: `审计任务 ${id} 不存在`,
-    })
+    domainResult(() => updateSchedule(db, actor, id, body.schedule as Record<string, unknown>, now), taskErrors)
     touched = true
   }
   if (body.members !== undefined) {
-    domainResult(() => setMembers(db, actor, id, body.members, now), {
-      rejected: TaskRejected, missing: TaskNotFound, missingMessage: `审计任务 ${id} 不存在`,
-    })
+    domainResult(() => setMembers(db, actor, id, body.members, now), taskErrors)
     touched = true
   }
   if (body.owner !== undefined) {
     const owner = (body.owner && typeof body.owner === 'object' && !Array.isArray(body.owner)
       ? body.owner
       : {}) as { planChecklistId?: unknown; userId?: unknown }
-    domainResult(() => assignOwner(db, actor, id, owner.planChecklistId, owner.userId, now), {
-      rejected: TaskRejected, missing: TaskNotFound, missingMessage: `审计任务 ${id} 不存在`,
-    })
+    domainResult(() => assignOwner(db, actor, id, owner.planChecklistId, owner.userId, now), taskErrors)
     touched = true
   }
   if (body.preparation !== undefined) {
-    domainResult(() => savePreparation(db, actor, id, body.preparation, now), {
-      rejected: TaskRejected, missing: TaskNotFound, missingMessage: `审计任务 ${id} 不存在`,
-    })
+    domainResult(() => savePreparation(db, actor, id, body.preparation, now), taskErrors)
     touched = true
   }
   if (!touched) throw badRequest('请求体不含任何可更新段：schedule（排期与组长）/ members（成员）/ owner（负责人）/ preparation（审前准备）至少一段')

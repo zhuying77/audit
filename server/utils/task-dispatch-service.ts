@@ -34,7 +34,8 @@ import {
   checklist, checklistExecution, checklistItem, checklistTemplate, checklistVersion, organization, planChecklist, taskMember,
 } from '../db/schema'
 import { nextTaskCode } from './numbering-service'
-import { chinaDateOf } from './plan-derivation'
+import { chinaDateOf } from '#shared/utils/china-date'
+import { executionStatusLabel, taskStatusLabel } from './execution-labels'
 import { instantiateTemplate as instantiateChecklistFromTemplate } from './checklist-template-service'
 import type { PlanActor } from './plan-service'
 import { DISCIPLINE_NAMES } from './disciplines'
@@ -185,25 +186,17 @@ function rowLabel(db: Dbx, row: typeof planChecklist.$inferSelect): string {
   return `计划行 ${row.id}`
 }
 
-/** 检查单版本适用范围（applicable_scope_json）里的专业清单 */
-function scopeDisciplinesOf(scopeJson: string): string[] {
+/** 适用范围/专业清单的宽松解析（R11 判断题，里程碑末专项清理——原先四个同构小函数合一，带键参数）：
+ *  JSON（JavaScript 对象表示法）对象按给定键取字符串清单（检查单版本适用范围的 disciplines 键、模板适用
+ *  范围的 disciplineCodes 键——两个键名不同、其余同构）；不给键时按顶层的字符串数组解析（条目的
+ *  discipline_codes_json） */
+function scopeDisciplinesOf(json: string, key?: 'disciplines' | 'disciplineCodes'): string[] {
   try {
-    const parsed = JSON.parse(scopeJson) as { disciplines?: unknown }
-    return parsed && typeof parsed === 'object' && Array.isArray(parsed.disciplines)
-      ? parsed.disciplines.filter((c): c is string => typeof c === 'string')
-      : []
-  } catch {
-    return []
-  }
-}
-
-/** 模板适用范围（applicable_scope_json 的 disciplineCodes 键——模板与检查单的键名不同） */
-function templateDisciplinesOf(scopeJson: string): string[] {
-  try {
-    const parsed = JSON.parse(scopeJson) as { disciplineCodes?: unknown }
-    return parsed && typeof parsed === 'object' && Array.isArray(parsed.disciplineCodes)
-      ? parsed.disciplineCodes.filter((c): c is string => typeof c === 'string')
-      : []
+    const parsed = JSON.parse(json) as unknown
+    const value = key === undefined
+      ? parsed
+      : parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>)[key] : undefined
+    return Array.isArray(value) ? value.filter((c): c is string => typeof c === 'string') : []
   } catch {
     return []
   }
@@ -224,12 +217,12 @@ function effectiveVersionOf(db: Dbx, checklistId: number): typeof checklistVersi
 function disciplinesOfRow(db: Dbx, row: typeof planChecklist.$inferSelect): string[] {
   if (row.checklistId !== null) {
     const version = effectiveVersionOf(db, row.checklistId)
-    return version ? scopeDisciplinesOf(version.applicableScopeJson) : []
+    return version ? scopeDisciplinesOf(version.applicableScopeJson, 'disciplines') : []
   }
   if (row.templateId !== null) {
     const tpl = db.select({ scopeJson: checklistTemplate.applicableScopeJson })
       .from(checklistTemplate).where(eq(checklistTemplate.id, row.templateId)).limit(1).all()[0]
-    return tpl ? templateDisciplinesOf(tpl.scopeJson) : []
+    return tpl ? scopeDisciplinesOf(tpl.scopeJson, 'disciplineCodes') : []
   }
   return []
 }
@@ -348,7 +341,7 @@ export function listMonthlyEntries(db: Dbx, rawMonth: unknown): MonthlyEntryRow[
       batchId: entry.batchId, batchCode, planYear,
       unitId: entry.auditedUnitId, unitCode: unit?.code ?? '', unitName: unit?.name ?? '',
       auditType: entry.auditType,
-      disciplineCodes: scopeDisciplinesOfJson(entry.disciplineCodesJson),
+      disciplineCodes: scopeDisciplinesOf(entry.disciplineCodesJson),
       plannedMonthFrom: entry.plannedMonthFrom, plannedMonthUntil: entry.plannedMonthUntil,
       proposedLeaderId: entry.proposedLeaderId,
       proposedLeaderName: entry.proposedLeaderId !== null ? userNames.get(entry.proposedLeaderId) ?? null : null,
@@ -362,16 +355,6 @@ export function listMonthlyEntries(db: Dbx, rawMonth: unknown): MonthlyEntryRow[
       planChecklistCount: planRowCounts.get(entry.id) ?? 0,
     }
   }).sort((a, z) => a.entryCode.localeCompare(z.entryCode, undefined, { numeric: true }))
-}
-
-/** 条目的专业清单（discipline_codes_json） */
-function scopeDisciplinesOfJson(json: string): string[] {
-  try {
-    const parsed = JSON.parse(json) as unknown
-    return Array.isArray(parsed) ? parsed.filter((c): c is string => typeof c === 'string') : []
-  } catch {
-    return []
-  }
 }
 
 // ---------- 任务：幂等创建（D3） ----------
@@ -740,7 +723,7 @@ function dispatchBlockReasonOf(db: Dbx, row: typeof planChecklist.$inferSelect,
   const ownerId = preparation.assignments[String(row.id)]
   if (ownerId === undefined) return '未分配检查单负责人'
   if (!memberIds.has(ownerId)) return `负责人（用户 ${ownerId}）已不在任务成员里，请重新分配`
-  const check = checkAuthorization(db, ownerId, scopeDisciplinesOf(effective.applicableScopeJson), today)
+  const check = checkAuthorization(db, ownerId, scopeDisciplinesOf(effective.applicableScopeJson, 'disciplines'), today)
   if (!check.ok) return `负责人授权不足：${check.reason}`
   return null
 }
@@ -767,9 +750,6 @@ function assessmentSnapshot(item: typeof checklistItem.$inferSelect, lib: typeof
     checkInstruction: item.checkInstruction,
   }
 }
-
-const executionStatusLabel = (status: string) =>
-  ({ not_started: '未开始', filling: '填写中', submitted: '已提交', returned: '退回补充', approved: '已复核', withdrawn: '已撤回' })[status] ?? status
 
 /**
  * 下发（工单 04 验收第 9—11 条）：先整单校验——每行有生效检查单版本（模板行未转单、或转出检查单未生效，
@@ -896,7 +876,8 @@ export function dispatch(db: Dbx, actor: PlanActor, taskId: number, planChecklis
   })
 }
 
-/** 版本适用范围的原文解析（快照里原样保留结构） */
+/** 版本适用范围的原文解析（快照里原样保留结构——与 scopeDisciplinesOf 的取舍不同：快照要保真不要扁平化，
+ *  不并入带键参数的那一份） */
 function scopeDisciplinesOfJsonSafe(json: string): unknown {
   try {
     return JSON.parse(json)
@@ -1026,9 +1007,6 @@ export interface TaskDetailView {
   preparation: PreparationNote[]
   events: TaskEventRow[]
 }
-
-const taskStatusLabel = (status: string) =>
-  ({ preparing: '排期准备', dispatched: '已下发', in_progress: '进行中', completed: '已完成', withdrawn: '已撤回' })[status] ?? status
 
 /**
  * 任务详情（工单 04 验收第 7 条的数据面）：任务与条目概况、成员、预挂行视图（类型〔检查单/模板〕、来源、

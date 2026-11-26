@@ -366,7 +366,7 @@ describe('工单 02：提交→退回→重提→通过→发布全链', () => {
   })
 
   it('引用更新提示与快照保护：标准检查单出新版后，草稿批次提示并可一键更新；已发布批次不提示、快照不变', async () => {
-    // 建一个草稿批次预挂 ORG 1.1（当前生效第 1 版）
+    // 建一个草稿批次预挂 ORG（组织）1.1（当前生效第 1 版）
     const draft = await apiFetch<{ batchId: number; code: string }>('/api/plans/batches', {
       method: 'POST', body: { planYear: 2028, name: '2028 年度审计计划' },
     })
@@ -374,7 +374,7 @@ describe('工单 02：提交→退回→重提→通过→发布全链', () => {
       method: 'POST',
       body: { name: '2028 南京全面审计', auditedUnitId: unitIdNJ, auditType: 'FA', disciplineCodes: ['ORG'], plannedMonthFrom: '2028-03', plannedMonthUntil: '2028-03', planChecklists: [{ checklistId: org11.id }] },
     })
-    // 直改测试库触发「覆盖发布」现场：服务进程读同一个库文件，再生成一次即出新版（ORG 1.1 → 生效第 2 版）
+    // 直改测试库触发「覆盖发布」现场：服务进程读同一个库文件，再生成一次即出新版（ORG（组织）1.1 → 生效第 2 版）
     db.update(auditItem).set({ guidance: 'e2e sentinel：覆盖发布后的新指导材料。' }).where(eq(auditItem.code, 'ORG 1.1.1')).run()
     expect(await apiFetch('/api/checklists/standard/sync', { method: 'POST' })).toMatchObject({ updated: 1 })
 
@@ -1088,7 +1088,7 @@ describe('工单 09：计划执行跟踪与催办', () => {
   it('跟踪查询：任务明细（实例带首次提交）、总体与按条目完成率、频次到期预警区；完成率与 completionRate 同一份', async () => {
     await loginAs('admin')
     const view = await apiFetch<TrackingView>('/api/plans/tracking?year=2027')
-    // 任务明细：主链条目（AP-2026-001，两张实例都已提交）；专项条目还没有任务（不出现在任务行里）
+    // 任务明细：主链条目（AP（审计项目）-2026-001，两张实例都已提交）；专项条目还没有任务（不出现在任务行里）
     const task = view.tasks.find((t) => t.taskCode === 'AP-2026-001')!
     expect(task).toBeDefined()
     expect(task.entryCode).toBe('PE-2027-0001')
@@ -1113,7 +1113,7 @@ describe('工单 09：计划执行跟踪与催办', () => {
     const march = await apiFetch<TrackingView>('/api/plans/tracking?month=2027-03')
     expect(march.tasks.map((t) => t.taskCode)).toEqual(['AP-2026-001'])
     const thisMonth = await apiFetch<TrackingView>(`/api/plans/tracking?month=${todayInChina().slice(0, 7)}`)
-    expect(thisMonth.tasks).toHaveLength(0) // AP-2026-001 在 2027-03；当前月还没有任务
+    expect(thisMonth.tasks).toHaveLength(0) // AP（审计项目）-2026-001 在 2027-03；当前月还没有任务
     for (const [name, bad] of [['年度', 'year=abc'], ['月份', 'month=2027-13'], ['类型', 'auditType=XX']] as const) {
       const res = await apiFetch(`/api/plans/tracking?${bad}`).catch((e: unknown) => e)
       expect((res as FetchError<any>).statusCode).toBe(400)
@@ -1134,7 +1134,7 @@ describe('工单 09：计划执行跟踪与催办', () => {
 
   it('催办主链：给专项条目建任务并排期到临期（今天±2 天）→ 跟踪页看到临期标记与按条目 0/1 → 催办建通知与事件', async () => {
     await loginAs('admin')
-    // 专项条目（PE-2027-0002，已批准）首次排期建任务
+    // 专项条目（PE（计划条目）-2027-0002，已批准）首次排期建任务
     const specials = await apiFetch<{ items: PlanEntryView[] }>('/api/plans/specials')
     const specialEntry = specials.items.find((e) => e.code === 'PE-2027-0002')!
     expect(specialEntry.status).toBe('active')
@@ -1191,7 +1191,7 @@ describe('工单 09：计划执行跟踪与催办', () => {
   })
 
   it('催办权限与存在性：未登录 401、审计员（无 plan.write）403、不临期 400、对象不存在 404', async () => {
-    // 主链任务（AP-2026-001，结束日期 2027-03——不临期）的标识从跟踪接口按编号定位
+    // 主链任务（AP（审计项目）-2026-001，结束日期 2027-03——不临期）的标识从跟踪接口按编号定位
     await loginAs('admin')
     const view = await apiFetch<TrackingView>('/api/plans/tracking')
     const mainTask = view.tasks.find((t) => t.taskCode === 'AP-2026-001')!

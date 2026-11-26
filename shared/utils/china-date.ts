@@ -13,3 +13,12 @@ export const CHINA_OFFSET_MS = 8 * 60 * 60 * 1000
 export function todayInChina(now: Date = new Date()): string {
   return new Date(now.getTime() + CHINA_OFFSET_MS).toISOString().slice(0, 10)
 }
+
+/** 零时区时间串或日期 → 中国时区的「年-月-日」；没有时区标记的串无从换算，按原样截取日期。
+ *  原先住在 plan-derivation（服务端日期换算），编号服务又自写一份年/年月提取——三处并行收在这一份
+ *  （R09 判断题，里程碑末专项清理；各服务的导入直接走本份，plan-derivation 不再转出以免自动导入重名） */
+export function chinaDateOf(value: string): string {
+  const ms = value.endsWith('Z') ? Date.parse(value) : Number.NaN
+  if (Number.isNaN(ms)) return value.slice(0, 10)
+  return new Date(ms + CHINA_OFFSET_MS).toISOString().slice(0, 10)
+}

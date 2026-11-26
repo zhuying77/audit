@@ -35,7 +35,11 @@ import {
   checklistExecution, checklistVersion, executionSubmission, issue, organization,
 } from '../db/schema'
 import { insertWithCodeRetry, nextIssueNumber } from './numbering-service'
-import { ExecutionDenied, ExecutionNotFound, ExecutionRejected, recordExecutionEvent, isTaskLeader, isProblemConclusion } from './execution-service'
+import {
+  ExecutionDenied, ExecutionNotFound, ExecutionRejected, recordExecutionEvent, isTaskLeader, isProblemConclusion,
+  displayNoOf, type AssessmentSourceSnapshot,
+} from './execution-service'
+import { executionStatusLabel } from './execution-labels'
 import type { PlanActor } from './plan-service'
 
 type Dbx = BetterSQLite3Database<typeof import('../db/schema')>
@@ -293,11 +297,10 @@ function issueVersionRevisionNo(db: Dbx, versionId: number): number {
   return db.select({ revisionNo: checklistVersion.revisionNo }).from(checklistVersion).where(eq(checklistVersion.id, versionId)).limit(1).all()[0]?.revisionNo ?? 0
 }
 
+/** 评估行显示编号——复用执行服务的 displayNoOf（R13 判断题，里程碑末专项清理：原先这里重写同一套
+ *  CUS（自定义）-/TMP（临时）-/条款编号规则）；传入的是评估行来源快照的宽松解析结果，形状兼容 */
 function issueDisplayNoOf(row: typeof assessment.$inferSelect, source: Partial<IssueSourceSnapshot>): string {
-  if (row.sourceType === 'standard') return (source as { code?: string | null }).code ?? row.itemKey
-  if (row.sourceType === 'internal') return /^C:(\d+)$/.exec(row.itemKey) ? `CUS-${/^C:(\d+)$/.exec(row.itemKey)![1]}` : row.itemKey
-  const m = /^T:(\d+)$/.exec(row.itemKey)
-  return m ? `TMP-${m[1]}` : row.itemKey
+  return displayNoOf(row, source as unknown as AssessmentSourceSnapshot)
 }
 
 // ---------- 提交校验（EXEC-09；D10 门槛；不写库的纯校验，页面「提交」前可调预检接口） ----------
@@ -571,7 +574,7 @@ export function review(db: Dbx, actor: PlanActor, executionId: number, input: Re
   if (!isTaskLeader(db, execution, actor.id))
     ExecutionDeniedThrow('只有任务组长可以复核这张检查单（复核权来自任务角色，不是权限码）')
   if (execution.status !== 'submitted')
-    reject(`实例当前状态是「${({ not_started: '未开始', filling: '填写中', returned: '退回补充', approved: '已复核', withdrawn: '已撤回' })[execution.status] ?? execution.status}」，只有已提交待复核的实例可以复核`)
+    reject(`实例当前状态是「${executionStatusLabel(execution.status)}」，只有已提交待复核的实例可以复核`)
   const decision = input.decision
   if (decision !== 'approve' && decision !== 'return')
     reject('复核决定必须是 approve（通过）或 return（退回）')

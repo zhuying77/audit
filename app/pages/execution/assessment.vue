@@ -638,7 +638,7 @@ const assessedCount = computed(() => (detail.value?.items ?? []).filter((i) => i
             <el-form-item label="参考文件及章节">
               <div class="list-editor">
                 <div v-for="(row, index) in form.referenceDocuments" :key="index" class="list-row">
-                  <el-input v-model="form.referenceDocuments[index]" placeholder="文件名与章节（如 ORG 手册 1.2.3）" @input="onEdit" />
+                  <el-input v-model="form.referenceDocuments[index]" placeholder="文件名与章节（如 ORG（组织）手册 1.2.3）" @input="onEdit" />
                   <el-button link type="danger" @click="removeListRow(form.referenceDocuments, index)">删除</el-button>
                 </div>
                 <el-button size="small" link type="primary" @click="addListRow(form.referenceDocuments)">添加参考文件</el-button>

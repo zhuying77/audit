@@ -18,7 +18,7 @@
 //（先清旁文件再建，跑完整条迁移链并装入种子；连库经 DATABASE_URL 与 UPLOAD_DIR 两个环境变量显式指向专属库），
 // 不触碰真实开发库 data/audit.db 一族文件与真实存档 data/uploads；结束时比对两者前后状态。
 // 前置数据照工单 04 的下发链构造（同 test/execution-service.test.ts 的写法）：发布真实 ORG（组织）分册并生成
-// 标准检查单（22 张）→ 建批次（预挂 ORG 1.1/1.2/1.3）走完审批发布 → 任务、成员、负责人 → 下发三张实例。
+// 标准检查单（22 张）→ 建批次（预挂 ORG（组织）1.1/1.2/1.3）走完审批发布 → 任务、成员、负责人 → 下发三张实例。
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import Database from 'better-sqlite3'

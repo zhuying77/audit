@@ -16,6 +16,7 @@ import type { ChecklistListRow } from '~~/server/utils/checklist-query-service'
 import type { PublishedTemplateRow } from '~~/server/utils/checklist-template-service'
 import type { OrgNode, UserProfile } from '~~/server/utils/user-service'
 import { DISCIPLINE_NAMES } from '~~/server/utils/disciplines'
+import { flattenOrgs } from '~/utils/org-tree'
 import { useAuthStore } from '~/stores/auth'
 import { errorReason } from '~/utils/error-reason'
 import { formatChinaTime } from '~/utils/china-time'
@@ -397,19 +398,14 @@ interface OrgOption { id: number; code: string; name: string }
 const orgOptions = ref<OrgOption[]>([])
 const leaderOptions = ref<UserProfile[]>([])
 
-function flattenOrgs(nodes: OrgNode[], out: OrgOption[] = []): OrgOption[] {
-  for (const node of nodes) {
-    if (node.status === 'active') out.push({ id: node.id, code: node.code, name: node.name })
-    flattenOrgs(node.children, out)
-  }
-  return out
-}
-
 async function loadOrgOptions() {
   if (orgOptions.value.length) return
   try {
     const res = await $fetch<{ items: OrgNode[] }>('/api/roster/organizations')
+    // 扁平化共用 app/utils/org-tree.ts（R15 判断题，里程碑末专项清理——原先与跟踪页各有一份）；在用过滤保留在本页
     orgOptions.value = flattenOrgs(res.items)
+      .filter((n) => n.status === 'active')
+      .map((n) => ({ id: n.id, code: n.code, name: n.name }))
   } catch (err) {
     ElMessage.error(errorReason(err, '单位清单加载失败，请稍后重试'))
   }
@@ -527,8 +523,6 @@ async function refreshReferences() {
 const CHANGE_STATUS: Record<string, 'warning' | 'primary' | 'danger' | 'success' | 'info'> = {
   draft: 'warning', under_review: 'primary', returned: 'danger', approved: 'success', rejected: 'info',
 }
-const changeStatusLabel = (status: string) =>
-  ({ draft: '草稿', under_review: '审批中', returned: '已退回', approved: '已批准', rejected: '已否决' })[status] ?? status
 /** 时间线的对象类型标签（条目 / 变更单 / 任务 / 检查单实例） */
 const HISTORY_OBJECT_LABELS: Record<string, string> = {
   audit_plan_entry: '条目', plan_change: '变更单', audit_task: '任务', checklist_execution: '检查单实例',
@@ -560,7 +554,7 @@ async function loadChanges(entryId: number) {
   }
 }
 
-/** 调减申请清单里一行的范围摘要（如「调减 2 张：ORG 1.1、ORG 1.3」） */
+/** 调减申请清单里一行的范围摘要（如「调减 2 张：ORG（组织）1.1、ORG（组织）1.3」） */
 function changeScopeText(change: PlanChangeView): string {
   const before = change.beforeSnapshot as { reducedPlanChecklistIds?: number[]; planChecklists?: { id: number; code: string | null }[] } | null
   const ids = before?.reducedPlanChecklistIds ?? []
@@ -1118,7 +1112,7 @@ const attachSummary = (entry: PlanEntryView) => {
       <el-table v-loading="changeLoading" :data="changeList" border size="small" empty-text="还没有调减申请（对生效条目点「发起调减」）">
         <el-table-column label="状态" width="90">
           <template #default="{ row }">
-            <el-tag size="small" :type="CHANGE_STATUS[(row as PlanChangeView).status] ?? 'info'">{{ changeStatusLabel((row as PlanChangeView).status) }}</el-tag>
+            <el-tag size="small" :type="CHANGE_STATUS[(row as PlanChangeView).status] ?? 'info'">{{ (row as PlanChangeView).statusLabel }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column label="调减范围" min-width="170" show-overflow-tooltip>

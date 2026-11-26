@@ -248,7 +248,7 @@ export function normalizeEntryFields(db: Dbx, input: EntryFieldsInput): Normaliz
   const auditType = input.auditType
   if (typeof auditType !== 'string' || !(AUDIT_TYPES as readonly string[]).includes(auditType))
     reject(`审计类型不合法：${String(auditType)}（只认 ${AUDIT_TYPES.join(' / ')}——FA（全面审计）、SA（系统审计）、SP（专项审计）、AO（航站外委审计）、AI（驻站机构审计））`)
-  // 专业清单：非空、适用专业；FA 联动七专业、SA 限单专业
+  // 专业清单：非空、适用专业；FA（全面审计）联动七专业、SA（系统审计）限单专业
   const rawDisciplines = input.disciplineCodes
   if (!Array.isArray(rawDisciplines) || rawDisciplines.length === 0) reject('专业范围至少选一个专业')
   const cleaned: string[] = []
@@ -1516,11 +1516,14 @@ function guardReductionRows(db: Dbx, entryId: number, ids: number[]): typeof pla
   for (const id of ids) {
     const row = db.select().from(planChecklist).where(eq(planChecklist.id, id)).limit(1).all()[0]
     if (!row || row.planEntryId !== entryId) throw new PlanNotFound(`计划行 ${id} 不存在或不属于这个条目`)
-    if (row.status !== 'active') reject(`计划行（${reductionSnapshotRow(db, row).code ?? id}）已调减，不能重复调减`)
     const [execution] = db.select({ firstFilledAt: checklistExecution.firstFilledAt })
       .from(checklistExecution).where(eq(checklistExecution.planChecklistId, row.id)).limit(1).all()
-    if (execution && execution.firstFilledAt !== null)
-      reject(`检查单 ${reductionSnapshotRow(db, row).code ?? id} 已有填写内容，不能调减（已填写实例受保护；混在申请里的整单不受理）`)
+    // 行快照只在要拒绝时取一次、两条拒绝原因复用（R17 判断题，里程碑末专项清理——原先两条各查一遍）
+    if (row.status !== 'active' || (execution && execution.firstFilledAt !== null)) {
+      const code = reductionSnapshotRow(db, row).code ?? id
+      if (row.status !== 'active') reject(`计划行（${code}）已调减，不能重复调减`)
+      reject(`检查单 ${code} 已有填写内容，不能调减（已填写实例受保护；混在申请里的整单不受理）`)
+    }
     rows.push(row)
   }
   return rows

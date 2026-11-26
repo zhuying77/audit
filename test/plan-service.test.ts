@@ -47,8 +47,9 @@ import { createTemplate, publishTemplate } from '../server/utils/checklist-templ
 import { nextBatchCode, nextEntryCode, nextIssueNumber, nextTaskCode, insertWithCodeRetry } from '../server/utils/numbering-service'
 import {
   addMonths, completionRate, completionRateByEntry, coveragePreview, dueHint, lastAuditFacts, loadAuditFrequency,
-  nextDueDate, chinaDateOf, tierCodeOfAuditType,
+  nextDueDate, tierCodeOfAuditType,
 } from '../server/utils/plan-derivation'
+import { chinaDateOf } from '#shared/utils/china-date'
 import {
   createBatch, copyEntry, createReduction, deleteBatch, deleteEntry, deleteReduction, entryChangeHistory,
   getBatchDetail, listBatches, listChanges, listSpecialEntries, listStaleReferences, PlanNotFound, PlanRejected,
@@ -112,7 +113,7 @@ const userIdByAccount = (account: string) => {
   if (!row) throw new Error(`用户 ${account} 不存在`)
   return row.id
 }
-/** 标准检查单（编号如 ORG 1.1）的标识与其当前生效版本标识 */
+/** 标准检查单（编号如 ORG（组织）1.1）的标识与其当前生效版本标识 */
 const stdChecklist = (code: string) => {
   const [cl] = db.select().from(checklist).where(eq(checklist.code, code)).limit(1).all()
   if (!cl) throw new Error(`检查单 ${code} 不存在`)
@@ -323,7 +324,7 @@ describe('工单 01：条目录入校验（每条规则一个被拒用例）', (
 
   const base = { name: '校验条目', auditedUnitId: orgIdByCode(NJ), auditType: 'SA', disciplineCodes: ['ORG'], plannedMonthFrom: '2028-01', plannedMonthUntil: '2028-02' }
 
-  it('合法年度条目：编号 PE-<年>-四位序号、FA（全面审计）联动为适用七专业、记 created 事件', () => {
+  it('合法年度条目：编号 PE（计划条目）-<年>-四位序号、FA（全面审计）联动为适用七专业、记 created 事件', () => {
     const created = upsertEntry(db, ACTOR, { ...base, sourceType: 'annual', batchId, auditType: 'FA', disciplineCodes: ['ORG', 'FLT'] }, NOW)
     expect(created.code).toBe('PE-2028-0001')
     expect(created.status).toBe('draft')
@@ -494,15 +495,15 @@ describe('工单 01：预挂、复制与删除', () => {
 // ———————————————— 覆盖预演与完成率（工单 01 验收第 5 条） ————————————————
 
 describe('工单 01：覆盖预演与完成率（事实推导，不回写库）', () => {
-  /** 事实批次 B0（已发布）：南京 FA（ORG、MNT 两行都有提交事实）＋运控 SA MNT（有提交事实） */
+  /** 事实批次 B0（已发布）：南京 FA（全面审计）（ORG（组织）、MNT（维修）两行都有提交事实）＋运控 SA（系统审计）MNT（维修）（有提交事实） */
   let b0Id = 0
   let e0aId = 0
   let e0bId = 0
-  /** 预演批次 B1（草稿）：E1 南京 FA 2027-03~04（组长史国向）、E2 运控 SA ORG 2027-03（同组长）、E3 南京 SA FLT（不预挂） */
+  /** 预演批次 B1（草稿）：E1 南京 FA（全面审计）2027-03~04（组长史国向）、E2 运控 SA（系统审计）ORG（组织）2027-03（同组长）、E3 南京 SA（系统审计）FLT（飞行）（不预挂） */
   let b1Id = 0
   let e1Id = 0
   let e2Id = 0
-  /** 已批准专项 S1（运控 SP ORG，有提交事实）——专项实例不计入上次审计事实、计入完成率 */
+  /** 已批准专项 S1（运控 SP（专项审计）ORG（组织），有提交事实）——专项实例不计入上次审计事实、计入完成率 */
   let s1Id = 0
   let s1RowId = 0
   /** 提交事实实例的标识（问题编号分组用例借它建评估） */
@@ -547,7 +548,7 @@ describe('工单 01：覆盖预演与完成率（事实推导，不回写库）'
     reviewBatch(db, ACTOR, b0Id, { decision: 'approve' }, NOW)
     publishPlanBatch(db, ACTOR, b0Id, NOW)
 
-    // 构造执行事实：南京 ORG（2025-03-10）、南京 MNT（2024-06-01）、运控 MNT（2025-05-20）——单位×专业聚合取最近
+    // 构造执行事实：南京 ORG（组织）（2025-03-10）、南京 MNT（维修）（2024-06-01）、运控 MNT（维修）（2025-05-20）——单位×专业聚合取最近
     const rowsA = planRowsOf(e0aId)
     factExecutionId = insertExecutionFact({
       planChecklistId: rowsA[0]!.id, checklistId: rowsA[0]!.checklistId!, checklistVersionId: rowsA[0]!.checklistVersionId!,
@@ -563,7 +564,7 @@ describe('工单 01：覆盖预演与完成率（事实推导，不回写库）'
       owner: adminId, submittedAt: '2025-05-20T01:00:00.000Z', taskCode: 'AP-2026-903', planEntryId: e0bId,
     })
 
-    // 已批准专项 S1：运控 SP ORG，有提交事实（2025-07-01）——专项不计入上次审计事实
+    // 已批准专项 S1：运控 SP（专项审计）ORG（组织），有提交事实（2025-07-01）——专项不计入上次审计事实
     s1Id = upsertEntry(db, ACTOR, {
       sourceType: 'special', name: '运控专项核对', auditedUnitId: orgIdByCode(YXKZ), auditType: 'SP',
       disciplineCodes: ['ORG'], plannedMonthFrom: '2026-11', plannedMonthUntil: '2026-11',
@@ -614,7 +615,7 @@ describe('工单 01：覆盖预演与完成率（事实推导，不回写库）'
     expect(preview).not.toBeNull()
     const rowOf = (entryIdArg: number, discipline: string) =>
       preview!.rows.find((r) => r.entryId === entryIdArg && r.discipline === discipline)
-    // 南京 FA 条目的七专业行：ORG 有事实（到期 2027-03-10，距今约 3 个多月 → 正常）、MNT 已逾期、FLT 无记录
+    // 南京 FA（全面审计）条目的七专业行：ORG（组织）有事实（到期 2027-03-10，距今约 3 个多月 → 正常）、MNT（维修）已逾期、FLT（飞行）无记录
     const orgRow = rowOf(e1Id, 'ORG')!
     expect(orgRow).toMatchObject({ lastAuditOn: '2025-03-10', nextDueOn: '2027-03-10', hint: 'ok', arrangementsInBatch: 1 })
     const mntRow = rowOf(e1Id, 'MNT')!
@@ -622,8 +623,8 @@ describe('工单 01：覆盖预演与完成率（事实推导，不回写库）'
     const fltRow = rowOf(e1Id, 'FLT')!
     expect(fltRow).toMatchObject({ lastAuditOn: null, nextDueOn: null, hint: 'no_record' })
     expect(fltRow!.entryCode).toBe('PE-2027-0001')
-    expect(fltRow!.arrangementsInBatch).toBe(2) // E3（SA FLT）与本条目重复覆盖了南京×飞行——重复安排在 duplicates 里提示
-    // 运控 SA ORG 行：无事实（专项实例不计）→ 无实施记录；运控 MNT 有事实但本批未安排 → 缺项行
+    expect(fltRow!.arrangementsInBatch).toBe(2) // E3（SA（系统审计）FLT（飞行））与本条目重复覆盖了南京×飞行——重复安排在 duplicates 里提示
+    // 运控 SA（系统审计）ORG（组织）行：无事实（专项实例不计）→ 无实施记录；运控 MNT（维修）有事实但本批未安排 → 缺项行
     const yxRow = rowOf(e2Id, 'ORG')!
     expect(yxRow).toMatchObject({ hint: 'no_record' })
     const gapRow = preview!.rows.find((r) => r.entryId === null && r.unitName === '运行控制中心')
@@ -644,7 +645,7 @@ describe('工单 01：覆盖预演与完成率（事实推导，不回写库）'
   })
 
   it('问题编号按「年月＋类型＋单位」分组递增（借事实实例建评估与问题行验证 SEQ）', () => {
-    // 给南京 ORG 的提交事实挂一条评估，再建编号 001 的问题行；同分组的下一个编号应是 002
+    // 给南京 ORG（组织）的提交事实挂一条评估，再建编号 001 的问题行；同分组的下一个编号应是 002
     const [libItem] = db.select().from(auditItem).where(and(eq(auditItem.code, 'ORG 1.1.1'), eq(auditItem.versionCode, 'Ed18R1'))).limit(1).all()
     const [assess] = db.insert(assessment).values({
       executionId: factExecutionId, itemKey: 'S:ORG 1.1.1', sourceType: 'standard', standardItemId: libItem!.id,
@@ -774,7 +775,7 @@ describe('工单 02：整批提交、审批与发布', () => {
     expect(snapshotValue.batchCode).toBe(row.code)
     expect(snapshotValue.entries).toHaveLength(1)
     const entrySnapshot = snapshotValue.entries[0]!
-    expect(entrySnapshot).toMatchObject({ code: 'PE-2033-0002', auditType: 'SA' }) // PE-2033-0001 已被「无流程配置条目」占用
+    expect(entrySnapshot).toMatchObject({ code: 'PE-2033-0002', auditType: 'SA' }) // PE（计划条目）-2033-0001 已被「无流程配置条目」占用
     expect(entrySnapshot.planChecklists[0]).toMatchObject({ kind: 'checklist', checklistCode: cl1Code, checklistVersionRevisionNo: 1 })
     expect(entrySnapshot.planChecklists[0]!.originalSelection).toMatchObject({ kind: 'checklist', checklistVersionRevisionNo: 1, publishedAtSelected: true })
     // 条目：发布范围快照（同粒度）＋状态 active
@@ -975,18 +976,18 @@ describe('工单 03：计划变更·调减（申请、审批、应用、完成�
     ex62 = executionOfRowId(row62)
     ex63 = executionOfRowId(row63)
     // 构造三行状态（票面验收的完成率构造：一行已提交、一行已填写未提交不可调、一行未实施被调）：
-    // - ORG 1.1：已提交（first_filled_at＋first_submitted_at 直插事实——完成分子保留）
+    // - ORG（组织）1.1：已提交（first_filled_at＋first_submitted_at 直插事实——完成分子保留）
     db.update(checklistExecution).set({
       firstFilledAt: '2035-03-10T02:00:00.000Z', status: 'submitted', firstSubmittedAt: '2035-03-10T03:00:00.000Z',
     }).where(eq(checklistExecution.id, ex61)).run()
-    // - ORG 1.2：已填写未提交（走真实保存锁版路径——saveAssessment 实质内容写 first_filled_at）
+    // - ORG（组织）1.2：已填写未提交（走真实保存锁版路径——saveAssessment 实质内容写 first_filled_at）
     const [verRow] = db.select().from(checklistExecution).where(eq(checklistExecution.id, ex62)).limit(1).all()
     const item = db.select().from(assessment).where(eq(assessment.executionId, ex62)).all()[0]!
     saveAssessment(db, ZHANG, ex62, item.itemKey, {
       updatedRevision: item.updatedRevision, checklistVersionId: verRow!.checklistVersionId,
       comment: '现场说明（已填写实例的保护用例）',
     }, NOW)
-    // - ORG 1.3：保持未实施（not_started、first_filled_at 空）——被调减的一行
+    // - ORG（组织）1.3：保持未实施（not_started、first_filled_at 空）——被调减的一行
 
     // 整条调减用的单行条目 E7（2036 批次，已发布、未下发）
     const b7Id = createBatch(db, ACTOR, { planYear: 2036, name: '2036 年度审计计划（整条调减）' }, NOW).batchId
@@ -1040,12 +1041,12 @@ describe('工单 03：计划变更·调减（申请、审批、应用、完成�
     expect(before.entryStatus).toBe('active')
     expect(before.reducedPlanChecklistIds).toEqual([row63])
     expect(before.planChecklists.map((r) => r.id)).toEqual([row61, row62, row63])
-    // 快照带实例状态：ORG 1.1 已提交、ORG 1.2 已填写（first_filled_at 非空）、ORG 1.3 未填写
+    // 快照带实例状态：ORG（组织）1.1 已提交、ORG（组织）1.2 已填写（first_filled_at 非空）、ORG（组织）1.3 未填写
     const snapshotById = new Map(before.planChecklists.map((r) => [r.id, r]))
     expect(snapshotById.get(row61)!.firstFilledAt).not.toBeNull()
     expect(snapshotById.get(row62)!.firstFilledAt).not.toBeNull()
     expect(snapshotById.get(row63)!.firstFilledAt).toBeNull()
-    // 后快照＝调减后范围（ORG 1.3 移出）
+    // 后快照＝调减后范围（ORG（组织）1.3 移出）
     expect(after.planChecklists.map((r) => r.id)).toEqual([row61, row62])
     // created 业务事件（对象类型 plan_change）
     const events = eventsOf('plan_change', created.changeId)
@@ -1126,7 +1127,7 @@ describe('工单 03：计划变更·调减（申请、审批、应用、完成�
     const queue = listQueue(db, { view: 'pending', actor: ACTOR }, NOW)
     expect(queue.items.some((r) => r.executionId === ex63)).toBe(false)
     expect(queue.items.some((r) => r.executionId === ex62)).toBe(true)
-    // 完成率分母排除（delta 口径）：南京切片分母减一、分子不变（已提交的 ORG 1.1 仍在分子里）
+    // 完成率分母排除（delta 口径）：南京切片分母减一、分子不变（已提交的 ORG（组织）1.1 仍在分子里）
     const rateAfter = completionRate(db, { unitId: orgIdByCode(NJ) }, NOW)
     expect(rateAfter.denominator).toBe(rateBefore.denominator - 1)
     expect(rateAfter.numerator).toBe(rateBefore.numerator)

@@ -43,7 +43,7 @@ import {
   EVIDENCE_MAX_BYTES, EvidenceDenied, EvidenceNotFound, EvidenceRejected, listEvidence, openEvidence,
   removeEvidence, uploadEvidence,
 } from '../server/utils/evidence-service'
-import { chinaDateOf } from '../server/utils/plan-derivation'
+import { chinaDateOf } from '#shared/utils/china-date'
 import { createTestIsolation } from './helpers/test-isolation'
 
 const repoRoot = join(import.meta.dirname, '..')
@@ -109,7 +109,7 @@ const orgIdByCode = (code: string) => {
   if (!row) throw new Error(`组织 ${code} 不存在`)
   return row.id
 }
-/** 标准检查单（编号如 ORG 1.1）的标识与其当前生效版本 */
+/** 标准检查单（编号如 ORG（组织）1.1）的标识与其当前生效版本 */
 const stdChecklist = (code: string) => {
   const [cl] = db.select().from(checklist).where(eq(checklist.code, code)).limit(1).all()
   if (!cl) throw new Error(`检查单 ${code} 不存在`)

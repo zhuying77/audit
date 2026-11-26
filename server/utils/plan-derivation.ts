@@ -1,7 +1,7 @@
 // 计划推导模块（M2（里程碑 2，计划与执行）工单 01 建，跟踪页（工单 09）后续消费）：频次与到期按**事实推导**，
 // 全部只读、不回写业务表（必列义务③；设计文档 8.4 节）。口径：
 // - 上次审计日期：实例首次提交事实（checklist_execution.first_submitted_at）按被审计单位×专业聚合——
-//   联任务、条目取单位；专业取实例所引用检查单版本的适用范围；专项（SP，专项审计）条目的实例不计入
+//   联任务、条目取单位；专业取实例所引用检查单版本的适用范围；专项（SP（专项审计））条目的实例不计入
 //   （D13：专项不作为周期审计事实，不更新上次审计日期）；
 // - 下次到期日＝上次审计日期＋适用间隔（档位映射 D13：FA（全面审计）→注册期档 24 个月、SA（系统审计）→年度档
 //   12 个月、AO（航站外委审计）/AI（驻站机构审计）→三年档 36 个月、SP（专项审计）不计），档位与临期/逾期阈值
@@ -20,7 +20,7 @@ import {
   appSetting, auditPlanBatch, auditPlanEntry, auditTask, checklistExecution, checklistVersion,
   organization, planChecklist, appUser,
 } from '../db/schema'
-import { CHINA_OFFSET_MS } from '#shared/utils/china-date'
+import { chinaDateOf } from '#shared/utils/china-date'
 import { DISCIPLINE_CODES } from './disciplines'
 
 type Dbx = BetterSQLite3Database<typeof import('../db/schema')>
@@ -63,12 +63,9 @@ export function loadAuditFrequency(db: Dbx): AuditFrequencyConfig | null {
   }
 }
 
-/** 零时区时间串或日期 → 中国时区的「年-月-日」；没有时区标记的串无从换算，按原样截取日期 */
-export function chinaDateOf(value: string): string {
-  const ms = value.endsWith('Z') ? Date.parse(value) : Number.NaN
-  if (Number.isNaN(ms)) return value.slice(0, 10)
-  return new Date(ms + CHINA_OFFSET_MS).toISOString().slice(0, 10)
-}
+// 零时区时间串或日期 → 中国时区的「年-月-日」（chinaDateOf）的实现已收进 shared/utils/china-date.ts
+// （R09 判断题，里程碑末专项清理：编号服务的年/年月提取与服务端日期换算三处并行合一）——本模块内部
+// 使用与各服务的导入都直接走 shared 那一份，不再从本模块转出（避免 Nuxt（前端框架）自动导入报重名）。
 
 /** 日期加月份（按日历月推，月内日超出时夹到月末）：'YYYY-MM-DD' + months → 'YYYY-MM-DD' */
 export function addMonths(date: string, months: number): string {
@@ -98,6 +95,11 @@ export function nextDueDate(lastOn: string, auditType: string, config: AuditFreq
   return addMonths(lastOn, tier.intervalMonths as number)
 }
 
+/** 两个「年-月-日」之间的天数（a−b；零时区口径取整）——dueHint（到期临期窗口）与跟踪服务
+ *  （任务临期/逾期天数）原先各写一份公式，收在这一份（R15 判断题，里程碑末专项清理） */
+export const daysBetween = (a: string, b: string): number =>
+  Math.round((Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86400000)
+
 /** 到期提示档位（预演与预警共用）：已逾期（到期日早于今天）/ 临期（今天起至最外档提前天数内）/ 正常；
  *  没有到期日或没有配置时返回 null（页面显示「—」） */
 export function dueHint(nextDueOn: string | null, today: string, config: AuditFrequencyConfig | null): 'overdue' | 'dueSoon' | 'ok' | null {
@@ -106,7 +108,7 @@ export function dueHint(nextDueOn: string | null, today: string, config: AuditFr
   const remindDays = (config?.auditDueRemindDays ?? []).filter((n) => Number.isInteger(n) && (n as number) > 0) as number[]
   if (remindDays.length) {
     const window = Math.max(...remindDays)
-    const daysLeft = Math.round((Date.parse(`${nextDueOn}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86400000)
+    const daysLeft = daysBetween(nextDueOn, today)
     if (daysLeft <= window) return 'dueSoon'
   }
   return 'ok'

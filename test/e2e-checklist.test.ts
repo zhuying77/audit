@@ -183,7 +183,7 @@ describe('M1（里程碑 1）工单 06：状态接口与生成用同一个比较
     // 状态接口显示需更新 1 张（与生成用同一个比较）
     expect(await apiFetch('/api/checklists/standard/status')).toEqual({ publishedGroups: GOLDEN_GROUPS, generated: GOLDEN_GROUPS - 1, pending: 1 })
 
-    // 生成 → ORG 1.1 出第 2 版并生效、第 1 版转历史；状态回到 0
+    // 生成 → ORG（组织）1.1 出第 2 版并生效、第 1 版转历史；状态回到 0
     expect(await apiFetch('/api/checklists/standard/sync', { method: 'POST' })).toEqual({ created: 0, updated: 1, unchanged: GOLDEN_GROUPS - 1 })
     expect(await apiFetch('/api/checklists/standard/status')).toEqual({ publishedGroups: GOLDEN_GROUPS, generated: GOLDEN_GROUPS, pending: 0 })
 
@@ -242,7 +242,7 @@ describe('M1（里程碑 1）工单 07：自制检查单的新建、保存、读
     expect(blank.revisionNo).toBe(1)
     expect(blank.code).toMatch(/^CK-\d{4}-\d{3}$/)
 
-    // 来源二：从标准检查单引用（ORG 1.1 生效版 4 项照搬）
+    // 来源二：从标准检查单引用（ORG（组织）1.1 生效版 4 项照搬）
     const stdList = await apiFetch<{ items: ChecklistListRow[] }>('/api/checklists?kind=standard&q=ORG 1.1&size=10')
     const std = stdList.items.find((r) => r.code === 'ORG 1.1')!
     const refCreated = await apiFetch<{ checklistId: number; code: string }>('/api/checklists', {
@@ -909,7 +909,7 @@ describe('工单 11：模板导出、导入与三个落点查询', () => {
       `/api/checklists?standardItemId=${sourceStdItemIdGlobal}&size=100`)
     const codes = referencing.items.map((r) => r.code)
     expect(codes).toContain('ORG 1.1')
-    expect(referencing.items.some((r) => r.name === '端到端审批链单')).toBe(true) // 生效版本引用 ORG 1.1.1 的自制单
+    expect(referencing.items.some((r) => r.name === '端到端审批链单')).toBe(true) // 生效版本引用 ORG（组织）1.1.1 的自制单
     expect(referencing.items.some((r) => r.id === draftOnly.checklistId)).toBe(false) // 草稿单没有生效版本
     const notReferencing = await apiFetch<{ items: ChecklistListRow[] }>(
       `/api/checklists?standardItemId=${sourceStdItemIdGlobal + 100000}&size=100`)

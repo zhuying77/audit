@@ -9,6 +9,10 @@
 import type { TrackingView, TrackingTaskRow, FrequencyDueRow } from '~~/server/utils/tracking-service'
 import type { OrgNode, UserProfile } from '~~/server/utils/user-service'
 import { AUDIT_TYPE_NAMES } from '~~/server/utils/plan-service'
+// 状态的中文词表从服务端单一来源导入（R15 判断题，里程碑末专项清理——原先与月度工作区页各抄一份、口径易走样）；
+// 该模块零依赖，页面打包无服务端代码（同 disciplines 的口径）
+import { executionStatusLabel, taskStatusLabel } from '~~/server/utils/execution-labels'
+import { flattenOrgs } from '~/utils/org-tree'
 import { useAuthStore } from '~/stores/auth'
 import { errorReason } from '~/utils/error-reason'
 
@@ -18,27 +22,17 @@ const auth = useAuthStore()
 /** 催办需编制权限（plan.write）；服务端校验不依赖按钮显隐 */
 const canWrite = computed(() => auth.can('plan.write'))
 
-/** 实例状态的中文标签与标签色（与任务工作区同一套显示） */
-const EXECUTION_STATUS: Record<string, { label: string; type: 'success' | 'info' | 'warning' | 'danger' | 'primary' }> = {
-  not_started: { label: '未开始', type: 'primary' },
-  filling: { label: '填写中', type: 'warning' },
-  submitted: { label: '已提交', type: 'success' },
-  returned: { label: '退回补充', type: 'danger' },
-  approved: { label: '已复核', type: 'success' },
-  withdrawn: { label: '已撤回', type: 'info' },
+/** 实例与任务状态标签的配色（文字词表见服务端 execution-labels.ts；与任务工作区同一套显示） */
+const EXECUTION_STATUS_TYPE: Record<string, 'success' | 'info' | 'warning' | 'danger' | 'primary'> = {
+  not_started: 'primary', filling: 'warning', submitted: 'success', returned: 'danger', approved: 'success', withdrawn: 'info',
 }
-const executionTag = (status: string) => EXECUTION_STATUS[status]?.type ?? 'info'
-const executionLabel = (status: string) => EXECUTION_STATUS[status]?.label ?? status
-/** 任务状态的中文标签 */
-const TASK_STATUS: Record<string, { label: string; type: 'success' | 'info' | 'warning' | 'danger' | 'primary' }> = {
-  preparing: { label: '排期准备', type: 'warning' },
-  dispatched: { label: '已下发', type: 'primary' },
-  in_progress: { label: '进行中', type: 'primary' },
-  completed: { label: '已完成', type: 'success' },
-  withdrawn: { label: '已撤回', type: 'info' },
+const TASK_STATUS_TYPE: Record<string, 'success' | 'info' | 'warning' | 'danger' | 'primary'> = {
+  preparing: 'warning', dispatched: 'primary', in_progress: 'primary', completed: 'success', withdrawn: 'info',
 }
-const taskTag = (status: string) => TASK_STATUS[status]?.type ?? 'info'
-const taskLabel = (status: string) => TASK_STATUS[status]?.label ?? status
+const executionTag = (status: string) => EXECUTION_STATUS_TYPE[status] ?? 'info'
+const executionLabel = (status: string) => executionStatusLabel(status)
+const taskTag = (status: string) => TASK_STATUS_TYPE[status] ?? 'info'
+const taskLabel = (status: string) => taskStatusLabel(status)
 const auditTypeOptions = Object.entries(AUDIT_TYPE_NAMES).map(([value, label]) => ({ value, label }))
 
 /** 完成率文案：分子/分母与百分比；空分母「—」（不冒充 0%） */
@@ -97,14 +91,6 @@ onMounted(() => { void loadTracking() })
 const unitOptions = ref<{ id: number; label: string }[]>([])
 const leaderOptions = ref<UserProfile[]>([])
 
-function flattenOrgs(nodes: OrgNode[], out: OrgNode[] = []): OrgNode[] {
-  for (const node of nodes) {
-    out.push(node)
-    flattenOrgs(node.children, out)
-  }
-  return out
-}
-
 onMounted(async () => {
   try {
     const [orgs, auditors] = await Promise.all([
@@ -136,14 +122,14 @@ const frequencyWarnings = computed(() =>
   (view.value?.frequencyBoard ?? []).filter((r) => r.hint === 'overdue' || r.hint === 'dueSoon'))
 const frequencyOkCount = computed(() => (view.value?.frequencyBoard ?? []).length - frequencyWarnings.value.length)
 
-/** 频次行的文字标记（UI-05） */
-function frequencyText(row: FrequencyDueRow): { text: string; type: 'danger' | 'warning' | 'info' } | null {
+/** 频次行的文字标记（UI-05）——只用于预警区（frequencyWarnings 已滤成 overdue/dueSoon 两档，
+ *  「正常」档不进预警区，不再保留不可达的 ok 分支——R15 判断题，里程碑末专项清理） */
+function frequencyText(row: FrequencyDueRow): { text: string; type: 'danger' | 'warning' } | null {
   if (row.hint === 'overdue') {
     const escalated = row.escalationLevel > 0 ? '·已越升级线' : ''
     return { text: `已逾期 ${row.daysLate} 天${escalated}`, type: 'danger' }
   }
   if (row.hint === 'dueSoon') return { text: `临期（剩 ${row.daysLeft} 天）`, type: 'warning' }
-  if (row.hint === 'ok') return { text: '正常', type: 'info' }
   return null
 }
 
