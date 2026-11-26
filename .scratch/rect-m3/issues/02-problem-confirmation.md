@@ -77,9 +77,9 @@ Status: ready-for-agent
 
 **无头冒烟清单**（2026-11-27，隔离库 data/test-m3-smoke.db＋data/test-m3-smoke-uploads，服务 127.0.0.1:3312，探针 curl＋浏览器，冒烟后按 PID（进程标识符）21200 终止服务、测试库与上传目录已清、真实库一族与真实存档未触碰）：
 
-- 前置：`DATABASE_URL=data/test-m3-smoke.db UPLOAD_DIR=data/test-m3-smoke-uploads npx tsx tools/smoke-m3-prep.ts --with-confirmation` 产出三条入账问题（差异标记用／受控撤销用／确认单生效用 202611-SA-FO-NJFGS-003＋确认单 202611-SA-CF-NJFGS-001）。
+- 前置：`DATABASE_URL=data/test-m3-smoke.db UPLOAD_DIR=data/test-m3-smoke-uploads npx tsx tools/smoke-m3-prep.ts --with-confirmation` 产出三条入账问题（差异标记用／受控撤销用／确认单生效用 202611-SA-FO-NJFGS-003＋确认单 202611-SA-CF（现场问题确认单）-NJFGS-001）。
 - 接口探针：未登录 GET/POST 401×2；演示管理员登录后台账三条（差异标记／待确认／根因分析各一）；问题 3 详情确认单 effective（已生效）、事件九条（created→content_updated→attachment_uploaded→submitted→checked_returned→content_updated→submitted→checked_approved→signed）、期限 dueOn/originalDueOn/basis 全空、签认快照姓名/公司根/unit_signer/所签版本 v3；问题 1 走 API（应用程序接口）全链（编制 CF（现场问题确认单）-002→风险调整 2×3→3×3＝9 二级→受控补充→同步→上传附件→提交→审计员何佳核对 403（无 confirmation.sign，permission.denied 留痕）→退回缺意见 400→退回带意见→重提→核对通过→签认生效）；签认后改内容 400（冻结文案）、撤销 400（已进入根因分析——阶段窗经状态翻转生效）；附件上传（Windows 路径经 cygpath）、下载 200（content-type/disposition/filename* 正确、字节数吻合）、未登录下载 401；操作日志 evidence.download（对象 problem_confirmation）与 permission.denied 各一条。
-- 页面（浏览器）：台账三条渲染；问题 3 抽屉确认单区块完整（状态标签已生效、CF 编号、v3、内容四段、附件表（预览/下载链接）、签认人段落、九条版本历史含退回与签认意见）；「当前期限：—（确认单生效后由期限计算写入）」如期展示（期限空值展示）；张志明（审计员——有 confirmation.write 无 confirmation.sign）对 draft 确认单见编制表单/风险调整/上传/提交核对/同步来源、不见核对与签认按钮，提交后见「等待责任单位接口人核对」提示；演示管理员见核对通过/核对退回；页面链核对退回（意见弹窗必填）→受控补充→提交核对→核对通过→签认生效（意见弹窗）→状态翻转为已生效＋问题转根因分析＋冻结提示出现。
+- 页面（浏览器）：台账三条渲染；问题 3 抽屉确认单区块完整（状态标签已生效、CF（现场问题确认单）编号、v3、内容四段、附件表（预览/下载链接）、签认人段落、九条版本历史含退回与签认意见）；「当前期限：—（确认单生效后由期限计算写入）」如期展示（期限空值展示）；张志明（审计员——有 confirmation.write 无 confirmation.sign）对 draft 确认单见编制表单/风险调整/上传/提交核对/同步来源、不见核对与签认按钮，提交后见「等待责任单位接口人核对」提示；演示管理员见核对通过/核对退回；页面链核对退回（意见弹窗必填）→受控补充→提交核对→核对通过→签认生效（意见弹窗）→状态翻转为已生效＋问题转根因分析＋冻结提示出现。
 - 冒烟中修掉一个页面 bug：责任人下拉取名册字段误写 userId（名册返回 id）导致显示原始标识——已改为 id 并复测显示「史国向」。
 
 **替用户先做的取舍**（请窗口汇总到延后账本）：
