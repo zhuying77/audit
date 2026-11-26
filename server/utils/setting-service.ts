@@ -1,6 +1,6 @@
 // 配置版本的只读查询（M0（里程碑 0）工单 03）：全部配置编码的全部版本（草稿、当前生效、历史版本），按编码与修订号排序。
 // 只读：新增、修改、启停与完整的参数管理界面不在本切片（规格「Out of Scope（不在本切片范围）」一节）。
-import { asc, desc, eq } from 'drizzle-orm'
+import { and, asc, desc, eq } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import { useDb } from '../db'
 import { appSetting, appUser } from '../db/schema'
@@ -53,4 +53,51 @@ export function listSettingVersions(db: Db = useDb()): SettingVersion[] {
     createdAt: row.createdAt,
     value: JSON.parse(row.valueJson),
   }))
+}
+
+// ---------- 流程配置的共用装载（M3（里程碑 3，整改闭环）R10 判断题②收拢） ----------
+// 确认单服务（confirmation_workflow）与延期服务（rectify_workflow）原先各写一段同构的「读生效配置→
+// 解析节点→核对期望节点」，工单 04 的根因审批马上第三处消费 rectify_workflow——单一来源先立在这里。
+// 参数化三样：配置编码、报错用的配置中文名与用途短语、期望节点（编码＋报错用的中文名）；报错文案
+// 的拼接式与收拢前逐字一致（缺节点一条统一带「带权限的」字样——两处原文各有一版，统一取更准确的那版）。
+
+/** 流程配置快照（app_setting 里的 nodes 形状）：配置标识、修订号与节点清单（照 M2（里程碑 2，计划与执行）
+ *  PlanWorkflowSnapshot 先例；确认单落 workflow_snapshot_json 列，延期记业务事件——「字段撑不住」清单第 9 条） */
+export interface WorkflowNodesSnapshot {
+  settingId: number
+  revisionNo: number
+  nodes: { code: string; name: string; permission: string }[]
+}
+
+/** 装载参数：配置编码、报错用的配置中文名与用途短语、期望节点（每个都须在取值里出现且带权限码） */
+export interface WorkflowSettingLoad {
+  code: string
+  /** 配置的中文称呼（报错文案用，如「确认单流程配置」） */
+  name: string
+  /** 用途短语（报错文案用，如「提交核对」「申请延期」——拼在「无法」与「再」之后） */
+  purpose: string
+  /** 期望节点：编码＋报错用的中文名（如 check（核对）） */
+  expectedNodes: { code: string; label: string }[]
+}
+
+/** 读一条当前生效的流程配置并核对期望节点（共用装载）：没有生效配置、取值不是合法的 JSON（JavaScript
+ *  对象表示法）或缺少带权限的期望节点时返回可读原因（调用方转 400）；成功返回快照，节点权限由调用方
+ *  从 snapshot.nodes 里取（按快照办理的回退逻辑各服务自管） */
+export function loadActiveWorkflowSetting(db: Db, load: WorkflowSettingLoad): { snapshot: WorkflowNodesSnapshot } | { reason: string } {
+  const [setting] = db.select({ id: appSetting.id, revisionNo: appSetting.revisionNo, valueJson: appSetting.valueJson })
+    .from(appSetting)
+    .where(and(eq(appSetting.code, load.code), eq(appSetting.status, 'active')))
+    .limit(1).all()
+  if (!setting) return { reason: `还没有生效的${load.name}（${load.code}）：请重跑种子装入流程配置后再${load.purpose}` }
+  let nodes: WorkflowNodesSnapshot['nodes'] = []
+  try {
+    const value = JSON.parse(setting.valueJson) as { nodes?: WorkflowNodesSnapshot['nodes'] }
+    nodes = Array.isArray(value.nodes) ? value.nodes : []
+  } catch {
+    return { reason: `${load.name}（${load.code} 修订 ${setting.revisionNo}）的取值不是合法的 JSON（JavaScript 对象表示法），无法${load.purpose}` }
+  }
+  const missing = load.expectedNodes.filter((expected) => !nodes.some((n) => n?.code === expected.code && !!n.permission))
+  if (missing.length > 0)
+    return { reason: `${load.name}（${load.code} 修订 ${setting.revisionNo}）缺少带权限的 ${missing.map((m) => m.label).join('或')}节点，无法${load.purpose}` }
+  return { snapshot: { settingId: setting.id, revisionNo: setting.revisionNo, nodes } }
 }

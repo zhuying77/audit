@@ -22,3 +22,28 @@ export function chinaDateOf(value: string): string {
   if (Number.isNaN(ms)) return value.slice(0, 10)
   return new Date(ms + CHINA_OFFSET_MS).toISOString().slice(0, 10)
 }
+
+// ---------- 日期运算三件（M3（里程碑 3，整改闭环）工单 03 的期限推算所用；R10 判断题③收拢： ----------
+// ---------- 本文件是日期运算的唯一一份，两处服务的私有副本已删，后续票（预警、保留期）从这里取 ----------
+
+/** 星期名（sunday（星期日）..saturday（星期六））：weekdayNameOf 的取值源，工作日历配置的 weekendDays 校验同用 */
+export const WEEKDAY_NAMES = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'] as const
+
+/** 「年-月-日」的次一自然日（按零时区解析再取串，避免本地时区扰动——纯日历日运算，与时区无关） */
+export function nextDay(date: string): string {
+  return new Date(Date.parse(`${date}T00:00:00Z`) + 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+}
+
+/** 「年-月-日」的星期名（sunday..saturday；按零时区取星期——纯日历日运算） */
+export function weekdayNameOf(date: string): string {
+  return WEEKDAY_NAMES[new Date(`${date}T00:00:00Z`).getUTCDay()]!
+}
+
+/** 「年-月-日」是否真实存在的日历日（格式＋可解析＋往返一致）。往返校验不可省：零时区 ISO（国际标准）
+ *  串里日历上不存在的日子（如 2026-11-31）会被 JS（JavaScript）引擎静默滚到下一天（2026-12-01），
+ *  只查 NaN（非数）拦不住——要落库的日期值（期限、延期申请）必须拒收这种串；可读报错文案由调用侧拼 */
+export function isValidCalendarDate(date: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false
+  if (Number.isNaN(Date.parse(`${date}T00:00:00Z`))) return false
+  return new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) === date
+}

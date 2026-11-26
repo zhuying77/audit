@@ -12,7 +12,7 @@ import type { OrgNode } from '~~/server/utils/user-service'
 import type { TrackingView } from '~~/server/utils/tracking-service'
 // 状态/类别/台账状态/确认单状态的中文词表从服务端单一来源导入（R04（第 4 轮）处置：原先页面手抄副本、
 // 口径易走样——照 execution-labels.ts／monthly.vue 先例收拢；该模块零依赖，页面打包无服务端代码）
-import { issueCategoryLabel, issueStatusLabel, ISSUE_STATUS_LABELS } from '~~/server/utils/issue-labels'
+import { issueCategoryLabel, issueStatusLabel, issueStatusType, ISSUE_STATUS_LABELS } from '~~/server/utils/issue-labels'
 import { flattenOrgs } from '~/utils/org-tree'
 import { useAuthStore } from '~/stores/auth'
 import { errorReason } from '~/utils/error-reason'
@@ -29,13 +29,8 @@ const canCheckSign = computed(() => auth.can('confirmation.sign'))
 /** 附件下载与预览（evidence.download） */
 const canDownload = computed(() => auth.can('evidence.download'))
 
-/** 办理状态标签的配色（文字词表见服务端 issue-labels.ts） */
-const STATUS_TYPE: Record<string, 'success' | 'info' | 'warning' | 'danger' | 'primary'> = {
-  awaiting_confirmation: 'primary', root_analysis: 'warning', action_planning: 'warning',
-  rectifying: 'warning', awaiting_verification: 'warning', closed: 'success', withdrawn: 'info',
-}
+// 办理状态标签的文字与配色都从服务端 issue-labels.ts 单一来源导入（配色原先与整改办理页各抄一份——R10 判断题①收拢）
 const statusLabel = (s: string) => issueStatusLabel(s)
-const statusTag = (s: string) => STATUS_TYPE[s] ?? 'info'
 const categoryLabel = (c: string | null) => (c === null ? '—' : issueCategoryLabel(c))
 /** 时间线动作的中文显示（与 M2（里程碑 2，计划与执行）写入的动作名对应；未识别的照原样显示） */
 const ACTION_LABELS: Record<string, string> = {
@@ -488,7 +483,7 @@ async function withdraw(row: IssueLedgerRow) {
       </el-table-column>
       <el-table-column label="办理状态" width="100">
         <template #default="{ row }">
-          <el-tag size="small" :type="statusTag((row as IssueLedgerRow).status)">{{ statusLabel((row as IssueLedgerRow).status) }}</el-tag>
+          <el-tag size="small" :type="issueStatusType((row as IssueLedgerRow).status)">{{ statusLabel((row as IssueLedgerRow).status) }}</el-tag>
         </template>
       </el-table-column>
       <el-table-column label="来源" width="130">
@@ -513,7 +508,7 @@ async function withdraw(row: IssueLedgerRow) {
       <div v-if="detail" class="detail">
         <div class="detail-head">
           <el-tag :type="detail.ledgerStatus === 'withdrawn' ? 'info' : 'success'">{{ detail.ledgerStatusLabel }}</el-tag>
-          <el-tag :type="statusTag(detail.status)">{{ statusLabel(detail.status) }}</el-tag>
+          <el-tag :type="issueStatusType(detail.status)">{{ statusLabel(detail.status) }}</el-tag>
           <el-tag v-if="detail.divergence" type="danger">源评估已变化</el-tag>
           <span class="muted">入账 {{ detail.registeredAt ?? '—' }} · 发现日 {{ detail.discoveredOn }}</span>
         </div>

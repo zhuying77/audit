@@ -42,7 +42,7 @@ import {
   checkConfirmation, createConfirmation, signConfirmation, submitConfirmation,
 } from '../server/utils/confirmation-service'
 import {
-  applyOnEffective, computeDeadline, getDeadlineView, DeadlineRejected,
+  applyOnEffective, computeDeadline, getDeadlineView, DeadlineNotFound, DeadlineRejected,
 } from '../server/utils/deadline-service'
 import {
   approve, listByIssue, rejectRequest, request, ExtensionNotFound, ExtensionRejected,
@@ -544,12 +544,12 @@ describe('工单 03：清单视图与期限视图（页面数据源）', () => {
     expect(() => listByIssue(db, 999999)).toThrow(ExtensionNotFound)
   })
 
-  it('getDeadlineView：延过后当前期限与初始期限分列、快照可读回；不存在返回 null', () => {
+  it('getDeadlineView：延过后当前期限与初始期限分列、快照可读回；找不到抛 404 形态、标识不合法抛 400 形态（R10 判断题④改类型化异常）', () => {
     const extended = getDeadlineView(db, issues[0]!.id)
-    expect(extended!.dueOn).toBe('2026-12-31')
-    expect(extended!.originalDueOn).toBe('2026-10-20')
-    expect(extended!.basisSnapshot).toMatchObject({ startOn: '2026-10-08', dueOn: '2026-10-20', defaultWorkdays: 10 })
-    expect(getDeadlineView(db, 999999)).toBeNull()
-    expect(getDeadlineView(db, 0)).toBeNull()
+    expect(extended.dueOn).toBe('2026-12-31')
+    expect(extended.originalDueOn).toBe('2026-10-20')
+    expect(extended.basisSnapshot).toMatchObject({ startOn: '2026-10-08', dueOn: '2026-10-20', defaultWorkdays: 10 })
+    expect(() => getDeadlineView(db, 999999)).toThrow(DeadlineNotFound)
+    expect(() => getDeadlineView(db, 0)).toThrow(DeadlineRejected)
   })
 })

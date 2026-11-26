@@ -17,9 +17,11 @@
 // 报错走共用映射口径：被拒绝 400（ExtensionRejected）、找不到 404（ExtensionNotFound）；原因放消息。
 import { and, asc, eq } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
-import { appSetting, appUser, businessEvent, extensionRequest, issue } from '../db/schema'
+import { appUser, businessEvent, extensionRequest, issue } from '../db/schema'
 import { extensionStatusLabel } from './issue-labels'
+import { loadActiveWorkflowSetting, type WorkflowNodesSnapshot } from './setting-service'
 import { usersWithPermission, type PlanActor } from './plan-service'
+import { isValidCalendarDate } from '#shared/utils/china-date'
 
 type Dbx = BetterSQLite3Database<typeof import('../db/schema')>
 const asDb = (db: unknown): Dbx => db as Dbx
@@ -33,35 +35,26 @@ function reject(message: string): never {
   throw new ExtensionRejected(message)
 }
 
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
+// ---------- 流程配置（义务⑪：rectify_workflow——与根因审批共用；快照记业务事件；装载走 setting-service 的共用件，R10 判断题②收拢） ----------
 
-// ---------- 流程配置（义务⑪：rectify_workflow——与根因审批共用；快照记业务事件） ----------
+/** 延期审批流程快照（记在业务事件里——extension_request 无快照列，「字段撑不住」清单第 9 条）；
+ *  各流程配置的快照结构同构，类型收在 setting-service 的 WorkflowNodesSnapshot，这里是它的别名 */
+export type ExtensionWorkflowSnapshot = WorkflowNodesSnapshot
 
-/** 延期审批流程快照（记在业务事件里——extension_request 无快照列，「字段撑不住」清单第 9 条） */
-export interface ExtensionWorkflowSnapshot {
-  settingId: number
-  revisionNo: number
-  nodes: { code: string; name: string; permission: string }[]
-}
-
-/** 读当前生效的根因与延期审批流程配置 rectify_workflow：没有生效配置或没有带权限的 approve（审批）节点时给可读原因 */
+/** 读当前生效的根因与延期审批流程配置 rectify_workflow：没有生效配置或缺少带权限的 approve（审批）节点时
+ *  给可读原因；工单 04 的根因审批消费同一配置，也从 setting-service 的共用装载取 */
 function loadActiveRectifyWorkflow(db: Dbx): { snapshot: ExtensionWorkflowSnapshot; permission: string } | { reason: string } {
-  const [setting] = db.select({ id: appSetting.id, revisionNo: appSetting.revisionNo, valueJson: appSetting.valueJson })
-    .from(appSetting)
-    .where(and(eq(appSetting.code, 'rectify_workflow'), eq(appSetting.status, 'active')))
-    .limit(1).all()
-  if (!setting) return { reason: '还没有生效的根因与延期审批流程配置（rectify_workflow）：请重跑种子装入流程配置后再申请延期' }
-  let nodes: ExtensionWorkflowSnapshot['nodes'] = []
-  try {
-    const value = JSON.parse(setting.valueJson) as { nodes?: ExtensionWorkflowSnapshot['nodes'] }
-    nodes = Array.isArray(value.nodes) ? value.nodes : []
-  } catch {
-    return { reason: `根因与延期审批流程配置（rectify_workflow 修订 ${setting.revisionNo}）的取值不是合法的 JSON（JavaScript 对象表示法），无法申请延期` }
+  const loaded = loadActiveWorkflowSetting(db, {
+    code: 'rectify_workflow',
+    name: '根因与延期审批流程配置',
+    purpose: '申请延期',
+    expectedNodes: [{ code: 'approve', label: 'approve（审批）' }],
+  })
+  if ('reason' in loaded) return { reason: loaded.reason }
+  return {
+    snapshot: loaded.snapshot,
+    permission: loaded.snapshot.nodes.find((n) => n?.code === 'approve')?.permission ?? 'rectify.approve',
   }
-  const approve = nodes.find((n) => n?.code === 'approve' && !!n.permission)
-  if (!approve)
-    return { reason: `根因与延期审批流程配置（rectify_workflow 修订 ${setting.revisionNo}）缺少带权限的 approve（审批）节点，无法申请延期` }
-  return { snapshot: { settingId: setting.id, revisionNo: setting.revisionNo, nodes }, permission: approve.permission }
 }
 
 // ---------- 业务事件（对象类型 extension_request——白名单见 rectification-object-types.ts） ----------
@@ -109,16 +102,12 @@ function loadExtendableIssueOrThrow(db: Dbx, issueId: number): typeof issue.$inf
   return row
 }
 
-/** 日期入参：年-月-日且是真实存在的日历日，否则可读拒绝。
- *  往返校验不可省：零时区 ISO（国际标准）串里日历上不存在的日子（如 2026-11-31）会被 JS（JavaScript）
- *  引擎静默滚到下一天（2026-12-01），只查 NaN（非数）拦不住——期限值要落库，必须拒收这种串 */
+/** 日期入参：年-月-日且是真实存在的日历日（往返校验收在 shared/utils/china-date.ts 的 isValidCalendarDate
+ *  ——R10 判断题③；日历上不存在的日子会被 JS（JavaScript）引擎静默滚到下一天，必须拒收），否则可读拒绝 */
 function requireDate(raw: unknown, label: string): string {
-  if (typeof raw !== 'string'
-    || !DATE_RE.test(raw)
-    || Number.isNaN(Date.parse(`${raw}T00:00:00Z`))
-    || new Date(`${raw}T00:00:00Z`).toISOString().slice(0, 10) !== raw)
+  if (typeof raw !== 'string' || !isValidCalendarDate(raw))
     reject(`${label}必须是「年-月-日」格式的真实日期（如 2026-11-30），收到「${String(raw)}」`)
-  return raw as string
+  return raw
 }
 
 /** 文本入参：非空（去空白），否则可读拒绝 */

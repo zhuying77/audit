@@ -15,12 +15,18 @@
 import { and, eq, isNull } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import { appSetting, calendarDay, issue } from '../db/schema'
-import { chinaDateOf } from '#shared/utils/china-date'
+import {
+  chinaDateOf, isValidCalendarDate, nextDay, WEEKDAY_NAMES, weekdayNameOf,
+} from '#shared/utils/china-date'
 
 type Dbx = BetterSQLite3Database<typeof import('../db/schema')>
 
 /** 期限计算被拒（配置缺失或取值不合法；确认单服务转 400 并回滚生效事务，原因放消息） */
 export class DeadlineRejected extends Error {}
+
+/** 目标问题不存在（接口层转 404；R10 判断题④——getDeadlineView 照确认单服务的 Rejected/NotFound 模式
+ *  抛类型化异常，接口与其余四个期限/延期接口同走 domainResult 共用映射） */
+export class DeadlineNotFound extends Error {}
 
 function rejectDeadline(message: string): never {
   throw new DeadlineRejected(message)
@@ -55,9 +61,14 @@ interface CalendarValue {
   weekendDays: string[]
 }
 
-const WEEKDAY_NAMES = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'] as const
 /** 本切片实现的唯一起算规则（deadline_rule.startRule 的演示值） */
 const START_RULE_NEXT_WORKDAY = 'next_workday_after_confirmation_effective'
+
+/** 游标守卫的每工作日自然日上限：一年 365—366 天，全休的极端配置下按双倍裕量取 400——
+ *  正常配置（周末双休＋法定节假日）找一个工作日最多翻十几个自然日，守卫只是防死循环，不是业务边界 */
+const WORKDAY_SEARCH_DAYS_PER_WORKDAY = 400
+/** 游标守卫的基础自然日裕量：覆盖生效日紧邻超长假期（如春节＋国庆相连的极端排班）时窗口整体后移的情形 */
+const WORKDAY_SEARCH_BASE_DAYS = 800
 
 function parseDeadlineRule(setting: ActiveSetting): DeadlineRuleValue {
   let value: Partial<DeadlineRuleValue> = {}
@@ -90,19 +101,8 @@ function parseCalendar(setting: ActiveSetting): CalendarValue {
   return { year: value.year as number, weekendDays: weekendDays as string[] }
 }
 
-// ---------- 纯日期运算（中国时区日历日；「今天/生效时刻」由调用方传入） ----------
-
-/** 次一自然日（年-月-日；按零时区解析再取串，避免本地时区扰动） */
-function nextDay(date: string): string {
-  return new Date(Date.parse(`${date}T00:00:00Z`) + 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
-}
-
-/** 星期名（sunday..saturday；按零时区取星期） */
-function weekdayNameOf(date: string): string {
-  return WEEKDAY_NAMES[new Date(`${date}T00:00:00Z`).getUTCDay()]!
-}
-
-// ---------- 推算（纯函数：只读配置与例外日，不写任何表） ----------
+// ---------- 推算（纯函数：只读配置与例外日，不写任何表；日期运算三件〔次一自然日、星期名、
+// ---------- 日历日往返校验〕收在 shared/utils/china-date.ts——R10 判断题③，「今天/生效时刻」由调用方传入） ----------
 
 /** 计算依据快照（issue.deadline_basis_snapshot_json 的形状）：起算日、规则取值、日历配置标识与修订号、工作日清单、届满日 */
 export interface DeadlineBasisSnapshot {
@@ -143,10 +143,9 @@ export interface DeadlineComputation {
  */
 export function computeDeadline(db: Dbx, effectiveAt: string): DeadlineComputation {
   const effectiveOn = chinaDateOf(effectiveAt)
-  // 往返校验：日历上不存在的日子（如 2026-11-31）会被 JS（JavaScript）引擎静默滚到下一天，只查 NaN（非数）拦不住
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(effectiveOn)
-    || Number.isNaN(Date.parse(`${effectiveOn}T00:00:00Z`))
-    || new Date(`${effectiveOn}T00:00:00Z`).toISOString().slice(0, 10) !== effectiveOn)
+  // 日历日往返校验（isValidCalendarDate——R10 判断题③收进 shared/utils/china-date.ts）：日历上不存在的日子
+  // （如 2026-11-31）会被 JS（JavaScript）引擎静默滚到下一天，必须拦住
+  if (!isValidCalendarDate(effectiveOn))
     rejectDeadline(`生效时刻「${effectiveAt}」换不出合法的中国时区日历日（年-月-日的真实日期），无法计算期限`)
 
   const ruleSetting = loadActiveSetting(db, 'deadline_rule')
@@ -174,10 +173,11 @@ export function computeDeadline(db: Dbx, effectiveAt: string): DeadlineComputati
   }
 
   // 起算日＝生效日的次一工作日；从起算日（含）数满 defaultWorkdays 个工作日，末位即届满日。
-  // 游标上限兜底：配置把一周七天全排成休息日时数不满，给可读原因而不是死循环。
+  // 游标上限兜底（具名常量——R10 判断题⑤后半：取值依据见常量注释）：配置把一周七天全排成休息日时
+  // 数不满，给可读原因而不是死循环。
   const workdays: string[] = []
   let cursor = effectiveOn
-  const guard = rule.defaultWorkdays * 400 + 800
+  const guard = rule.defaultWorkdays * WORKDAY_SEARCH_DAYS_PER_WORKDAY + WORKDAY_SEARCH_BASE_DAYS
   for (let step = 0; workdays.length < rule.defaultWorkdays && step < guard; step++) {
     cursor = nextDay(cursor)
     if (isWorkday(cursor)) workdays.push(cursor)
@@ -250,11 +250,12 @@ export interface DeadlineView {
   basisSnapshot: DeadlineBasisSnapshot | null
 }
 
-/** 读一条问题的期限视图；问题不存在返回 null（接口层转 404） */
-export function getDeadlineView(db: Dbx, issueId: number): DeadlineView | null {
-  if (!Number.isInteger(issueId) || issueId <= 0) return null
+/** 读一条问题的期限视图；标识不合法抛「被拒绝」（接口层转 400）、问题不存在抛「找不到」（接口层转 404）
+ *  ——R10 判断题④：与其余四个期限/延期接口同走 domainResult 共用映射，不再由接口手写分支 */
+export function getDeadlineView(db: Dbx, issueId: number): DeadlineView {
+  if (!Number.isInteger(issueId) || issueId <= 0) rejectDeadline(`问题标识必须是正整数，收到「${String(issueId)}」`)
   const [row] = db.select().from(issue).where(eq(issue.id, issueId)).limit(1).all()
-  if (!row) return null
+  if (!row) throw new DeadlineNotFound(`问题 ${issueId} 不存在`)
   let basisSnapshot: DeadlineBasisSnapshot | null = null
   if (row.deadlineBasisSnapshotJson) {
     try {

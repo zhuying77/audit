@@ -8,7 +8,7 @@
 import type { IssueLedgerRow } from '~~/server/utils/issue-ledger-service'
 import type { DeadlineBasisSnapshot, DeadlineView } from '~~/server/utils/deadline-service'
 import type { ExtensionIssueView, ExtensionView } from '~~/server/utils/extension-service'
-import { issueCategoryLabel, issueStatusLabel, ISSUE_STATUS_LABELS } from '~~/server/utils/issue-labels'
+import { issueCategoryLabel, issueStatusLabel, issueStatusType, ISSUE_STATUS_LABELS } from '~~/server/utils/issue-labels'
 import { errorReason } from '~/utils/error-reason'
 import { useAuthStore } from '~/stores/auth'
 
@@ -20,13 +20,8 @@ const canExecute = computed(() => auth.can('rectify.execute'))
 /** 延期审批（rectify.approve——单位领导，D1：被审计单位授权签认人员） */
 const canApprove = computed(() => auth.can('rectify.approve'))
 
-/** 办理状态标签的配色（文字词表见服务端 issue-labels.ts） */
-const STATUS_TYPE: Record<string, 'success' | 'info' | 'warning' | 'danger' | 'primary'> = {
-  awaiting_confirmation: 'primary', root_analysis: 'warning', action_planning: 'warning',
-  rectifying: 'warning', awaiting_verification: 'warning', closed: 'success', withdrawn: 'info',
-}
+// 办理状态标签的文字与配色都从服务端 issue-labels.ts 单一来源导入（配色原先与台账页各抄一份——R10 判断题①收拢）
 const statusLabel = (s: string) => issueStatusLabel(s)
-const statusTag = (s: string) => STATUS_TYPE[s] ?? 'info'
 const categoryLabel = (c: string | null) => (c === null ? '—' : issueCategoryLabel(c))
 
 // ---------- 列表与筛选（沿台账页的紧凑筛选条；这里收窄到办理相关的几项） ----------
@@ -237,7 +232,7 @@ const canRequest = computed(() => {
       </el-table-column>
       <el-table-column label="办理状态" width="100">
         <template #default="{ row }">
-          <el-tag size="small" :type="statusTag((row as IssueLedgerRow).status)">{{ statusLabel((row as IssueLedgerRow).status) }}</el-tag>
+          <el-tag size="small" :type="issueStatusType((row as IssueLedgerRow).status)">{{ statusLabel((row as IssueLedgerRow).status) }}</el-tag>
         </template>
       </el-table-column>
       <el-table-column label="操作" width="90" fixed="right">
@@ -252,7 +247,7 @@ const canRequest = computed(() => {
       <el-alert v-if="panelError" type="error" :closable="false" :title="panelError" />
       <div v-if="deadline && extensions" class="detail">
         <div class="detail-head">
-          <el-tag :type="statusTag(deadline.status)">{{ statusLabel(deadline.status) }}</el-tag>
+          <el-tag :type="issueStatusType(deadline.status)">{{ statusLabel(deadline.status) }}</el-tag>
           <el-tag v-if="extended" type="warning">已延期</el-tag>
           <span class="issue-code">{{ deadline.number }}</span>
         </div>

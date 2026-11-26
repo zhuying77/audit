@@ -41,7 +41,7 @@ import { resolve, sep } from 'node:path'
 import { and, asc, eq, inArray } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import {
-  appSetting, appUser, businessEvent, checklistExecution, fileLink, issue, organization,
+  appUser, businessEvent, checklistExecution, fileLink, issue, organization,
   problemConfirmation, role, storedFile, userRole,
 } from '../db/schema'
 import { sha256Hex, uploadDir } from './import-service'
@@ -53,6 +53,7 @@ import { EVIDENCE_MAX_BYTES, EVIDENCE_MEDIA_TYPES, effectiveMediaType, mediaType
 import { recordOperation } from './operation-log-service'
 import { confirmationStatusLabel } from './issue-labels'
 import { applyOnEffective, DeadlineRejected } from './deadline-service'
+import { loadActiveWorkflowSetting, type WorkflowNodesSnapshot } from './setting-service'
 import { chinaDateOf, todayInChina } from '#shared/utils/china-date'
 
 type Dbx = BetterSQLite3Database<typeof import('../db/schema')>
@@ -264,34 +265,24 @@ function recordConfirmationEvent(db: Dbx, event: {
   }).run()
 }
 
-// ---------- 流程配置（义务⑪：confirmation_workflow） ----------
+// ---------- 流程配置（义务⑪：confirmation_workflow——装载走 setting-service 的共用件，R10 判断题②收拢） ----------
 
-/** 确认单流程快照（workflow_snapshot_json 的形状，照 M2（里程碑 2，计划与执行）PlanWorkflowSnapshot 先例） */
-export interface ConfirmationWorkflowSnapshot {
-  settingId: number
-  revisionNo: number
-  nodes: { code: string; name: string; permission: string }[]
-}
+/** 确认单流程快照（workflow_snapshot_json 的形状，照 M2（里程碑 2，计划与执行）PlanWorkflowSnapshot 先例）；
+ *  各流程配置的快照结构同构，类型收在 setting-service 的 WorkflowNodesSnapshot，这里是它的别名 */
+export type ConfirmationWorkflowSnapshot = WorkflowNodesSnapshot
 
 /** 读当前生效的确认单流程配置 confirmation_workflow：没有生效配置或节点不齐（check（核对）与 sign（签认））时给可读原因 */
 function loadActiveConfirmationWorkflow(db: Dbx): { snapshot: ConfirmationWorkflowSnapshot; reason?: undefined } | { snapshot?: undefined; reason: string } {
-  const [setting] = db.select({ id: appSetting.id, revisionNo: appSetting.revisionNo, valueJson: appSetting.valueJson })
-    .from(appSetting)
-    .where(and(eq(appSetting.code, 'confirmation_workflow'), eq(appSetting.status, 'active')))
-    .limit(1).all()
-  if (!setting) return { reason: '还没有生效的确认单流程配置（confirmation_workflow）：请重跑种子装入流程配置后再提交核对' }
-  let nodes: ConfirmationWorkflowSnapshot['nodes'] = []
-  try {
-    const value = JSON.parse(setting.valueJson) as { nodes?: ConfirmationWorkflowSnapshot['nodes'] }
-    nodes = Array.isArray(value.nodes) ? value.nodes : []
-  } catch {
-    return { reason: `确认单流程配置（confirmation_workflow 修订 ${setting.revisionNo}）的取值不是合法的 JSON（JavaScript 对象表示法），无法提交核对` }
-  }
-  const hasCheck = nodes.some((n) => n?.code === 'check' && !!n.permission)
-  const hasSign = nodes.some((n) => n?.code === 'sign' && !!n.permission)
-  if (!hasCheck || !hasSign)
-    return { reason: `确认单流程配置（confirmation_workflow 修订 ${setting.revisionNo}）缺少 check（核对）或 sign（签认）节点，无法提交核对` }
-  return { snapshot: { settingId: setting.id, revisionNo: setting.revisionNo, nodes } }
+  const loaded = loadActiveWorkflowSetting(db, {
+    code: 'confirmation_workflow',
+    name: '确认单流程配置',
+    purpose: '提交核对',
+    expectedNodes: [
+      { code: 'check', label: 'check（核对）' },
+      { code: 'sign', label: 'sign（签认）' },
+    ],
+  })
+  return 'reason' in loaded ? { reason: loaded.reason } : { snapshot: loaded.snapshot }
 }
 
 /** 按快照办理：取某节点（check/sign）的权限码；快照坏了退回当前生效配置，再兜底 confirmation.sign */

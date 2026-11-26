@@ -97,3 +97,12 @@ Status: ready-for-agent
 - `server/utils/confirmation-service.ts`（调用位接入＋两处注释）、`server/utils/issue-labels.ts`（延期状态词表）、`app/layouts/default.vue`（侧栏菜单项）、`test/confirmation-service.test.ts`（三处注释）、`tools/smoke-m3-prep.ts`（--with-extension＋期限落值校验更正）五个既有文件的改动都在票面「接入/词表收拢/占位点亮/行为变化随改」范围内；既有 643 项全过为证（本票后 669 项）。
 - 端到端接口形态断言（401/403/400 的完整矩阵）按票面留工单 09 的 `test/e2e-m3-rectification.test.ts` 统一落；冒烟已先行核过一轮形态。
 - 页面人工走查攒到人工抽查（规格 Testing Decisions 口径）；无头冒烟已覆盖接口全链与页面路由/构建产物文案。
+
+### R10 处置记录（2026-11-27，实施子代理——必改 1—4，均行为中性收拢）
+
+- **必改 1（STATUS_TYPE 配色映射收拢）**：`server/utils/issue-labels.ts` 新增 `ISSUE_STATUS_TYPE` 常量与 `issueStatusType(status)` 取值函数（词表外的编码用 info（信息）不猜——照既有词表收拢模式）；`app/pages/issues/index.vue` 与 `app/pages/issues/rectify.vue` 删各自的逐字副本（含 `statusTag` 局部函数），模板改调 `issueStatusType`。确认单配色（CONFIRMATION_STATUS_TYPE）单页使用，未动。
+- **必改 2（流程配置装载抽共用）**：`server/utils/setting-service.ts` 新增 `WorkflowNodesSnapshot` 类型与 `loadActiveWorkflowSetting(db, load)` 共用装载（参数化配置码、报错用中文名、用途短语与期望节点清单；读生效配置→解析 nodes→核对期望节点各带权限码）；`confirmation-service.ts` 的 `loadActiveConfirmationWorkflow` 与 `extension-service.ts` 的 `loadActiveRectifyWorkflow` 改为传参调共用件的薄壳（返回形状与调用侧不变），各自删同构段；两个快照类型改为共用类型的导出别名（`ConfirmationWorkflowSnapshot`/`ExtensionWorkflowSnapshot = WorkflowNodesSnapshot`），工单 04 的根因审批（第三处消费 rectify_workflow）从这里取。报错文案拼接式与原文逐字一致，唯确认单「缺节点」一条统一补上「带权限的」字样（取延期侧更准确的那版；无测试断言该文案）。
+- **必改 3（日期三件收进 shared）**：`shared/utils/china-date.ts` 新增导出 `WEEKDAY_NAMES`、`nextDay`、`weekdayNameOf`、`isValidCalendarDate`（往返校验合成一个返回布尔的函数，可读报错文案由调用侧拼——两处调用侧文案逐字保留）；`deadline-service.ts` 删私有副本（`WEEKDAY_NAMES`/`nextDay`/`weekdayNameOf`）与内联往返校验、改引 shared（周末校验同用 shared 的星期名清单）；`extension-service.ts` 的 `requireDate` 改用 `isValidCalendarDate`（顺带删了只剩它用的 `DATE_RE` 局部常量）。
+- **必改 4（接口报错统一与常量具名）**：`deadline-service.ts` 新增 `DeadlineNotFound` 异常类，`getDeadlineView` 从「返回 null／标识不合法返回 null」改为「标识不合法抛 DeadlineRejected（400 形态）、问题不存在抛 DeadlineNotFound（404 形态）」——照确认单服务的 Rejected/NotFound 模式；`server/api/issues/[id]/deadline.get.ts` 删手写 badRequest/notFound 分支、改走 `domainResult` 共用映射，与其余四个期限/延期接口一致。游标守卫的魔法数提为具名常量 `WORKDAY_SEARCH_DAYS_PER_WORKDAY`（400）与 `WORKDAY_SEARCH_BASE_DAYS`（800），注释写明取值依据（正常配置窗口不超 30 自然日，守卫只防「一周七天全休」的死循环，不是业务边界）。
+- **随改测试**：`test/deadline-extension-service.test.ts` 的 getDeadlineView 用例两处断言随契约从 `toBeNull()` 改为 `toThrow(DeadlineNotFound)`/`toThrow(DeadlineRejected)`（R10 判断题④的合同变化，用例数不变）。
+- **验证**：`npm run typecheck`（类型检查）退出码 0；`npm run test` 30 个文件 669 项全过（持平——四项处置均行为中性）；真实库一族与真实存档指纹不变（data/audit.db 哈希/大小/修改时间一致、data/uploads 目录项数一致）。判断题⑤前半（类别下拉硬编码）按 R10 Comments 留里程碑末专项清理，未动。

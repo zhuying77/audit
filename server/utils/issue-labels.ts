@@ -63,6 +63,23 @@ export function issueStatusLabel(status: string): string {
   return ISSUE_STATUS_LABELS[status] ?? status
 }
 
+/** 办理状态标签的配色（Element Plus（Vue（渐进式前端框架）生态组件库）的 tag（标签）类型取值；R10 判断题①收拢：
+ *  原先台账页与整改办理页各抄一份逐字相同的映射——两页同引这一份，词表外的编码用 info（信息）不猜） */
+export const ISSUE_STATUS_TYPE: Record<string, 'success' | 'info' | 'warning' | 'danger' | 'primary'> = {
+  awaiting_confirmation: 'primary',
+  root_analysis: 'warning',
+  action_planning: 'warning',
+  rectifying: 'warning',
+  awaiting_verification: 'warning',
+  closed: 'success',
+  withdrawn: 'info',
+}
+
+/** 办理状态标签的配色（词表外的编码用 info（信息）——不猜） */
+export function issueStatusType(status: string): 'success' | 'info' | 'warning' | 'danger' | 'primary' {
+  return ISSUE_STATUS_TYPE[status] ?? 'info'
+}
+
 /** 台账状态的中文标签（词表外的编码照原样显示） */
 export function ledgerStatusLabel(status: string): string {
   return LEDGER_STATUS_LABELS[status] ?? status
