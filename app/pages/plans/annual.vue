@@ -402,7 +402,7 @@ async function loadOrgOptions() {
   if (orgOptions.value.length) return
   try {
     const res = await $fetch<{ items: OrgNode[] }>('/api/roster/organizations')
-    // 扁平化共用 app/utils/org-tree.ts（R15（第 15 轮） 判断题，里程碑末专项清理——原先与跟踪页各有一份）；在用过滤保留在本页
+    // 扁平化共用 app/utils/org-tree.ts（R15（第 15 轮）判断题，里程碑末专项清理——原先与跟踪页各有一份）；在用过滤保留在本页
     orgOptions.value = flattenOrgs(res.items)
       .filter((n) => n.status === 'active')
       .map((n) => ({ id: n.id, code: n.code, name: n.name }))

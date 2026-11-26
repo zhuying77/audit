@@ -11,7 +11,7 @@ import type {
 } from '~~/server/utils/task-dispatch-service'
 import type { UserProfile } from '~~/server/utils/user-service'
 import { DISCIPLINE_NAMES } from '~~/server/utils/disciplines'
-// 状态的中文词表从服务端单一来源导入（R11（第 11 轮） 判断题，里程碑末专项清理——原先页面自抄一份、口径易走样）；
+// 状态的中文词表从服务端单一来源导入（R11（第 11 轮）判断题，里程碑末专项清理——原先页面自抄一份、口径易走样）；
 // 该模块零依赖，页面打包无服务端代码（同 disciplines 的口径）
 import { executionStatusLabel, taskStatusLabel } from '~~/server/utils/execution-labels'
 import { useAuthStore } from '~/stores/auth'

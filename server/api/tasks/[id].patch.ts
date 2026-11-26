@@ -14,7 +14,7 @@ export default defineEventHandler(async (event) => {
   const body = await readBody<Record<string, unknown>>(event).catch(() => null) ?? {}
   const now = new Date().toISOString()
   const db = useDb()
-  // 四个更新段共用的异常映射（R11 判断题，里程碑末专项清理——原先四份逐字重复）
+  // 四个更新段共用的异常映射（R11（第 11 轮）判断题，里程碑末专项清理——原先四份逐字重复）
   const taskErrors = { rejected: TaskRejected, missing: TaskNotFound, missingMessage: `审计任务 ${id} 不存在` }
   let touched = false
   if (body.schedule !== undefined) {

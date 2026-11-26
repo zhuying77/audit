@@ -96,7 +96,7 @@ export function nextDueDate(lastOn: string, auditType: string, config: AuditFreq
 }
 
 /** 两个「年-月-日」之间的天数（a−b；零时区口径取整）——dueHint（到期临期窗口）与跟踪服务
- *  （任务临期/逾期天数）原先各写一份公式，收在这一份（R15 判断题，里程碑末专项清理） */
+ *  （任务临期/逾期天数）原先各写一份公式，收在这一份（R15（第 15 轮）判断题，里程碑末专项清理） */
 export const daysBetween = (a: string, b: string): number =>
   Math.round((Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86400000)
 

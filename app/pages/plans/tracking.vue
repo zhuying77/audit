@@ -9,7 +9,7 @@
 import type { TrackingView, TrackingTaskRow, FrequencyDueRow } from '~~/server/utils/tracking-service'
 import type { OrgNode, UserProfile } from '~~/server/utils/user-service'
 import { AUDIT_TYPE_NAMES } from '~~/server/utils/plan-service'
-// 状态的中文词表从服务端单一来源导入（R15（第 15 轮） 判断题，里程碑末专项清理——原先与月度工作区页各抄一份、口径易走样）；
+// 状态的中文词表从服务端单一来源导入（R15（第 15 轮）判断题，里程碑末专项清理——原先与月度工作区页各抄一份、口径易走样）；
 // 该模块零依赖，页面打包无服务端代码（同 disciplines 的口径）
 import { executionStatusLabel, taskStatusLabel } from '~~/server/utils/execution-labels'
 import { flattenOrgs } from '~/utils/org-tree'
@@ -122,7 +122,7 @@ const frequencyWarnings = computed(() =>
 const frequencyOkCount = computed(() => (view.value?.frequencyBoard ?? []).length - frequencyWarnings.value.length)
 
 /** 频次行的文字标记（UI-05）——只用于预警区（frequencyWarnings 已滤成 overdue/dueSoon 两档，
- *  「正常」档不进预警区，不再保留不可达的 ok 分支——R15（第 15 轮） 判断题，里程碑末专项清理） */
+ *  「正常」档不进预警区，不再保留不可达的 ok 分支——R15（第 15 轮）判断题，里程碑末专项清理） */
 function frequencyText(row: FrequencyDueRow): { text: string; type: 'danger' | 'warning' } | null {
   if (row.hint === 'overdue') {
     const escalated = row.escalationLevel > 0 ? '·已越升级线' : ''

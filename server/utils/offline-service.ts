@@ -105,7 +105,7 @@ export interface OfflinePackage {
 // ---------- 共用小件 ----------
 
 /** 实例当前是否处于可离线往返的状态（与在线填写同闸：submitted/approved 只读、withdrawn 已撤回；调减退出队列）。
- *  可填写判定复用执行服务导出的 editableStatusOf（R19 判断题，里程碑末专项清理——原先字面重写同一状态集） */
+ *  可填写判定复用执行服务导出的 editableStatusOf（R19（第 19 轮）判断题，里程碑末专项清理——原先字面重写同一状态集） */
 function assertTransferable(execution: typeof checklistExecution.$inferSelect, forReturn: boolean): void {
   const action = forReturn ? '回传' : '导出'
   if (execution.scopeStatus === 'reduced') reject(`实例已随计划调减退出实施队列，不能${action}离线文件`)
@@ -141,7 +141,7 @@ function scopedRows(db: Dbx, execution: typeof checklistExecution.$inferSelect, 
   return scope === 'owner' ? rows : rows.filter((r) => r.assigneeId === actorId)
 }
 
-// 来源快照、显示编号、成熟度与字符串清单的解析原先在本文件各有一份宽松重写（R19 判断题，里程碑末专项清理），
+// 来源快照、显示编号、成熟度与字符串清单的解析原先在本文件各有一份宽松重写（R19（第 19 轮）判断题，里程碑末专项清理），
 // 现复用执行服务导出的同一套：parseSourceSnapshot / displayNoOf / parseMaturity / safeStringArray。
 // 显示编号口径＝标准项取来源快照的条款编号、内部项 CUS（自定义）-<序号>、临时项 TMP（临时）-<序号>。
 const displayNoOfRow = (row: Pick<typeof assessment.$inferSelect, 'itemKey' | 'sourceType'> & { sourceSnapshotJson: string }): string =>
@@ -319,7 +319,7 @@ export function exportOfflinePackage(db: Dbx, actor: PlanActor, executionId: num
     }
 
     // 库行已提交：临时文件归位（照证据上传的收尾——归位失败撤销库行，不留「元数据在、文件不在」的中间态；
-    // 两行撤销包进一个事务对齐 evidence-service 的既有模式——R19 判断题，里程碑末专项清理）
+    // 两行撤销包进一个事务对齐 evidence-service 的既有模式——R19（第 19 轮）判断题，里程碑末专项清理）
     try {
       renameSync(tempPath, absolutePath)
     } catch (e) {
@@ -497,7 +497,7 @@ function classify(db: Dbx, execution: typeof checklistExecution.$inferSelect, ac
 }
 
 /** 一行文件内容的字段形状校验（结论分域、日期格式、清单类型、成熟度形状、不适用理由）；返回 null＝形状合法。
- *  结论域复用执行服务导出的两常量（R19 判断题，里程碑末专项清理——原先字面重写五态/三态域） */
+ *  结论域复用执行服务导出的两常量（R19（第 19 轮）判断题，里程碑末专项清理——原先字面重写五态/三态域） */
 function itemFieldProblem(sourceType: string, item: Record<string, unknown>): string | null {
   const allowed: readonly string[] = sourceType === 'standard' ? STANDARD_CONCLUSIONS : INTERNAL_CONCLUSIONS
   const conclusion = item.conclusion
@@ -600,7 +600,7 @@ export function applyOfflineReturn(db: Dbx, actor: PlanActor, executionId: numbe
   const scope = scopeOf(db, execution, actor)
 
   // 实例状态闸：已锁定（submitted/approved）回传 400 且导出记录转 rejected（票面验收第 7 条）；
-  // 可填写判定复用执行服务的 editableStatusOf（R19 判断题，里程碑末专项清理——原先字面重写状态集）
+  // 可填写判定复用执行服务的 editableStatusOf（R19（第 19 轮）判断题，里程碑末专项清理——原先字面重写状态集）
   if (execution.scopeStatus === 'reduced' || !editableStatusOf(execution)) {
     const why = execution.scopeStatus === 'reduced'
       ? '实例已随计划调减退出实施队列，不能回传'

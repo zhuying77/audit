@@ -1518,7 +1518,7 @@ function guardReductionRows(db: Dbx, entryId: number, ids: number[]): typeof pla
     if (!row || row.planEntryId !== entryId) throw new PlanNotFound(`计划行 ${id} 不存在或不属于这个条目`)
     const [execution] = db.select({ firstFilledAt: checklistExecution.firstFilledAt })
       .from(checklistExecution).where(eq(checklistExecution.planChecklistId, row.id)).limit(1).all()
-    // 行快照只在要拒绝时取一次、两条拒绝原因复用（R17 判断题，里程碑末专项清理——原先两条各查一遍）
+    // 行快照只在要拒绝时取一次、两条拒绝原因复用（R17（第 17 轮）判断题，里程碑末专项清理——原先两条各查一遍）
     if (row.status !== 'active' || (execution && execution.firstFilledAt !== null)) {
       const code = reductionSnapshotRow(db, row).code ?? id
       if (row.status !== 'active') reject(`计划行（${code}）已调减，不能重复调减`)

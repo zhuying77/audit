@@ -45,7 +45,7 @@
 - 两轴发现逐条核实均属实（含中危项复现：操作日志页确实筛不出 M2 动作）。必改六条全部落实：
   1. `operation-logs.vue` 补三动作（照服务端中文名）＋两对象类型（评估/离线记录）＋注释同步；
   2. `NATURE_LABELS` 删除、模板改 `natureLabel(selected.source.nature ?? null)`＋导入；
-  3. 三处三元改直显 `statusLabel`（submitted/pending 的 `row.row` 双层访问笔误由 typecheck 当场暴露后修正）；两处别名解包直接用 `executionStatusLabel`；
+  3. 三处三元改直显 `statusLabel`（submitted/pending 的 `row.row` 双层访问笔误由 typecheck（类型检查） 当场暴露后修正）；两处别名解包直接用 `executionStatusLabel`；
   4. `changes/index.get.ts` 交换为 `requireLogin`→`requirePlanId`＋注释；
   5. `requireExecutionActor(event, permission?)` 可选参数合一（`PermissionCode` 类型化），三路由并闸、删未用导入、日志记 actor（两处 `user` 引用改 `actor` 由 typecheck 暴露后修正）；例外理由写进函数注释；
   6. B（字节）/KB（千字节）/MB（兆字节）界面括注、UTC（协调世界时）、轮次编号 8 处统一为「R<NN>（第 N 轮）」。

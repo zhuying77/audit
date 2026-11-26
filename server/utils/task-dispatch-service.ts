@@ -186,7 +186,7 @@ function rowLabel(db: Dbx, row: typeof planChecklist.$inferSelect): string {
   return `计划行 ${row.id}`
 }
 
-/** 适用范围/专业清单的宽松解析（R11 判断题，里程碑末专项清理——原先四个同构小函数合一，带键参数）：
+/** 适用范围/专业清单的宽松解析（R11（第 11 轮）判断题，里程碑末专项清理——原先四个同构小函数合一，带键参数）：
  *  JSON（JavaScript 对象表示法）对象按给定键取字符串清单（检查单版本适用范围的 disciplines 键、模板适用
  *  范围的 disciplineCodes 键——两个键名不同、其余同构）；不给键时按顶层的字符串数组解析（条目的
  *  discipline_codes_json） */

@@ -297,7 +297,7 @@ function issueVersionRevisionNo(db: Dbx, versionId: number): number {
   return db.select({ revisionNo: checklistVersion.revisionNo }).from(checklistVersion).where(eq(checklistVersion.id, versionId)).limit(1).all()[0]?.revisionNo ?? 0
 }
 
-/** 评估行显示编号——复用执行服务的 displayNoOf（R13 判断题，里程碑末专项清理：原先这里重写同一套
+/** 评估行显示编号——复用执行服务的 displayNoOf（R13（第 13 轮）判断题，里程碑末专项清理：原先这里重写同一套
  *  CUS（自定义）-/TMP（临时）-/条款编号规则）；传入的是评估行来源快照的宽松解析结果，形状兼容 */
 function issueDisplayNoOf(row: typeof assessment.$inferSelect, source: Partial<IssueSourceSnapshot>): string {
   return displayNoOf(row, source as unknown as AssessmentSourceSnapshot)

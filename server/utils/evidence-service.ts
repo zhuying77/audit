@@ -234,7 +234,7 @@ export function uploadEvidence(db: Dbx, actor: PlanActor, executionId: number, i
     throw e
   }
   // 库行已提交：把临时文件归位到正式存档（同一目录内改名）；归位失败则撤销库行（不留下缺文件的元数据）。
-  // 撤销与读回都按事务返回的文件标识定位——不再按 storagePath 回查（R17 判断题 2，里程碑末专项清理：
+  // 撤销与读回都按事务返回的文件标识定位——不再按 storagePath 回查（R17（第 17 轮）判断题 2，里程碑末专项清理：
   // 同哈希同日重传返回旧关联、归位失败回滚删错行两个隐患一并消除；同内容二传守卫不受影响，照旧在前）
   try {
     renameSync(tempPath, absolutePath)
