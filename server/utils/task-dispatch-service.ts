@@ -907,6 +907,8 @@ function scopeDisciplinesOfJsonSafe(json: string): unknown {
 
 /**
  * 撤回（工单 04 验收第 12 条）：仅限 first_filled_at 为空的实例（已填写的不受影响——拒绝并给可读原因）；
+ * 带「临时检查项」的实例一并拒绝（工单 05 票面验收项「撤回与复活对临时项的保护」——R11（第 11 轮）存疑③
+ * 约束前置：撤回复活会重建评估行、临时项没有保留语义，这里选择「撤回被拒」路径保护现场，两条允许路径取其一）；
  * 转 withdrawn、同步取消该实例 pending 的下发待办事件（待办取消），记一条 withdrawn 业务事件。
  * 撤回后重新下发走 dispatch（复活同一行）。
  */
@@ -916,6 +918,11 @@ export function withdraw(db: Dbx, actor: PlanActor, executionId: number, now: st
   if (!execution) throw new TaskNotFound(`执行实例 ${executionId} 不存在`)
   if (execution.firstFilledAt !== null)
     reject(`实例已有实质填写内容（首次填写于 ${chinaDateOf(execution.firstFilledAt)}，已锁版），不能撤回；已填写的实例不受撤回影响`)
+  const temporaryKeys = db.select({ itemKey: assessment.itemKey }).from(assessment)
+    .where(and(eq(assessment.executionId, execution.id), eq(assessment.sourceType, 'temporary'), eq(assessment.isActive, true))).all()
+    .map((r) => r.itemKey)
+  if (temporaryKeys.length)
+    reject(`实例已追加临时检查项（${temporaryKeys.join('、')}）：撤回会连同临时项一并清除且不保留，为保护现场拒绝撤回；如确需撤回，请先复核处置这些临时项`)
   if (execution.status === 'withdrawn') reject('实例已撤回过，不能重复撤回（重新下发走月度工作区的下发）')
   if (execution.status !== 'not_started')
     reject(`实例当前状态是「${executionStatusLabel(execution.status)}」，只有未填写的实例可以撤回`)

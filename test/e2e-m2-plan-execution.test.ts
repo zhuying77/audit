@@ -1,6 +1,6 @@
-// 计划与执行切片（M2（里程碑 2，计划与执行））工单 01＋02 组票与工单 04 的接口层端到端测试：
+// 计划与执行切片（M2（里程碑 2，计划与执行））工单 01＋02 组票、工单 04 与工单 05＋07 组票的接口层端到端测试：
 // 真实构建、装种子、真实登录（演示管理员持 plan.write 与 plan.approve）；从发布真实 ORG（组织）分册、
-// 生成标准检查单与发布一张模板起步，覆盖三个工单的接口主链：
+// 生成标准检查单与发布一张模板起步，覆盖各工单的接口主链：
 // - 工单 01：建批次、录条目（可一并预挂）、批次详情、覆盖预演、复制与删除条目、批次删除；
 //   校验形态 400（类型、专业、重复预挂）、401（未登录）、403（审计员无 plan.write；读接口放行）、404（对象不存在）；
 // - 工单 02：提交审批（流程快照、待办）→ 退回（意见必填）→ 整批重提 → 通过（状态保持审批中）→ 发布
@@ -8,18 +8,27 @@
 //   （标准检查单出新版后，草稿批次提示、已发布批次不提示）；专项条目独立提交与批准；
 // - 工单 04：月度提取（专项不限月份）→ 任务幂等创建 → 排期与组长、成员、负责人（整专业授权校验的拒绝与通过）
 //   → 模板转单（instantiate 落点返回被正确挂接；草稿未生效不能下发）→ 下发（实例与评估行、待办事件）→
-//   重复下发 400 → 撤回与复活（同一实例）→ 权限形态（401/403/404）。
+//   重复下发 400 → 撤回与复活（同一实例）→ 权限形态（401/403/404）；
+// - 工单 05：实施队列两页的可见范围（负责人/分工/plan.write 全量）与 D11 同现、实例详情（来源快照）、
+//   评估保存（并发 400「内容已被他人更新」、版本 400「检查单已换版」、混域 400、非分工人 403、未登录 401）、
+//   锁版与版本清单消费、临时项追加、改派；
+// - 工单 07：草稿问题派生（编号在派生时分配）→ 提交预检缺项 → 提交（正式入账、快照、first_submitted_at）→
+//   复核退回（意见必填）→ D21 翻转重提（不重复入账）→ 通过锁定 → 提交历史快照 → 完成率数字（与工单 01 的
+//   completionRate 同一份）→ 403/401/400 形态。
 // 隔离约定同既有端到端文件：只用 data/test-m2-plan-e2e 前缀的专属库与存档目录，结束时比对真实存档与开发库快照。
 import { readFileSync } from 'node:fs'
 import { afterAll, describe, expect, it } from 'vitest'
 import { FetchError } from 'ofetch'
 import { and, eq } from 'drizzle-orm'
-import { assessment, auditItem, businessEvent, checklistExecution, checklistItem, checklistVersion } from '../server/db/schema'
+import { assessment, auditItem, businessEvent, checklist, checklistExecution, checklistItem, checklistVersion, issue } from '../server/db/schema'
 import type { PlanBatchDetail, BatchListRow, PlanEntryView } from '../server/utils/plan-service'
-import type { CoveragePreview } from '../server/utils/plan-derivation'
-import type { ChecklistListRow, ChecklistDetail } from '../server/utils/checklist-query-service'
+import type { CoveragePreview, CompletionRate } from '../server/utils/plan-derivation'
+import { completionRate } from '../server/utils/plan-derivation'
+import type { ChecklistListRow, ChecklistDetail, ChecklistVersionSummary } from '../server/utils/checklist-query-service'
 import type { PublishedTemplateRow } from '../server/utils/checklist-template-service'
 import type { MonthlyEntryRow, TaskDetailView } from '../server/utils/task-dispatch-service'
+import type { ExecutionDetailView, ExecutionQueueRow, AssessmentItemView } from '../server/utils/execution-service'
+import type { SubmissionCheck, SubmissionRow } from '../server/utils/submission-service'
 import type { OrgNode, UserProfile } from '../server/utils/user-service'
 import { apiFetch, clearSession, loginAs, setupSeededServer } from './helpers/api-session'
 import { createTestIsolation } from './helpers/test-isolation'
@@ -558,5 +567,349 @@ describe('工单 04：月度排期与下发', () => {
     expect((absentEntry as FetchError<any>).statusCode).toBe(404)
     const absentWithdraw = await apiFetch('/api/executions/999999/withdraw', { method: 'POST' }).catch((e: unknown) => e)
     expect((absentWithdraw as FetchError<any>).statusCode).toBe(404)
+  })
+})
+
+// ———————————————— 工单 05＋07：实例执行、评估填写、提交复核与完成口径 ————————————————
+
+/** 两张已下发实例（两个 describe 共用）：ORG（组织）1.1（负责人史国向，标准项）与自制检查单（负责人于晓晨，内部项 C:1） */
+let execOrg = 0
+let execTpl = 0
+let auditorShi = 0
+
+describe('工单 05：实施队列、评估保存与锁版、临时项、改派', () => {
+  const enc = encodeURIComponent
+
+  it('队列两页的可见范围：负责人/分工成员/持 plan.write 者全量；无关审计员看不到；未登录 401', async () => {
+    // 工单 04 下发的两张实例按检查单种类定位（ORG 1.1＝标准单、模板转单＝自制单）
+    const executions = db.select({ id: checklistExecution.id, kind: checklist.kind })
+      .from(checklistExecution)
+      .innerJoin(checklist, eq(checklistExecution.checklistId, checklist.id)).all()
+    execOrg = executions.find((e) => e.kind === 'standard')!.id
+    execTpl = executions.find((e) => e.kind !== 'standard')!.id
+    const auditors = await apiFetch<{ items: UserProfile[] }>('/api/roster/auditors')
+    auditorShi = auditors.items.find((u) => u.account === 'shiguoxiang')!.id
+
+    // 任务成员按规格「权限与菜单」的「按任务成员与分工过滤」看全任务的单；无关审计员看不到
+    await loginAs('shiguoxiang')
+    const shiQueue = await apiFetch<{ items: ExecutionQueueRow[] }>('/api/executions?view=pending')
+    expect(shiQueue.items.map((r) => r.executionId).sort()).toEqual([execOrg, execTpl].sort())
+    expect(shiQueue.items[0]).toMatchObject({ status: 'not_started', totalCount: expect.any(Number) })
+    await loginAs('yuxiaochen') // 任务成员
+    expect((await apiFetch<{ items: ExecutionQueueRow[] }>('/api/executions?view=pending')).items.map((r) => r.executionId).sort())
+      .toEqual([execOrg, execTpl].sort())
+    await loginAs('zhangzhiming') // 任务成员：队列可看；详情可看（EXEC-03 的查看口径）
+    expect((await apiFetch<{ items: ExecutionQueueRow[] }>('/api/executions?view=pending')).items.map((r) => r.executionId).sort())
+      .toEqual([execOrg, execTpl].sort())
+    const memberDetail = await apiFetch<ExecutionDetailView>(`/api/executions/${execOrg}`)
+    expect(memberDetail.executionId).toBe(execOrg)
+    expect(memberDetail.viewer.isTaskMember).toBe(true)
+    await loginAs('hejia') // 与任务无关的审计员
+    expect((await apiFetch<{ items: ExecutionQueueRow[] }>('/api/executions?view=pending')).items).toHaveLength(0)
+    const denied = await apiFetch(`/api/executions/${execOrg}`).catch((e: unknown) => e)
+    expect((denied as FetchError<any>).statusCode).toBe(403)
+    await loginAs('admin')
+    const adminQueue = await apiFetch<{ items: ExecutionQueueRow[] }>('/api/executions?view=pending')
+    expect(adminQueue.items.map((r) => r.executionId).sort()).toEqual([execOrg, execTpl].sort())
+    expect((await apiFetch<{ items: ExecutionQueueRow[] }>('/api/executions?view=done')).items).toHaveLength(0)
+    clearSession()
+    const unauth = await apiFetch('/api/executions?view=pending').catch((e: unknown) => e)
+    expect((unauth as FetchError<any>).statusCode).toBe(401)
+  })
+
+  it('详情读模型：头部、在范围检查项（来源快照、分工、显示编号）、当前执行版本与版本清单消费', async () => {
+    await loginAs('admin')
+    const detail = await apiFetch<ExecutionDetailView>(`/api/executions/${execOrg}`)
+    expect(detail).toMatchObject({ status: 'not_started', versionLocked: false, submissionCount: 0 })
+    const composition = db.select().from(checklistItem)
+      .where(eq(checklistItem.checklistVersionId, detail.version.id)).all()
+    expect(detail.items).toHaveLength(composition.length)
+    const first = detail.items[0]!
+    expect(first.itemKey).toBe('S:ORG 1.1.1')
+    expect(first.displayNo).toBe('ORG 1.1.1')
+    expect(first.source.textEn).not.toBe('')
+    expect(first.assigneeName).toBe('史国向')
+    // 版本清单消费（M1（里程碑 1，检查单）落点 GET /api/checklists/[id]/versions）：当前执行版本在清单里生效
+    const versions = await apiFetch<{ items: ChecklistVersionSummary[] }>(`/api/checklists/${detail.checklist.id}/versions`)
+    const effective = versions.items.find((v) => v.status === 'effective')!
+    expect(effective.revisionNo).toBe(detail.version.revisionNo)
+  })
+
+  it('评估保存：分工人可保存；非分工人 403、未登录 401、混域结论 400、并发修订 400；实质保存锁版', async () => {
+    await loginAs('shiguoxiang')
+    const detail = await apiFetch<ExecutionDetailView>(`/api/executions/${execOrg}`)
+    const item = detail.items[0]!
+    // 混域结论 400：标准项给内部三态的「符合」
+    const mixed = await apiFetch(`/api/executions/${execOrg}/assessments/${enc(item.itemKey)}`, {
+      method: 'PATCH',
+      body: { updatedRevision: item.updatedRevision, checklistVersionId: detail.version.id, conclusion: 'conforming' },
+    }).catch((e: unknown) => e)
+    expect((mixed as FetchError<any>).statusCode).toBe(400)
+    expect(rejectReason(mixed)).toContain('标准来源限五态')
+    // 未登录 401
+    clearSession()
+    const unauth = await apiFetch(`/api/executions/${execOrg}/assessments/${enc(item.itemKey)}`, {
+      method: 'PATCH', body: { updatedRevision: item.updatedRevision, checklistVersionId: detail.version.id, comment: 'x' },
+    }).catch((e: unknown) => e)
+    expect((unauth as FetchError<any>).statusCode).toBe(401)
+    // 非分工人 403（张志明保存史国向的分工项）
+    await loginAs('zhangzhiming')
+    const forbidden = await apiFetch(`/api/executions/${execOrg}/assessments/${enc(item.itemKey)}`, {
+      method: 'PATCH',
+      body: { updatedRevision: item.updatedRevision, checklistVersionId: detail.version.id, comment: '不该保存成功' },
+    }).catch((e: unknown) => e)
+    expect((forbidden as FetchError<any>).statusCode).toBe(403)
+    expect(rejectReason(forbidden)).toContain('当前分工人')
+    // 并发修订 400
+    await loginAs('shiguoxiang')
+    const stale = await apiFetch(`/api/executions/${execOrg}/assessments/${enc(item.itemKey)}`, {
+      method: 'PATCH',
+      body: { updatedRevision: item.updatedRevision + 3, checklistVersionId: detail.version.id, comment: '并发冲突' },
+    }).catch((e: unknown) => e)
+    expect((stale as FetchError<any>).statusCode).toBe(400)
+    expect(rejectReason(stale)).toContain('内容已被他人更新，请重新载入')
+    // 正常保存（实质内容 → 锁版；仅文件化未实施＝不符合 → 草稿问题派生、编号派生时分配）
+    const saved = await apiFetch<AssessmentItemView>(`/api/executions/${execOrg}/assessments/${enc(item.itemKey)}`, {
+      method: 'PATCH',
+      body: {
+        updatedRevision: item.updatedRevision, checklistVersionId: detail.version.id,
+        conclusion: 'documented_only', assessedOn: '2027-03-10',
+        comment: '手册已更新但现场作业指导书未同步（e2e）。',
+        referenceDocuments: ['ISM Ed18 §1.2'], actions: ['建议限期更新作业指导书'],
+        maturity: { tier: 'Established', note: '对照判据 C1' },
+      },
+    })
+    expect(saved).toMatchObject({ conclusion: 'documented_only', assessedOn: '2027-03-10', updatedRevision: item.updatedRevision + 1 })
+    expect(saved.draftIssue).not.toBeNull()
+    expect(saved.draftIssue!.number).toMatch(/^\d{6}-FA-FO-NJFGS-\d{3}$/)
+    const after = await apiFetch<ExecutionDetailView>(`/api/executions/${execOrg}`)
+    expect(after).toMatchObject({ status: 'filling', versionLocked: true, firstFilledAt: expect.any(String) })
+    // 版本乐观校验：旧版本号保存 400「检查单已换版，请重新载入」
+    const staleVersion = await apiFetch(`/api/executions/${execOrg}/assessments/${enc(item.itemKey)}`, {
+      method: 'PATCH',
+      body: { updatedRevision: item.updatedRevision + 1, checklistVersionId: detail.version.id + 999, comment: '旧版本号' },
+    }).catch((e: unknown) => e)
+    expect((staleVersion as FetchError<any>).statusCode).toBe(400)
+    expect(rejectReason(staleVersion)).toContain('检查单已换版，请重新载入')
+  })
+
+  it('临时项追加：键 T:1、显示编号 TMP（临时）-1、追加理由必填；非任务成员 403', async () => {
+    await loginAs('yuxiaochen')
+    const noReason = await apiFetch(`/api/executions/${execTpl}/assessments`, {
+      method: 'POST', body: { requirementText: '现场临时核对项' },
+    }).catch((e: unknown) => e)
+    expect((noReason as FetchError<any>).statusCode).toBe(400)
+    const created = await apiFetch<AssessmentItemView>(`/api/executions/${execTpl}/assessments`, {
+      method: 'POST',
+      body: { requirementText: '现场临时核对项（e2e）。', appendReason: '现场发现需要补充核对' },
+    })
+    expect(created.itemKey).toBe('T:1')
+    expect(created.displayNo).toBe('TMP-1')
+    expect(created.assigneeName).toBe('于晓晨')
+    await loginAs('hejia')
+    const forbidden = await apiFetch(`/api/executions/${execTpl}/assessments`, {
+      method: 'POST', body: { requirementText: 'x', appendReason: 'y' },
+    }).catch((e: unknown) => e)
+    expect((forbidden as FetchError<any>).statusCode).toBe(403)
+  })
+
+  it('改派：组长改派内部项给张志明（任务成员）；改派后张志明保存并派生发现项草稿', async () => {
+    await loginAs('shiguoxiang') // 任务组长
+    const zhangId = (await apiFetch<{ items: UserProfile[] }>('/api/roster/auditors')).items.find((u) => u.account === 'zhangzhiming')!.id
+    await apiFetch(`/api/executions/${execTpl}/assignments`, { method: 'POST', body: { itemKey: 'C:1', userId: zhangId } })
+    await loginAs('zhangzhiming')
+    const detail = await apiFetch<ExecutionDetailView>(`/api/executions/${execTpl}`)
+    const item = detail.items.find((i) => i.itemKey === 'C:1')!
+    expect(item.assigneeName).toBe('张志明')
+    const saved = await apiFetch<AssessmentItemView>(`/api/executions/${execTpl}/assessments/${enc('C:1')}`, {
+      method: 'PATCH',
+      body: {
+        updatedRevision: item.updatedRevision, checklistVersionId: detail.version.id,
+        conclusion: 'nonconforming', assessedOn: '2027-03-13',
+        draftIssue: { severity: 2, likelihood: 3 },
+      },
+    })
+    expect(saved.draftIssue).not.toBeNull()
+    expect(saved.draftIssue!.category).toBe('finding') // 内部项二级风险＝发现项（risk_matrix 映射）
+  })
+})
+
+describe('工单 07：草稿→提交→入账→退回→重提→通过全链与完成率', () => {
+  const enc = encodeURIComponent
+  const flatOrgs = async () => {
+    const orgs = await apiFetch<{ items: OrgNode[] }>('/api/roster/organizations')
+    const flat: OrgNode[] = []
+    const walk = (nodes: OrgNode[]) => { for (const n of nodes) { flat.push(n); walk(n.children) } }
+    walk(orgs.items)
+    return flat
+  }
+
+  it('提交预检：缺项清单逐条定位（未填写结论/未填实际评估日期/草稿资料不齐）', async () => {
+    await loginAs('shiguoxiang')
+    // 现场造一个「有结论没日期」的检查项（第二项：只给结论）
+    const detail = await apiFetch<ExecutionDetailView>(`/api/executions/${execOrg}`)
+    const second = detail.items[1]!
+    await apiFetch(`/api/executions/${execOrg}/assessments/${enc(second.itemKey)}`, {
+      method: 'PATCH',
+      body: { updatedRevision: second.updatedRevision, checklistVersionId: detail.version.id, conclusion: 'documented_implemented' },
+    })
+    const check = await apiFetch<SubmissionCheck>(`/api/executions/${execOrg}/submit-check`)
+    expect(check.ready).toBe(false)
+    const problems = check.gaps.map((g) => g.problem)
+    expect(problems).toContain('未填写结论')
+    expect(problems).toContain('未填实际评估日期')
+    expect(problems.some((p) => p.includes('未填事实'))).toBe(true)
+    expect(check.gaps.every((g) => /^S:ORG /.test(g.itemKey) && /^ORG /.test(g.displayNo))).toBe(true)
+  })
+
+  it('提交：正式入账（沿用派生编号）、快照冻结、首次提交写 first_submitted_at；重复提交 400；非负责人 403', async () => {
+    await loginAs('shiguoxiang')
+    let detail = await apiFetch<ExecutionDetailView>(`/api/executions/${execOrg}`)
+    const departmentId = (await flatOrgs()).find((n) => n.code === 'NJFGS')!.id
+    // 补齐其余检查项与草稿资料
+    for (const item of detail.items) {
+      await apiFetch(`/api/executions/${execOrg}/assessments/${enc(item.itemKey)}`, {
+        method: 'PATCH',
+        body: {
+          updatedRevision: item.updatedRevision, checklistVersionId: detail.version.id,
+          conclusion: item.conclusion ?? 'documented_implemented',
+          assessedOn: item.assessedOn ?? '2027-03-10',
+          draftIssue: item.problem
+            ? { fact: '手册已更新但现场作业指导书未同步（e2e）。', severity: 2, likelihood: 3, departmentId, responsiblePersonId: auditorShi }
+            : undefined,
+        },
+      })
+    }
+    detail = await apiFetch<ExecutionDetailView>(`/api/executions/${execOrg}`)
+    const check = await apiFetch<SubmissionCheck>(`/api/executions/${execOrg}/submit-check`)
+    expect(check.ready).toBe(true)
+
+    await loginAs('zhangzhiming')
+    const forbidden = await apiFetch(`/api/executions/${execOrg}/submit`, { method: 'POST' }).catch((e: unknown) => e)
+    expect((forbidden as FetchError<any>).statusCode).toBe(403)
+    await loginAs('shiguoxiang')
+
+    const outcome = await apiFetch<{ submissionNo: number; firstSubmission: boolean; registeredIssues: { number: string; itemKey: string }[] }>(
+      `/api/executions/${execOrg}/submit`, { method: 'POST' })
+    expect(outcome).toMatchObject({ submissionNo: 1, firstSubmission: true })
+    expect(outcome.registeredIssues).toHaveLength(1)
+    const registeredNumber = outcome.registeredIssues[0]!.number
+    expect(registeredNumber).toMatch(/^\d{6}-FA-FO-NJFGS-\d{3}$/)
+    const repeat = await apiFetch(`/api/executions/${execOrg}/submit`, { method: 'POST' }).catch((e: unknown) => e)
+    expect((repeat as FetchError<any>).statusCode).toBe(400)
+    expect(rejectReason(repeat)).toContain('已提交待复核')
+    // 入账落库核对：编号沿用派生、registered_at、original_category 定格
+    const [registered] = db.select().from(issue).where(eq(issue.number, registeredNumber)).all()
+    expect(registered).toBeDefined()
+    expect(registered!.ledgerStatus).toBe('registered')
+    expect(registered!.originalCategory).toBe('finding')
+    expect(registered!.discoveredOn).toBe('2027-03-10')
+    // 完成率数字（与工单 01 的 completionRate 同一份）：提交即计完成
+    const rate = completionRate(db, { planYear: 2027 }, new Date().toISOString())
+    expect(rate.numerator).toBe(1)
+    expect(rate.denominator).toBe(2)
+  })
+
+  it('复核退回（意见必填）→ D11 两页同现 → D21 翻转重提（不重复入账）→ 通过锁定 → 提交历史快照', async () => {
+    // 非组长复核 403
+    await loginAs('zhangzhiming')
+    const forbidden = await apiFetch(`/api/executions/${execOrg}/review`, { method: 'POST', body: { decision: 'approve' } }).catch((e: unknown) => e)
+    expect((forbidden as FetchError<any>).statusCode).toBe(403)
+    await loginAs('shiguoxiang') // 组长
+    const noComment = await apiFetch(`/api/executions/${execOrg}/review`, { method: 'POST', body: { decision: 'return' } }).catch((e: unknown) => e)
+    expect((noComment as FetchError<any>).statusCode).toBe(400)
+    expect(rejectReason(noComment)).toContain('退回必须填写复核意见')
+    const returned = await apiFetch<{ reviewStatus: string; executionStatus: string }>(`/api/executions/${execOrg}/review`, {
+      method: 'POST', body: { decision: 'return', comment: '取证材料请补充' },
+    })
+    expect(returned).toMatchObject({ reviewStatus: 'returned', executionStatus: 'returned' })
+    // 退回补充的实例同时出现在两页（D11）
+    const pending = await apiFetch<{ items: ExecutionQueueRow[] }>('/api/executions?view=pending')
+    expect(pending.items.find((r) => r.executionId === execOrg)).toMatchObject({ returned: true, statusLabel: '退回补充' })
+    expect((await apiFetch<{ items: ExecutionQueueRow[] }>('/api/executions?view=done')).items.map((r) => r.executionId)).toContain(execOrg)
+    const before = await apiFetch<ExecutionDetailView>(`/api/executions/${execOrg}`)
+    expect(before.firstSubmittedAt).not.toBeNull() // 完成事实保留
+    // D21：退回阶段把结论翻转为符合——已入账问题保留入账身份
+    const gapItem = before.items.find((i) => i.draftIssue?.registered)!
+    await apiFetch(`/api/executions/${execOrg}/assessments/${enc(gapItem.itemKey)}`, {
+      method: 'PATCH',
+      body: {
+        updatedRevision: gapItem.updatedRevision, checklistVersionId: before.version.id,
+        conclusion: 'documented_implemented', assessedOn: '2027-03-10',
+      },
+    })
+    const [stillRegistered] = db.select().from(issue).where(eq(issue.id, gapItem.draftIssue!.id)).all()
+    expect(stillRegistered!.ledgerStatus).toBe('registered')
+    // 重提：新提交记录、不重复入账
+    const outcome = await apiFetch<{ submissionNo: number; registeredIssues: unknown[] }>(
+      `/api/executions/${execOrg}/submit`, { method: 'POST' })
+    expect(outcome).toMatchObject({ submissionNo: 2 })
+    expect(outcome.registeredIssues).toHaveLength(0)
+    expect(completionRate(db, { planYear: 2027 }, new Date().toISOString()).numerator).toBe(1) // 重提不重复计数
+    // 通过：锁定
+    const approved = await apiFetch<{ reviewStatus: string; executionStatus: string }>(`/api/executions/${execOrg}/review`, {
+      method: 'POST', body: { decision: 'approve', comment: '同意' },
+    })
+    expect(approved).toMatchObject({ reviewStatus: 'approved', executionStatus: 'approved' })
+    const locked = await apiFetch<ExecutionDetailView>(`/api/executions/${execOrg}`)
+    expect(locked).toMatchObject({ status: 'approved', editable: false })
+    const lockedSave = await apiFetch(`/api/executions/${execOrg}/assessments/${enc(locked.items[0]!.itemKey)}`, {
+      method: 'PATCH',
+      body: { updatedRevision: locked.items[0]!.updatedRevision, checklistVersionId: locked.version.id, comment: '锁定后的修改' },
+    }).catch((e: unknown) => e)
+    expect((lockedSave as FetchError<any>).statusCode).toBe(400)
+    expect(rejectReason(lockedSave)).toContain('只读')
+    // 提交历史与对比（EXEC-14）
+    const submissions = await apiFetch<SubmissionRow[]>(`/api/executions/${execOrg}/submissions`)
+    expect(submissions.map((s) => s.submissionNo)).toEqual([2, 1])
+    expect(submissions[1]).toMatchObject({ reviewStatus: 'returned' })
+    const snapshot = await apiFetch<{ items: unknown[]; registeredIssues: { number: string }[] }>(`/api/executions/${execOrg}/submissions/1`)
+    expect(snapshot.registeredIssues).toHaveLength(1)
+    const absent = await apiFetch(`/api/executions/${execOrg}/submissions/9`).catch((e: unknown) => e)
+    expect((absent as FetchError<any>).statusCode).toBe(404)
+  })
+
+  it('第二张单提交（内部项发现项入账）→ 组长通过 → 完成率 2/2、已实施页全量', async () => {
+    const departmentId = (await flatOrgs()).find((n) => n.code === 'NJFGS')!.id
+    // C:1 的分工人是张志明（改派过）——补齐草稿资料
+    await loginAs('zhangzhiming')
+    let detail = await apiFetch<ExecutionDetailView>(`/api/executions/${execTpl}`)
+    const c1 = detail.items.find((i) => i.itemKey === 'C:1')!
+    await apiFetch(`/api/executions/${execTpl}/assessments/${enc(c1.itemKey)}`, {
+      method: 'PATCH',
+      body: {
+        updatedRevision: c1.updatedRevision, checklistVersionId: detail.version.id,
+        conclusion: 'nonconforming', assessedOn: '2027-03-13',
+        draftIssue: { fact: '备用链路核对发现记录缺失（e2e）。', departmentId, responsiblePersonId: c1.assigneeId },
+      },
+    })
+    // 临时项 T:1 的分工人是追加人于晓晨——她把结论定为符合（避免多入账一张单的问题）
+    const temp = detail.items.find((i) => i.sourceType === 'temporary')!
+    await loginAs('yuxiaochen')
+    await apiFetch(`/api/executions/${execTpl}/assessments/${enc(temp.itemKey)}`, {
+      method: 'PATCH',
+      body: { updatedRevision: temp.updatedRevision, checklistVersionId: detail.version.id, conclusion: 'conforming', assessedOn: '2027-03-13' },
+    })
+    detail = await apiFetch<ExecutionDetailView>(`/api/executions/${execTpl}`)
+    expect(detail.items.every((i) => i.conclusion !== null)).toBe(true)
+    const check = await apiFetch<SubmissionCheck>(`/api/executions/${execTpl}/submit-check`)
+    expect(check.ready).toBe(true)
+    const outcome = await apiFetch<{ submissionNo: number; registeredIssues: { number: string }[] }>(
+      `/api/executions/${execTpl}/submit`, { method: 'POST' })
+    expect(outcome.registeredIssues).toHaveLength(1)
+    const [registered] = db.select().from(issue).where(eq(issue.number, outcome.registeredIssues[0]!.number)).all()
+    expect(registered!.category).toBe('finding') // 内部项二级风险＝发现项（risk_matrix 映射）
+    // 组长通过
+    await loginAs('shiguoxiang')
+    const approved = await apiFetch<{ executionStatus: string }>(`/api/executions/${execTpl}/review`, {
+      method: 'POST', body: { decision: 'approve' },
+    })
+    expect(approved.executionStatus).toBe('approved')
+    const rate: CompletionRate = completionRate(db, { planYear: 2027 }, new Date().toISOString())
+    expect(rate).toMatchObject({ numerator: 2, denominator: 2 })
+    // 队列：两张单都进了已实施页（持 plan.write 者全量——组长不是第二张单的负责人/分工，队列里看不到它）
+    await loginAs('admin')
+    const done = await apiFetch<{ items: ExecutionQueueRow[] }>('/api/executions?view=done')
+    expect(done.items.map((r) => r.executionId).sort()).toEqual([execOrg, execTpl].sort())
   })
 })
