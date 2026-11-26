@@ -7,7 +7,7 @@
 Spec: `.scratch/plan-m2/spec.md`（「计划变更·调减」一节、待用户裁定 D7；每张票的共同约定在 Further Notes）
 
 Category: enhancement
-Status: ready-for-agent
+Status: done
 
 - [ ] 申请：仅对 `active` 条目发起；申请须指定条目与要调减的计划行清单（至少一张），原因必填；前后快照记入（前＝当前范围与实例状态，后＝调减后范围）；草稿可改可删（证据：服务层测试）
 - [ ] 提交与审批：流程快照照工单 02 的机制（`plan_workflow` 单节点）；审批人通过或退回（意见必填）；重复审批被状态条件挡住（证据：服务层测试）
@@ -80,3 +80,4 @@ Status: ready-for-agent
 | 7 | 用后清理：页签关闭、dev 服务器按 PID 结束、隔离库/存档/临时脚本删除；真实库与 `data/uploads` 全程未动（见本票文末自纠记录） | 通过 |
 
 **自纠记录（如实）**：冒烟预置脚本首版只校验了 `DATABASE_URL`，未显式设 `UPLOAD_DIR`，导致 `importDocx` 把黄金分册原件按默认路径写进了真实存档（`data/uploads/standard-import/2026-11-26/<哈希>.docx`，内容与既有 2026-11-22 目录下同一哈希文件完全相同，开发库 `data/audit.db` 无任何行引用它——批次行写在隔离库里）。已当场删除该目录与文件恢复原状（`data/uploads` 恢复为 1 个文件、`data/audit.db` 大小与修改时间前后一致）。教训已吸收：预置类脚本必须同时对 `DATABASE_URL` 与 `UPLOAD_DIR` 做专属前缀校验（既有 `tools/smoke-m2-prep.ts` 也有同样的校验缺口，提请窗口处置）。
+- 2026-11-26 12:3x **关票**：R17 有条件通过（必改三条＋四条口径登账本第 83 条）→ R18 两轴通过（无必改；残余并发竞态由唯一索引兜底、随专项清理看）。关票前独立验证：typecheck（类型检查）退出码 0、26 个文件 558 项全过、真实库一族与真实存档未触碰；窗口隔离库探针另证已锁版实例调减整单拒绝与变更历史时间线（entry/task 事件带 actionLabel）。
