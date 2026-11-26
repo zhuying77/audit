@@ -24,7 +24,7 @@
 //（先清旁文件再建，跑完整条迁移链并装入种子；连库经 DATABASE_URL 显式指向专属库），
 // 不触碰真实开发库 data/audit.db 一族文件与真实存档 data/uploads；结束时比对两者前后状态。
 // 前置数据照工单 04 的下发链构造：发布真实 ORG（组织）分册并生成标准检查单（22 张）→ 批次预挂 4 行
-//（ORG 1.1 / ORG 1.2 / ORG 1.5〔含 RP（建议措施）条款〕/ 内部项模板）→ 任务、成员、负责人 → 模板转单审批
+//（ORG（组织）1.1 / ORG（组织）1.2 / ORG（组织）1.5〔含 RP（建议措施）条款〕/ 内部项模板）→ 任务、成员、负责人 → 模板转单审批
 // 生效 → 下发 4 行得 4 个实例（exA＝ORG 1.1 史国向；exB＝ORG 1.2、exC＝ORG 1.5、exD＝自制检查单均为张志明）。
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
@@ -163,9 +163,9 @@ function fillStandardItems(executionId: number, actor: { id: number; account: st
 
 // ---------- 数据准备：发布真实分册、生成标准检查单、批次与下发链 ----------
 
-let exA = 0 // ORG 1.1（史国向）——提交→退回→翻转→重提→通过全链
-let exB = 0 // ORG 1.2（张志明）——临时项观察项派生与提交
-let exC = 0 // ORG 1.5（张志明）——RP（建议措施）观察项派生
+let exA = 0 // ORG（组织）1.1（史国向）——提交→退回→翻转→重提→通过全链
+let exB = 0 // ORG（组织）1.2（张志明）——临时项观察项派生与提交
+let exC = 0 // ORG（组织）1.5（张志明）——RP（建议措施）观察项派生
 let exD = 0 // 自制检查单（张志明）——内部项发现项派生
 
 beforeAll(async () => {
@@ -181,7 +181,7 @@ beforeAll(async () => {
   }, NOW)
   publishTemplate(db, ACTOR, tpl.templateId, NOW)
 
-  // 批次预挂 4 行：ORG 1.1 / ORG 1.2 / ORG 1.5（含 RP（建议措施）条款）/ 内部项模板
+  // 批次预挂 4 行：ORG（组织）1.1 / ORG（组织）1.2 / ORG（组织）1.5（含 RP（建议措施）条款）/ 内部项模板
   const batchId = createBatch(db, ACTOR, { planYear: 2027, name: '2027 年度审计计划（提交）' }, NOW).batchId
   const e1Id = upsertEntry(db, ACTOR, {
     sourceType: 'annual', batchId, name: '2027 南京系统审计（提交）', auditedUnitId: orgIdByCode(SITE),
@@ -373,7 +373,7 @@ describe('工单 07：临时项与内部项、RP（建议措施）项的派生�
   })
 
   it('派生在编号配置不可用时给可读的 400（编号不能编出来——不伪造；派生与保存同一事务，评估内容一并回滚）', () => {
-    // 直改配置状态让 numbering 没有生效行，派生应给可读原因；用一条全新的不符合项触发（ORG 1.5 的另一个标准项）
+    // 直改配置状态让 numbering 没有生效行，派生应给可读原因；用一条全新的不符合项触发（ORG（组织）1.5 的另一个标准项）
     const target = activeSorted(exC, 'standard').find((r) => (JSON.parse(r.sourceSnapshotJson) as { nature?: string }).nature === 'S'
       && r.conclusion === null)!
     const revisionBefore = target.updatedRevision
@@ -444,6 +444,39 @@ describe('工单 07：提交校验（缺项逐条列出并可定位）', () => {
     expect(check.ready).toBe(true)
   })
 
+  it('草稿四类缺项逐条列出（R13 补）：未填严重度、未填可能性、风险等级未生成、类别未判定（临时项无风险则类别不判）', () => {
+    // exD（自制检查单，张志明）新追加一个临时项构造全新空草稿——C:1 的草稿已被风险用例填过值，合并语义会保留
+    appendTemporaryItem(db, ZHANG, exD, { requirementText: '四类缺项用例的临时项。', appendReason: 'R13 用例构造' }, NOW)
+    saveAssessment(db, ZHANG, exD, 'T:1', {
+      updatedRevision: itemRow(exD, 'T:1').updatedRevision,
+      checklistVersionId: reloadExecution(exD).checklistVersionId,
+      conclusion: 'nonconforming', assessedOn: '2027-03-12', comment: '四类缺项用例。',
+    }, NOW)
+    const check = validateSubmission(db, exD)
+    expect(check.ready).toBe(false)
+    const problems = check.gaps.map((g) => g.problem)
+    expect(problems.some((p) => p.includes('未填严重度'))).toBe(true)
+    expect(problems.some((p) => p.includes('未填可能性'))).toBe(true)
+    expect(problems.some((p) => p.includes('风险等级未生成'))).toBe(true)
+    expect(problems.some((p) => p.includes('类别未判定'))).toBe(true)
+    expect(problems.some((p) => p.includes('未填事实'))).toBe(true)
+    // 定位信息齐（itemKey＋显示编号）
+    const gap = check.gaps.find((g) => g.problem.includes('未填严重度'))!
+    expect(gap.itemKey).toBe('T:1')
+    expect(gap.displayNo).toMatch(/^TMP-/)
+  })
+
+  it('uq_submission_pending 直测（R13 补）：同一实例直插第二份 pending 被库拒绝', () => {
+    // exC 从未提交——直插两份 pending 提交记录，第二份应撞唯一索引；用完清掉，不留状态污染
+    const insertPending = (no: number) => db.insert(executionSubmission).values({
+      executionId: exC, submissionNo: no, contentSnapshotJson: '{}',
+      submittedBy: ZHANG.id, submittedAt: NOW,
+    }).returning({ id: executionSubmission.id }).all()
+    expect(insertPending(1)).toHaveLength(1) // 第一份 pending 落库
+    expect(() => insertPending(2)).toThrow(/UNIQUE/) // 第二份撞 uq_submission_pending（部分唯一索引）
+    db.delete(executionSubmission).where(eq(executionSubmission.executionId, exC)).run() // 清掉，不留状态污染
+  })
+
   it('状态不符的实例级拦阻：已提交待复核与已复核锁定的实例在预检里给出实例级问题', () => {
     // 现场把 exC 推到 submitted 态只做预检口径验证（不实际提交——避免多生成问题）
     db.update(checklistExecution).set({ status: 'submitted', firstSubmittedAt: '2026-11-26T03:00:00.000Z' })
@@ -467,7 +500,7 @@ describe('工单 07：提交、正式入账与提交权限', () => {
   })
 
   it('提交：只有负责人可以（其他成员与持 plan.write 者非负责人 403）；提交事务内入账、建快照、写首次提交事实', () => {
-    expect(() => submit(db, ZHANG, exA, NOW)).toThrow(ExecutionDenied) // 张志明不是 ORG 1.1 的负责人
+    expect(() => submit(db, ZHANG, exA, NOW)).toThrow(ExecutionDenied) // 张志明不是 ORG（组织）1.1 的负责人
     expect(() => submit(db, ACTOR, exA, NOW)).toThrow(ExecutionDenied) // 持 plan.write 但不是负责人也不行
     const nonconformingKey = activeSorted(exA, 'standard')[0]!.itemKey
     const outcome = submit(db, SHI, exA, NOW)

@@ -2,12 +2,13 @@
 // 「id」路径参数取正整数（执行实例标识，非法 400）＋把当前用户组装成服务层操作人；
 // 「itemKey」路径参数含冒号与点（S:ORG 1.1.1 / C:1 / T:1），客户端 encodeURIComponent 编码，
 // 服务端拿到后若仍是百分号编码形态再解码一次（框架已解码时原样使用——双保险，键空间里没有字面百分号）；
-// 报错映射：ExecutionRejected（被拒绝）转 400、ExecutionNotFound（找不到）转 404、ExecutionDenied（无权——
-// 分工与任务角色层面的拒绝）转 403，原因一律放响应体 message。
+// 报错映射走共用 domainResult（R13 评审后收回另写的一份——共用函数扩展了可选 403）：ExecutionRejected（被拒绝）
+// 转 400、ExecutionNotFound（找不到）转 404、ExecutionDenied（无权——分工与任务角色层面的拒绝）转 403，
+// 原因一律放响应体 message。
 // 队列与详情读取只要登录（requireLogin——范围过滤在服务层按查看者做）；保存、改派、追加临时项、提交、复核
 // 的具体校验都在服务层（分工/负责人/组长），接口层不做权限码判定。
-import { createError, getRouterParam, type H3Event } from 'h3'
-import { badRequest, notFound } from './http-errors'
+import { getRouterParam, type H3Event } from 'h3'
+import { badRequest, domainResult } from './http-errors'
 import { requireLogin } from './permission-service'
 import { ExecutionDenied, ExecutionNotFound, ExecutionRejected } from './execution-service'
 import type { PlanActor } from './plan-service'
@@ -34,16 +35,14 @@ export function requireExecutionActor(event: H3Event): PlanActor {
 }
 
 /**
- * 执行侧领域异常到接口响应的映射：ExecutionRejected（被拒绝）转 400、ExecutionNotFound（找不到）转 404、
- * ExecutionDenied（无权）转 403；原因一律放响应体 message（状态行只用标准短语）。
+ * 执行侧领域异常到接口响应的映射（共用 domainResult 的執行侧预设）：ExecutionRejected（被拒绝）转 400、
+ * ExecutionNotFound（找不到）转 404、ExecutionDenied（无权）转 403；原因一律放响应体 message。
  */
 export function executionResult<T>(run: () => T): T {
-  try {
-    return run()
-  } catch (e) {
-    if (e instanceof ExecutionRejected) throw badRequest(e.message)
-    if (e instanceof ExecutionNotFound) throw notFound(e.message)
-    if (e instanceof ExecutionDenied) throw createError({ statusCode: 403, statusMessage: 'Forbidden', message: e.message })
-    throw e
-  }
+  return domainResult(run, {
+    rejected: ExecutionRejected,
+    missing: ExecutionNotFound,
+    missingMessage: '执行实例不存在',
+    forbidden: ExecutionDenied,
+  })
 }

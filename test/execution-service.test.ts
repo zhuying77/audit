@@ -24,7 +24,7 @@
 // 不触碰真实开发库 data/audit.db 一族文件与真实存档 data/uploads；结束时比对两者前后状态。
 // 前置数据照工单 04 的下发链构造：发布真实 ORG（组织）分册并生成标准检查单（22 张）→ 建批次（4 张预挂行）
 // 走完审批发布 → 任务、成员、负责人 → 模板转单审批生效 → 下发 4 行得 4 个实例。
-// 实例分工：ex11（ORG 1.1，负责人兼组长史国向）、ex12（ORG 1.2，张志明）、ex13（ORG 1.3，于晓晨）、
+// 实例分工：ex11（ORG（组织）1.1，负责人兼组长史国向）、ex12（ORG（组织）1.2，张志明）、ex13（ORG（组织）1.3，于晓晨）、
 // exTpl（自制检查单，于晓晨，内部项 C:1）。
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
@@ -598,7 +598,7 @@ describe('工单 05：临时检查项（EXEC-18）', () => {
   })
 })
 
-// ———————————————— 撤回与复活对临时项的保护（R11 存疑③约束前置） ————————————————
+// ———————————————— 撤回与复活对临时项的保护（R11（第 11 轮）存疑③约束前置） ————————————————
 
 describe('工单 05：撤回与复活对临时项的保护（票面新增验收项）', () => {
   it('带临时项的未填写实例：撤回被拒并给可读原因，实例与临时项原样保留（两条允许路径取「撤回被拒」）', () => {
@@ -616,7 +616,7 @@ describe('工单 05：撤回与复活对临时项的保护（票面新增验收�
 // ———————————————— 执行前版本更新（验收第 9—10 条，义务①、D9） ————————————————
 
 describe('工单 05：执行前版本更新（懒换版与锁版）', () => {
-  it('已锁版实例不换版：ORG（组织）1.1 出第 2 版后，已填写的 ORG 1.1 实例沿用第 1 版并提示有新版本（同任务各单独立之一）', () => {
+  it('已锁版实例不换版：ORG（组织）1.1 出第 2 版后，已填写的 ORG（组织）1.1 实例沿用第 1 版并提示有新版本（同任务各单独立之一）', () => {
     expect(reloadExecution(ex11).firstFilledAt).not.toBeNull() // 前面的字段保存已锁版
     db.update(auditItem).set({ textEn: 'ORG 1.1.1 library text updated for the version-refresh scenario.' })
       .where(and(eq(auditItem.code, 'ORG 1.1.1'), eq(auditItem.versionCode, 'Ed18R1'))).run()
@@ -688,7 +688,7 @@ describe('工单 05：执行前版本更新（懒换版与锁版）', () => {
       checklistVersionId: oldVersionId,
       comment: '旧版本号的保存',
     }, NOW)).toThrow(/检查单已换版，请重新载入/)
-    // 同任务各单独立之二：ORG（组织）1.3 没有出新版，实例仍是第 1 版，保存不受 ORG 1.1/1.2 换版影响
+    // 同任务各单独立之二：ORG（组织）1.3 没有出新版，实例仍是第 1 版，保存不受 ORG（组织）1.1/1.2 换版影响
     expect(getExecutionDetail(db, ex13, { refreshVersion: true }, ZHANG, NOW).version.revisionNo).toBe(1)
     const key13 = activeSorted(ex13, 'standard')[0]!.itemKey
     expect(saveAssessment(db, ZHANG, ex13, key13, {

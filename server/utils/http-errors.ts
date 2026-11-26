@@ -14,6 +14,11 @@ export function notFound(message: string): H3Error {
   return createError({ statusCode: 404, statusMessage: 'Not Found', message })
 }
 
+/** 无权操作（403）：M2（里程碑 2，计划与执行）工单 05 起执行侧接口共用（分工与任务角色的校验在服务层）；原因放响应体 message */
+export function forbidden(message: string): H3Error {
+  return createError({ statusCode: 403, statusMessage: 'Forbidden', message })
+}
+
 /**
  * 领域异常到接口响应的共用映射（M1（里程碑 1）工单 07 抽出）：执行一段操作——
  * 抛出「被拒绝」异常转成 400、抛出「找不到」异常或操作返回空值转成 404，其余错误原样抛出。
@@ -21,6 +26,7 @@ export function notFound(message: string): H3Error {
  * 「被拒绝」异常类可省略（纯读接口没有 400 的领域异常，工单 09 的事件清单接口即此用法）。
  * 原因一律放响应体 message（用本文件现成的 badRequest 与 notFound），状态行只用标准短语。
  * 数据约定（.scratch/checklist-m1/spec.md）：领域异常到接口响应的映射用一个共用函数，不每个模块抄一份。
+ * M2（里程碑 2，计划与执行）工单 05 起加可选「无权」异常类（转 403，执行侧的分工校验异常用——共用函数此前不支持 403，执行侧曾因此另写一份，R13 评审后收回）。
  */
 export function domainResult<T>(run: () => T, errors: {
   /** 操作被业务规则拒绝（400）时抛的异常类；纯读接口可省略 */
@@ -29,6 +35,8 @@ export function domainResult<T>(run: () => T, errors: {
   missing: new (message: string) => Error
   /** 操作返回空值（null）时的 404 文案 */
   missingMessage: string
+  /** 无权操作（403）时抛的异常类；无权限形态的接口可省略 */
+  forbidden?: new (message: string) => Error
 }): T {
   try {
     const result = run()
@@ -36,6 +44,7 @@ export function domainResult<T>(run: () => T, errors: {
     return result
   } catch (e) {
     if (errors.rejected && e instanceof errors.rejected) throw badRequest(e.message)
+    if (errors.forbidden && e instanceof errors.forbidden) throw forbidden(e.message)
     if (e instanceof errors.missing) throw notFound(e.message)
     throw e
   }

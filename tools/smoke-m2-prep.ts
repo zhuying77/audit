@@ -74,7 +74,7 @@ async function main() {
   assignOwner(db, ACTOR, taskId, rows[0]!.id, SHI.id, NOW)
   assignOwner(db, ACTOR, taskId, rows[1]!.id, ZHANG.id, NOW)
   const outcome = dispatch(db, ACTOR, taskId, [rows[0]!.id, rows[1]!.id], NOW)
-  console.log(`冒烟前置数据就绪：下发 ${outcome.dispatchedCount} 张（任务 ${taskId}）；负责人 史国向（ORG 1.1，兼组长）、张志明（ORG 1.2）`)
+  console.log(`冒烟前置数据就绪：下发 ${outcome.dispatchedCount} 张（任务 ${taskId}）；负责人 史国向（ORG（组织）1.1，兼组长）、张志明（ORG（组织）1.2）`)
 }
 
 main().then(() => process.exit(0)).catch((error) => {

@@ -9,9 +9,6 @@ import { useAuthStore } from '~/stores/auth'
 
 useHead({ title: '已实施检查单' })
 
-const auth = useAuthStore()
-const canWrite = computed(() => auth.can('plan.write'))
-
 const items = ref<ExecutionQueueRow[]>([])
 const loading = ref(false)
 const errorMessage = ref<string | null>(null)

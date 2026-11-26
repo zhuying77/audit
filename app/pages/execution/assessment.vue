@@ -151,7 +151,6 @@ function hydrateForm() {
     },
   }
   dirty.value = false
-  // 首次进入未填过日期的项默认给「今天」（可改——实际评估日期不以提交日冒充，填写的当天即评估日）
 }
 
 const dirty = ref(false)
@@ -533,7 +532,7 @@ const assessedCount = computed(() => (detail.value?.items ?? []).filter((i) => i
 
           <!-- 问题草稿（工单 07：结论为「不符合」时——标准项的仅文件化/仅实施/均未落实、内部与临时项的不符合） -->
           <div v-if="selected.problem || isProblemConclusionForm(selected.sourceType, form.conclusion)" class="draft-issue">
-            <h4>问题草稿（保存不符合结论时自动{{ selected.draftIssue ? '派生' : '派生' }}——编号在派生时分配、提交时正式入账沿用）</h4>
+            <h4>问题草稿（保存不符合结论时自动派生——编号在派生时分配、提交时正式入账沿用）</h4>
             <p v-if="selected.draftIssue" class="muted">
               草稿编号 {{ selected.draftIssue.number }}
               <el-tag size="small" :type="selected.draftIssue.registered ? 'success' : 'warning'">
