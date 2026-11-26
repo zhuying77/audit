@@ -7,6 +7,9 @@
 import type { IssueDetail, IssueLedgerRow } from '~~/server/utils/issue-ledger-service'
 import type { OrgNode } from '~~/server/utils/user-service'
 import type { TrackingView } from '~~/server/utils/tracking-service'
+// 状态/类别/台账状态的中文词表从服务端单一来源导入（R04（第 4 轮）处置：原先页面手抄副本、口径易走样——
+// 照 execution-labels.ts／monthly.vue 先例收拢；该模块零依赖，页面打包无服务端代码）
+import { issueCategoryLabel, issueStatusLabel, ISSUE_STATUS_LABELS } from '~~/server/utils/issue-labels'
 import { flattenOrgs } from '~/utils/org-tree'
 import { useAuthStore } from '~/stores/auth'
 import { errorReason } from '~/utils/error-reason'
@@ -17,18 +20,14 @@ const auth = useAuthStore()
 /** 撤销需台账管理权限（ledger.manage）；服务端校验不依赖按钮显隐 */
 const canManage = computed(() => auth.can('ledger.manage'))
 
-/** 办理状态标签（词表从服务端单一来源导入的显示副本——页面不导入服务端代码，键值与服务端 ISSUE_STATUS_LABELS 一致） */
-const STATUS_LABELS: Record<string, string> = {
-  awaiting_confirmation: '待确认', root_analysis: '根因分析', action_planning: '措施计划',
-  rectifying: '整改中', awaiting_verification: '待验证', closed: '已关闭', withdrawn: '已撤销',
-}
+/** 办理状态标签的配色（文字词表见服务端 issue-labels.ts） */
 const STATUS_TYPE: Record<string, 'success' | 'info' | 'warning' | 'danger' | 'primary'> = {
   awaiting_confirmation: 'primary', root_analysis: 'warning', action_planning: 'warning',
   rectifying: 'warning', awaiting_verification: 'warning', closed: 'success', withdrawn: 'info',
 }
-const statusLabel = (s: string) => STATUS_LABELS[s] ?? s
+const statusLabel = (s: string) => issueStatusLabel(s)
 const statusTag = (s: string) => STATUS_TYPE[s] ?? 'info'
-const categoryLabel = (c: string | null) => (c === 'finding' ? '发现项' : c === 'observation' ? '观察项' : '—')
+const categoryLabel = (c: string | null) => (c === null ? '—' : issueCategoryLabel(c))
 /** 时间线动作的中文显示（与 M2（里程碑 2，计划与执行）写入的动作名对应；未识别的照原样显示） */
 const ACTION_LABELS: Record<string, string> = {
   registered: '正式入账', withdrawn: '受控撤销', draft_discarded: '草稿废弃',
@@ -187,7 +186,7 @@ async function withdraw(row: IssueLedgerRow) {
         <el-option v-for="n in [1, 2, 3, 4]" :key="n" :value="n" :label="['一级', '二级', '三级', '四级'][n - 1]" />
       </el-select>
       <el-select v-model="filterForm.status" clearable placeholder="办理状态" style="width: 120px">
-        <el-option v-for="(label, code) in STATUS_LABELS" :key="code" :value="code" :label="label" />
+        <el-option v-for="(label, code) in ISSUE_STATUS_LABELS" :key="code" :value="code" :label="label" />
       </el-select>
       <el-date-picker v-model="filterForm.discoveredRange" type="daterange" value-format="YYYY-MM-DD"
         range-separator="~" start-placeholder="发现日期起" end-placeholder="发现日期止" style="width: 230px" />

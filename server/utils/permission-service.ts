@@ -37,7 +37,7 @@ export const PERMISSIONS = {
   'plan.write': '编制年度批次与条目、专项立项、月度排期与分工、转单、下发与撤回、调减申请、催办',
   'plan.approve': '审批年度批次、专项立项与计划变更',
   'offline.transfer': '离线导出与回传（另须为任务成员且在可编辑范围内）',
-  'evidence.download': '下载与预览证据附件（另须为任务成员或持 plan.write）',
+  'evidence.download': '下载与预览附件（评估证据另须为任务成员或持 plan.write——M2（里程碑 2，计划与执行）口径；确认单附件、措施证据、验证材料的下载随 M3（里程碑 3，整改闭环）工单 02/05/06 各自落地范围校验）',
   'confirmation.write': '编制与提交确认单、签认前受控补充事实/责任/风险、上传确认单附件',
   'confirmation.sign': '确认单核对与签认（另须与问题责任单位同树）',
   'rectify.execute': '根因填报与提交、措施制定与执行、延期申请、验证材料提交',

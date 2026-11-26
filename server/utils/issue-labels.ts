@@ -1,0 +1,44 @@
+// 不符合项台账侧的中文词表（issue 的办理状态 / 台账状态 / 类别）——单一来源。
+// 原先服务端（issue-ledger-service 的视图标签与筛选校验）与页面（app/pages/issues/index.vue）各抄一份，
+// R04（第 4 轮）评审规范轴判断题①收在这里一份（先例 server/utils/execution-labels.ts，页面经 ~~/server/utils 直导——
+// monthly.vue 的写法）。本文件保持零依赖（不引 schema 与其他服务），服务端与页面都可安全导入
+//（同 disciplines.ts / execution-labels.ts 的口径）。
+
+/** 问题办理状态（issue.status 词表——.scratch/rect-m3/spec.md「办理状态映射」）的中文标签：
+ *  服务端视图的 statusLabel、筛选校验的合法取值与页面展示共用 */
+export const ISSUE_STATUS_LABELS: Record<string, string> = {
+  awaiting_confirmation: '待确认',
+  root_analysis: '根因分析',
+  action_planning: '措施计划',
+  rectifying: '整改中',
+  awaiting_verification: '待验证',
+  closed: '已关闭',
+  withdrawn: '已撤销',
+}
+
+/** 台账状态（issue.ledger_status 词表；draft 不入台账，这里只列台账里见得到的两个）的中文标签 */
+export const LEDGER_STATUS_LABELS: Record<string, string> = {
+  registered: '已入账',
+  withdrawn: '已撤销',
+}
+
+/** 类别（issue.category 词表——RULE-05 类别独立记录，升级前后分列展示）的中文标签 */
+export const ISSUE_CATEGORY_LABELS: Record<string, string> = {
+  finding: '发现项',
+  observation: '观察项',
+}
+
+/** 问题办理状态的中文标签（词表外的编码照原样显示，不猜） */
+export function issueStatusLabel(status: string): string {
+  return ISSUE_STATUS_LABELS[status] ?? status
+}
+
+/** 台账状态的中文标签（词表外的编码照原样显示） */
+export function ledgerStatusLabel(status: string): string {
+  return LEDGER_STATUS_LABELS[status] ?? status
+}
+
+/** 类别的中文标签（空值显示「—」由调用方定，这里只管编码→中文） */
+export function issueCategoryLabel(category: string): string {
+  return ISSUE_CATEGORY_LABELS[category] ?? category
+}

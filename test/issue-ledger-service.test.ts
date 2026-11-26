@@ -292,6 +292,28 @@ describe('工单 01：台账列表（只展示已入账、八项筛选、400 形
     expect(() => listIssues(db, { discoveredFrom: '2027/03/01' })).toThrow(/年-月-日/)
     expect(() => listIssues(db, { departmentId: 'abc' })).toThrow(/正整数/)
   })
+
+  it('条款编号筛选锚定 displayNo 字段且转义 LIKE（模糊查询）通配符（R04（第 4 轮）回归）：不误中快照里 itemKey（检查项键）/checklistCode（检查单编码）/taskCode（任务号）等他字段；% 与 _ 按字面匹配', () => {
+    // 这条已入账问题的来源快照里，displayNo=ORG 1.1.1，而 itemKey=S:ORG 1.1.1、checklistCode=ORG 1.1、
+    // taskCode=AP-2026-001——旧实现对整份 JSON（JavaScript 对象表示法）做未转义包含匹配，这些他字段全会误中
+    const snapshot = JSON.parse(registeredIssue!.sourceSnapshotJson) as { displayNo: string; itemKey: string; checklistCode: string; taskCode: string }
+    expect(snapshot.itemKey).toBe(`S:${snapshot.displayNo}`) // 前置：快照确实带着与条款号相近的他字段内容
+
+    // 正向：精确条款号与前缀（子项检索）都命中，且反向断言——每个命中的 displayNo 都以检索词开头（不靠碰巧）
+    const exact = listIssues(db, { clauseNo: snapshot.displayNo })
+    expect(exact.total).toBe(1)
+    expect(exact.items.every((r) => r.sourceClauseNo === snapshot.displayNo)).toBe(true)
+    expect(listIssues(db, { clauseNo: 'ORG 1.1' }).total).toBe(1) // 前缀语义：ORG（组织）1.1 命中 ORG（组织）1.1.1
+
+    // 反向：快照里与条款号相近的他字段值不再误中（itemKey 整值、检查单编码加尾字符、任务号）
+    expect(listIssues(db, { clauseNo: snapshot.itemKey }).total).toBe(0)
+    expect(listIssues(db, { clauseNo: `${snapshot.checklistCode}X` }).total).toBe(0) // ORG（组织）1.1X：不是任何 displayNo 的前缀
+    expect(listIssues(db, { clauseNo: snapshot.taskCode }).total).toBe(0)
+    // 通配符按字面转义：% 与 _ 不再全表命中（旧实现 % 会命中全部行）
+    expect(listIssues(db, { clauseNo: '%' }).total).toBe(0)
+    expect(listIssues(db, { clauseNo: '_' }).total).toBe(0)
+    expect(listIssues(db, { clauseNo: 'ORG 1.1_' }).total).toBe(0)
+  })
 })
 
 // ———————————————— 详情（事实、风险、来源追溯、时间线） ————————————————

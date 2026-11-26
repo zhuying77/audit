@@ -18,12 +18,15 @@
 // 报错走 M1（里程碑 1，检查单）共用映射的口径：被拒绝 400（IssueLedgerRejected）、找不到 404
 // （IssueLedgerNotFound）；权限码（ledger.manage）在接口层 requirePermission 判。台账查询不记操作日志
 // （沿 M1（里程碑 1，检查单）「不记一般查询」口径）。
-import { and, asc, eq, gte, inArray, like, lte, type SQL } from 'drizzle-orm'
+import { and, asc, eq, gte, inArray, like, lte, sql, type SQL } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import {
   appUser, assessment, businessEvent, checklistExecution, issue, organization, problemConfirmation,
 } from '../db/schema'
 import { CONCLUSION_LABELS, isProblemConclusion, recordExecutionEvent } from './execution-service'
+import {
+  issueCategoryLabel, issueStatusLabel, ISSUE_STATUS_LABELS, ledgerStatusLabel,
+} from './issue-labels'
 import type { PlanActor } from './plan-service'
 import { chinaDateOf } from '#shared/utils/china-date'
 
@@ -39,32 +42,9 @@ function reject(message: string): never {
   throw new IssueLedgerRejected(message)
 }
 
-// ---------- 词表（页面与服务端共用同一份中文显示） ----------
+// ---------- 词表（中文显示单一来源在 issue-labels.ts——R04 处置：服务与页面同引一份） ----------
 
-/** 办理状态的中文显示（状态映射表——.scratch/rect-m3/spec.md「办理状态映射」，本票只消费初值与撤销两行） */
-export const ISSUE_STATUS_LABELS: Record<string, string> = {
-  awaiting_confirmation: '待确认',
-  root_analysis: '根因分析',
-  action_planning: '措施计划',
-  rectifying: '整改中',
-  awaiting_verification: '待验证',
-  closed: '已关闭',
-  withdrawn: '已撤销',
-}
-
-/** 台账状态的中文显示（draft 不入台账，这里只列台账里见得到的两个） */
-export const LEDGER_STATUS_LABELS: Record<string, string> = {
-  registered: '已入账',
-  withdrawn: '已撤销',
-}
-
-/** 类别的中文显示（发现/观察——RULE-05 类别独立记录，升级前后分列展示） */
-export const ISSUE_CATEGORY_LABELS: Record<string, string> = {
-  finding: '发现项',
-  observation: '观察项',
-}
-
-/** 办理状态的合法取值（筛选用） */
+/** 办理状态的合法取值（筛选用；词表见 issue-labels.ts 的 ISSUE_STATUS_LABELS） */
 const LEDGER_VISIBLE_STATUSES = Object.keys(ISSUE_STATUS_LABELS)
 
 /** 等级 → 中文显示（等级名以入账时的矩阵快照为准，快照读不到时退回固定词表——不猜） */
@@ -159,6 +139,11 @@ const categoryOrNull = (raw: unknown): 'finding' | 'observation' | null => {
   if (raw !== 'finding' && raw !== 'observation')
     reject(`类别必须是 finding（发现项）或 observation（观察项），收到「${String(raw)}」`)
   return raw
+}
+
+/** LIKE（模糊查询）里的用户输入按字面匹配：\ % _ 前加转义符，配合查询里的 escape '\'（照 item-library-service 先例） */
+function likeLiteral(term: string): string {
+  return term.replace(/[\\%_]/g, (c) => `\\${c}`)
 }
 
 /** 台账一行 */
@@ -259,10 +244,16 @@ export function listIssues(db: Dbx, filter: IssueLedgerFilter = {}): { total: nu
 
   const conditions: SQL[] = [inArray(issue.ledgerStatus, ['registered', 'withdrawn'])]
   if (departmentId !== null) conditions.push(eq(issue.departmentId, departmentId))
-  // 任务与条款编号按来源快照检索：快照是紧凑 JSON（JavaScript 对象表示法），taskId 后带逗号、displayNo 带引号——
-  // 用键名与值边界做包含匹配，避免「任务 1 命中任务 12」这类前缀误伤
+  // 任务号按来源快照的 taskId 字段锚定匹配（快照是紧凑 JSON（JavaScript 对象表示法），taskId 后带逗号——
+  // 键名与值边界做匹配，避免「任务 1 命中任务 12」的前缀误伤）
   if (taskId !== null) conditions.push(like(issue.sourceSnapshotJson, `%"taskId":${taskId},%`))
-  if (clauseNo) conditions.push(like(issue.sourceSnapshotJson, `%${clauseNo}%`))
+  // 条款编号按来源快照的 displayNo 字段锚定做前缀匹配（R04（第 4 轮）处置：不再对整份 JSON 做包含匹配——那会误中
+  // itemKey（检查项键）/checklistCode（检查单编码）等他字段；LIKE 通配符 % _ \ 按字面转义，用户输入 % 不再全表命中）。
+  // 前缀语义：输「ORG（组织）1.1」能命中 ORG（组织）1.1.1——显示编号是层级编号，前缀即子项检索
+  if (clauseNo) {
+    const pattern = `%"displayNo":"${likeLiteral(clauseNo)}%`
+    conditions.push(sql`${issue.sourceSnapshotJson} like ${pattern} escape '\\'`)
+  }
   if (category !== null) conditions.push(eq(issue.category, category))
   if (status !== null) conditions.push(eq(issue.status, status))
   if (discoveredFrom !== null) conditions.push(gte(issue.discoveredOn, discoveredFrom))
@@ -313,14 +304,14 @@ export function listIssues(db: Dbx, filter: IssueLedgerFilter = {}): { total: nu
       issueId: row.id,
       number: row.number,
       ledgerStatus: row.ledgerStatus as 'registered' | 'withdrawn',
-      ledgerStatusLabel: LEDGER_STATUS_LABELS[row.ledgerStatus] ?? row.ledgerStatus,
+      ledgerStatusLabel: ledgerStatusLabel(row.ledgerStatus),
       status: row.status,
-      statusLabel: ISSUE_STATUS_LABELS[row.status] ?? row.status,
+      statusLabel: issueStatusLabel(row.status),
       fact: row.fact,
       category: row.category as 'finding' | 'observation' | null,
-      categoryLabel: row.category !== null ? ISSUE_CATEGORY_LABELS[row.category] ?? row.category : null,
+      categoryLabel: row.category !== null ? issueCategoryLabel(row.category) : null,
       originalCategory: row.originalCategory as 'finding' | 'observation' | null,
-      originalCategoryLabel: row.originalCategory !== null ? ISSUE_CATEGORY_LABELS[row.originalCategory] ?? row.originalCategory : null,
+      originalCategoryLabel: row.originalCategory !== null ? issueCategoryLabel(row.originalCategory) : null,
       categoryUpgraded: row.originalCategory !== null && row.category !== null && row.originalCategory !== row.category,
       severity: row.severity,
       likelihood: row.likelihood,
@@ -496,17 +487,17 @@ export function getIssueDetail(db: Dbx, issueId: number): IssueDetail {
     issueId: row.id,
     number: row.number,
     ledgerStatus: row.ledgerStatus as 'registered' | 'withdrawn',
-    ledgerStatusLabel: LEDGER_STATUS_LABELS[row.ledgerStatus] ?? row.ledgerStatus,
+    ledgerStatusLabel: ledgerStatusLabel(row.ledgerStatus),
     status: row.status,
-    statusLabel: ISSUE_STATUS_LABELS[row.status] ?? row.status,
+    statusLabel: issueStatusLabel(row.status),
     registeredAt: row.registeredAt,
     discoveredOn: row.discoveredOn,
     discoveredBy: { id: row.discoveredBy, name: personOf(row.discoveredBy) },
     fact: row.fact,
     category: row.category as 'finding' | 'observation' | null,
-    categoryLabel: row.category !== null ? ISSUE_CATEGORY_LABELS[row.category] ?? row.category : null,
+    categoryLabel: row.category !== null ? issueCategoryLabel(row.category) : null,
     originalCategory: row.originalCategory as 'finding' | 'observation' | null,
-    originalCategoryLabel: row.originalCategory !== null ? ISSUE_CATEGORY_LABELS[row.originalCategory] ?? row.originalCategory : null,
+    originalCategoryLabel: row.originalCategory !== null ? issueCategoryLabel(row.originalCategory) : null,
     categoryUpgraded: row.originalCategory !== null && row.category !== null && row.originalCategory !== row.category,
     risk: {
       severity: row.severity,
@@ -595,7 +586,7 @@ export function withdrawIssue(db: Dbx, actor: PlanActor, issueId: number, reason
   if (row.ledgerStatus === 'withdrawn') reject('问题已撤销，不能重复撤销')
   // 阶段窗（D6）：已离开待确认阶段＝确认单已生效或已进入整改——只保持并展示差异
   if (row.status !== 'awaiting_confirmation')
-    reject(`问题已进入「${ISSUE_STATUS_LABELS[row.status] ?? row.status}」阶段，不能撤销（已签认或已进入整改的问题只保持并展示来源差异——COMMON-05 从严）`)
+    reject(`问题已进入「${issueStatusLabel(row.status)}」阶段，不能撤销（已签认或已进入整改的问题只保持并展示来源差异——COMMON-05 从严）`)
   const [confirmation] = db.select().from(problemConfirmation).where(eq(problemConfirmation.issueId, row.id)).limit(1).all()
   if (confirmation?.status === 'effective')
     reject('确认单已生效（签认绑定已冻结），不能撤销——问题保持办理，来源差异在台账展示两边结论')

@@ -225,7 +225,7 @@ const SEED_SETTINGS = [
   },
 ] as const
 
-/** 九类配置键名（规格登记顺序） */
+/** 十一类配置键名（规格登记顺序） */
 export const SEED_SETTING_CODES = SEED_SETTINGS.map((s) => s.code)
 
 /** 配置生效日期与授权有效期、角色绑定生效日都是演示默认区间 */

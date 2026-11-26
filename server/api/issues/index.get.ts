@@ -2,26 +2,27 @@
 // 草稿不入台账）；八项筛选——责任单位、任务、条款编号（按来源快照检索）、类别、风险等级、办理状态、
 // 发现日期区间、关闭日期区间。读接口，登录即可且全量（需求 4.1 节管理层/查询人员行）；
 // 台账查询不记操作日志（沿 M1（里程碑 1，检查单）「不记一般查询」口径）。筛选值不合法给 400（原因放响应体 message）。
+// 查询参数经共用提取器取值（R04（第 4 轮）处置：数组等非字符串视为没传——http-query.ts 的共用约定，不再各端点各写一份）
 import { useDb } from '../../db'
 import { IssueLedgerNotFound, IssueLedgerRejected, listIssues } from '../../utils/issue-ledger-service'
 import { domainResult } from '../../utils/http-errors'
+import { queryStringParam, queryStringParamTrimmed } from '../../utils/http-query'
 import { requireLogin } from '../../utils/permission-service'
 
 export default defineEventHandler((event) => {
   requireLogin(event)
   const query = getQuery(event)
-  const single = (value: unknown): unknown => (Array.isArray(value) ? value[0] : value)
   return domainResult(() => listIssues(useDb(), {
-    departmentId: single(query.departmentId),
-    taskId: single(query.taskId),
-    clauseNo: single(query.clauseNo),
-    category: single(query.category),
-    riskLevel: single(query.riskLevel),
-    status: single(query.status),
-    discoveredFrom: single(query.discoveredFrom),
-    discoveredTo: single(query.discoveredTo),
-    closedFrom: single(query.closedFrom),
-    closedTo: single(query.closedTo),
+    departmentId: queryStringParam(query.departmentId),
+    taskId: queryStringParam(query.taskId),
+    clauseNo: queryStringParamTrimmed(query.clauseNo),
+    category: queryStringParam(query.category),
+    riskLevel: queryStringParam(query.riskLevel),
+    status: queryStringParam(query.status),
+    discoveredFrom: queryStringParam(query.discoveredFrom),
+    discoveredTo: queryStringParam(query.discoveredTo),
+    closedFrom: queryStringParam(query.closedFrom),
+    closedTo: queryStringParam(query.closedTo),
   }), {
     rejected: IssueLedgerRejected,
     missing: IssueLedgerNotFound,
