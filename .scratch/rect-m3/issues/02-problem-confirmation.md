@@ -62,3 +62,37 @@ Status: ready-for-agent
 - 按单位的签认人授权配置界面（D2 的正式落法，Out of Scope）。
 
 ## Comments
+
+### 实施记录（2026-11-27，实施子代理）
+
+**交付物**：
+
+1. 服务 `server/utils/confirmation-service.ts`（新建）：`createConfirmation`（一对一先查先拒＋唯一索引兜底、初始 `content_snapshot_json` 由服务端从 issue 现值组装、CF（现场问题确认单）编号经 `nextDocumentNumber` 分配——TYPE（条目审计类型）/SITE（被审计单位编码）同源取数复用 `issueNumberSeedOf`，该函数与 `riskTripleOf` 自本票起从 submission-service 导出）、`updateContent`（受控补充事实/责任写回 issue 行——签认前受控写路径，快照按 issue 现值重组、`content_revision` 递增、旧内容留事件快照）、`syncFromSource`（ISSUE-04 落点：draft/checking/returned 可同步、不写 issue 行）、`adjustRisk`（路径一改严重度/可能性复用 M2（里程碑 2，计划与执行）的 `riskTripleOf` 按当时矩阵重算并更新矩阵快照、旧值留事件；路径二人工调整等级三列同写、显式 null 三列同清）、`submitConfirmation`（首次提交写 `workflow_snapshot_json` 此后按快照办理、pending（待办）事件 assignedTo＝check（核对）节点权限＋同树（D2）筛出的第一个在用用户）、`checkConfirmation`（通过转 signing／退回转 returned 意见必填记事件不落列；退回给编制人留 pending、重提办结）、`signConfirmation`（生效事务：签认四列＋`signer_snapshot_json`（姓名/单位/持码角色/所签内容版本）＋`issue.status` 转 root_analysis（根因分析，旧状态＋乐观守卫）＋期限计算调用位 `ConfirmationDeadlineCalculator`（可注入、传生效时刻、默认空实现——工单 03 接入）；核对与签认的同树校验在服务层（ConfirmationDenied→403））；附件 `uploadConfirmationAttachment`（draft/returned 可传、`confirmations/<确认单标识>/<年-月-日>/` 存档、file_link（文件关联）对象类型 problem_confirmation／用途 attachment（附件）／绑定内容版本、类型白名单与 20MB（兆字节）上限复用 evidence-service 的同一份——`effectiveMediaType` 自本票起导出）与 `openConfirmationAttachment`（标识定位、存档根内、成功记操作日志 evidence.download——记录在服务层，发送在接口层）。
+2. 接口五个：`POST /api/issues/[id]/confirmation`（创建/受控补充/同步（action=sync）/风险调整（body.risk）分流）、`…/confirmation/submit`、`…/confirmation/check`、`…/confirmation/sign`、`…/confirmation/attachment`（上传）＋ `GET …/confirmation/attachment/[fileId]`（下载/预览，权限 evidence.download、不做任务成员范围校验——评估证据才是那个口径）。写接口一律 `requirePermission` 在取 body 之前（编制系 confirmation.write、核对签认系 confirmation.sign）；报错走 `domainResult` 共用映射；check/sign 的非同树拒绝记 permission.denied（对象带确认单标识）再抛 403。
+3. 页面 `app/pages/issues/index.vue`：详情抽屉「确认单」区块点亮（状态标签、编号与内容版本、内容展示（事实/依据引用/类别/风险/责任）、受控补充表单、风险调整表单（含清除人工调整）、同步来源按钮（按态显隐）、核对通过/退回/签认生效动作（退回与签认走意见弹窗）、附件上传（隐藏 file input＋按钮，照 M2（里程碑 2，计划与执行）评估页写法）与预览/下载链接、版本历史时间线（含意见与待办状态）；按钮按 confirmation.write／confirmation.sign／evidence.download 显隐；根因/措施/验证三占位保留。台账详情服务侧 `getIssueDetail` 的 `confirmation` 字段从恒 null 点亮为确认单视图（`withdrawIssue` 另在撤销事务里把该问题确认单的 pending（待办）事件置 cancelled——「办结或问题撤销时置完成/取消」）。
+4. 测试 `test/confirmation-service.test.ts`（专属库 data/test-m3-confirmation.db＋data/test-m3-confirmation-uploads，跑完整迁移链再装种子，从已入账问题起步——四条问题＋一棵外单位树构造非同树办理人）：40 项全过；真实数据守卫（audit.db 一族与 data/uploads 前后比对）通过。
+5. 冒烟：`tools/smoke-m3-prep.ts` 加 `--with-confirmation` 参数（产出第三条已入账问题并把确认单走到签认生效——编制→补充→上传附件→提交→退回→重提→通过→签认，问题转 root_analysis（根因分析）、期限三列保持空）；无头冒烟见下。
+
+**验收对照**（票面顺序）：一对一与编号✓（重复建单可读拒绝＋编号分组 001—004）；流程与状态✓（全状态路径含两轮退回重提、每个非法流转一个被拒用例——checking 重复提交/draft 直接核对/signing 补充同步提交/effective 全拒）；配置驱动✓（提交后改 check 节点权限配置，退回重提的旧单 workflow_snapshot_json 不变；无生效配置提交给可读原因）；内容组装与受控补充✓（服务端组装、写回 issue、类别不可改——服务无类别键、只递类别被「没有要补充的内容」拒且类别不变）；风险调整仅签认前✓（两路径＋旧值留事件＋签认中与生效后被拒）；同步来源✓（三态可——draft/checking/returned 各一用例、两态拒——signing/effective；同步后内容与 issue 现值一致、版本递增、旧内容留痕、不写 issue 行）；退回重提内容版本✓（两轮退回后 v1—v7 单调递增、历次事实在事件快照可回溯）；签认绑定与冻结✓（signer_snapshot_json 四要素、生效后七类写路径全拒、确认单快照与问题事实/风险逐列不变；非同树核对/签认均 403 形态拒绝）；待办与事件✓（提交 pending＋assignedTo、核对办结、退回留编制人待办、重提办结、问题撤销置 cancelled；每次修订事件带 content_revision 与旧内容）；依据附件✓（file_link 三字段＋绑定版本、下载操作日志断言、checking 拒传、同内容二传可读拒绝）；生效事务✓（期限计算位抛错整单回滚——状态/签认列/事件都没写；成功路径四列齐写＋root_analysis＋期限三列空＋调用位在事务内看到已生效行）；权限与形态（服务层＋工单 09 对号——冒烟里已核 401/403/400 形态）；页面✓（冒烟清单）；typecheck（类型检查）退出码 0✓；npm run test 全过只增不减✓（28 文件 603 项 → 29 文件 643 项，＋40）；测试与冒烟未触碰真实库一族与 data/uploads✓（守卫断言＋隔离库双环境变量）。
+
+**无头冒烟清单**（2026-11-27，隔离库 data/test-m3-smoke.db＋data/test-m3-smoke-uploads，服务 127.0.0.1:3312，探针 curl＋浏览器，冒烟后按 PID（进程标识符）21200 终止服务、测试库与上传目录已清、真实库一族与真实存档未触碰）：
+
+- 前置：`DATABASE_URL=data/test-m3-smoke.db UPLOAD_DIR=data/test-m3-smoke-uploads npx tsx tools/smoke-m3-prep.ts --with-confirmation` 产出三条入账问题（差异标记用／受控撤销用／确认单生效用 202611-SA-FO-NJFGS-003＋确认单 202611-SA-CF-NJFGS-001）。
+- 接口探针：未登录 GET/POST 401×2；演示管理员登录后台账三条（差异标记／待确认／根因分析各一）；问题 3 详情确认单 effective（已生效）、事件九条（created→content_updated→attachment_uploaded→submitted→checked_returned→content_updated→submitted→checked_approved→signed）、期限 dueOn/originalDueOn/basis 全空、签认快照姓名/公司根/unit_signer/所签版本 v3；问题 1 走 API 全链（编制 CF-002→风险调整 2×3→3×3＝9 二级→受控补充→同步→上传附件→提交→审计员何佳核对 403（无 confirmation.sign，permission.denied 留痕）→退回缺意见 400→退回带意见→重提→核对通过→签认生效）；签认后改内容 400（冻结文案）、撤销 400（已进入根因分析——阶段窗经状态翻转生效）；附件上传（Windows 路径经 cygpath）、下载 200（content-type/disposition/filename* 正确、字节数吻合）、未登录下载 401；操作日志 evidence.download（对象 problem_confirmation）与 permission.denied 各一条。
+- 页面（浏览器）：台账三条渲染；问题 3 抽屉确认单区块完整（状态标签已生效、CF 编号、v3、内容四段、附件表（预览/下载链接）、签认人段落、九条版本历史含退回与签认意见）；「当前期限：—（确认单生效后由期限计算写入）」如期展示（期限空值展示）；张志明（审计员——有 confirmation.write 无 confirmation.sign）对 draft 确认单见编制表单/风险调整/上传/提交核对/同步来源、不见核对与签认按钮，提交后见「等待责任单位接口人核对」提示；演示管理员见核对通过/核对退回；页面链核对退回（意见弹窗必填）→受控补充→提交核对→核对通过→签认生效（意见弹窗）→状态翻转为已生效＋问题转根因分析＋冻结提示出现。
+- 冒烟中修掉一个页面 bug：责任人下拉取名册字段误写 userId（名册返回 id）导致显示原始标识——已改为 id 并复测显示「史国向」。
+
+**替用户先做的取舍**（请窗口汇总到延后账本）：
+
+1. **风险调整与受控补充的阶段窗从严**：D3 字面「仅签认前」未细分 signing（已核对通过待签认）态；本票从严取「进入签认即冻结」——adjustRisk/updateContent/上传附件在 signing 一律拒（可读原因指向退回重提），与「同步来源」的阶段窗（规格明文排除 signing）对齐；checking 态三者仍可办（字面允许）。理由：签认绑定所签内容版本，核对通过后再改内容会让签认版本绕过核对。放宽只动两处状态闸。
+2. **确认单附件不做移除入口**：票面与规格只提「编制与重提时可上传」与下载，未提移除（M2（里程碑 2，计划与执行）证据有移除）；按票面不做，重传走新版本。要补只加一个端点。
+3. **编制侧不做「仅编制人可办」的身份校验**：受控补充/同步/上传按权限码（confirmation.write）放行，不比对 prepared_by（与 M3（里程碑 3，整改闭环）其余动作的粗粒度权限口径一致——核对/签认也只有权限码＋同树）；演示里多账号兼演不受影响。要收紧＝一行比较。
+4. **附件下载的操作日志记在服务层**（openConfirmationAttachment 内）：M2（里程碑 2，计划与执行）证据下载记在接口层；为满足票面「服务层测试＋操作日志断言」移进服务层，行为不变（发送仍在接口层）。
+5. **页面责任人候选取审计员名册**（/api/roster/auditors）：没有全量用户清单接口，演示责任人（审计员）覆盖；服务端接受任意在册用户标识。要全量候选须另立名册口径。
+
+**留给窗口核实的点**：
+
+- `server/utils/submission-service.ts`（导出 `riskTripleOf`/`issueNumberSeedOf`）、`server/utils/evidence-service.ts`（导出 `effectiveMediaType`）、`server/utils/issue-labels.ts`（加确认单状态词表）、`server/utils/issue-ledger-service.ts`（详情确认单视图点亮＋撤销取消确认单待办）四个既有文件的改动都在票面「复用别另写一份／点亮占位区块」范围内，无行为变更（既有 603 项全过为证）。
+- 端到端接口形态断言（401/403/400 的完整矩阵）按票面留工单 09 的 `test/e2e-m3-rectification.test.ts` 统一落；冒烟已先行核过一轮形态。
+- 页面人工走查攒到人工抽查（规格 Testing Decisions 口径）。
+

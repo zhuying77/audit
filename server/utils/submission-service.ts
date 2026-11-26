@@ -115,8 +115,10 @@ export interface IssueSourceSnapshot {
   snapshotAt: string
 }
 
-/** 条目审计类型与被审计单位编码（问题编号的 TYPE/SITE 段——派生时即定，正式入账沿用） */
-function issueNumberSeedOf(db: Dbx, execution: typeof checklistExecution.$inferSelect): { auditType: string; siteCode: string } {
+/** 条目审计类型与被审计单位编码（问题编号的 TYPE/SITE 段——派生时即定，正式入账沿用）。
+ *  M3（里程碑 3，整改闭环）工单 02 起导出：确认单 CF（现场问题确认单）编号与问题编号同源取数
+ *  （评估→实例→任务→条目），复用这一份，不另写 */
+export function issueNumberSeedOf(db: Dbx, execution: typeof checklistExecution.$inferSelect): { auditType: string; siteCode: string } {
   const task = db.select({ planEntryId: auditTask.planEntryId }).from(auditTask).where(eq(auditTask.id, execution.taskId)).limit(1).all()[0]
   const entry = task
     ? db.select({ auditType: auditPlanEntry.auditType, auditedUnitId: auditPlanEntry.auditedUnitId })
@@ -145,8 +147,10 @@ function categoryOfInternalItem(level: number | null, config: RiskMatrixConfig |
   return categoryByLevel(level, config)
 }
 
-/** 风险三值的同写计算：两个操作数都有值才算（不同步的中间态不落库——乘积、等级、快照三者要么全有值要么全空） */
-function riskTripleOf(severity: number | null, likelihood: number | null, config: RiskMatrixConfig | null)
+/** 风险三值的同写计算：两个操作数都有值才算（不同步的中间态不落库——乘积、等级、快照三者要么全有值要么全空）。
+ *  M3（里程碑 3，整改闭环）工单 02 起导出：确认单签认前的风险调整（D3）复用这一份重算乘积与自动等级
+ *  （domain-003：本切片只提供入口不新增列——别处不得另写一份矩阵重算） */
+export function riskTripleOf(severity: number | null, likelihood: number | null, config: RiskMatrixConfig | null)
   : { riskValue: number | null; automaticRiskLevel: number | null; riskRuleSnapshotJson: string | null } {
   if (severity === null || likelihood === null) return { riskValue: null, automaticRiskLevel: null, riskRuleSnapshotJson: null }
   const product = severity * likelihood

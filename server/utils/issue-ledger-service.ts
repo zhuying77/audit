@@ -27,6 +27,7 @@ import { CONCLUSION_LABELS, isProblemConclusion, recordExecutionEvent } from './
 import {
   issueCategoryLabel, issueStatusLabel, ISSUE_STATUS_LABELS, ledgerStatusLabel,
 } from './issue-labels'
+import { confirmationView, type ConfirmationView } from './confirmation-service'
 import type { PlanActor } from './plan-service'
 import { chinaDateOf } from '#shared/utils/china-date'
 
@@ -443,8 +444,9 @@ export interface IssueDetail {
   divergence: SourceDivergence | null
   /** 已撤销时的撤销事实（从撤销业务事件读回：原因、操作者、时间——ISSUE-05） */
   withdrawal: { reason: string | null; at: string | null; byName: string | null } | null
-  /** 四个占位区块（随工单 02—06 逐张点亮；本票一律空） */
-  confirmation: null
+  /** 确认单区块（工单 02 点亮：单据事实、内容快照、附件与版本历史；没有确认单为 null——页面显示「编制确认单」入口） */
+  confirmation: ConfirmationView | null
+  /** 三个占位区块（随工单 04—06 逐张点亮；本票一律空） */
   rootCauseAnalysis: null
   actions: []
   verification: null
@@ -464,7 +466,7 @@ export function getIssueDetail(db: Dbx, issueId: number): IssueDetail {
     : null
   const snapshot = parseSourceSnapshot(row.sourceSnapshotJson)
   const [sourceAssessment] = db.select().from(assessment).where(eq(assessment.id, row.assessmentId)).limit(1).all()
-  const [confirmation] = db.select({ status: problemConfirmation.status }).from(problemConfirmation)
+  const [confirmationRow] = db.select().from(problemConfirmation)
     .where(eq(problemConfirmation.issueId, row.id)).limit(1).all()
   const events = issueEvents(db, row.id)
   const withdrawnEvent = [...events].reverse().find((e) => e.action === 'withdrawn')
@@ -547,12 +549,12 @@ export function getIssueDetail(db: Dbx, issueId: number): IssueDetail {
           byName: withdrawnEvent?.actorName ?? null,
         }
       : null,
-    confirmation: null,
+    confirmation: confirmationRow ? confirmationView(db, confirmationRow) : null,
     rootCauseAnalysis: null,
     actions: [],
     verification: null,
     timeline: events,
-    canWithdraw: withdrawable(row.ledgerStatus, row.status, confirmation?.status ?? null),
+    canWithdraw: withdrawable(row.ledgerStatus, row.status, confirmationRow?.status ?? null),
   }
 }
 
@@ -600,7 +602,15 @@ export function withdrawIssue(db: Dbx, actor: PlanActor, issueId: number, reason
       updatedRevision: row.updatedRevision + 1,
     }).where(and(eq(issue.id, row.id), eq(issue.ledgerStatus, 'registered'), eq(issue.status, 'awaiting_confirmation'))).run()
     if (result.changes === 0) reject('撤销未生效：问题的台账状态刚刚被他人改动，请刷新后重试')
-    // 受影响单据标识（ISSUE-05）：未生效确认单行保留不动、不再可办理——事件快照带上它的标识与状态
+    // 受影响单据标识（ISSUE-05）：未生效确认单行保留不动、不再可办理——事件快照带上它的标识与状态；
+    // 它名下的 pending（待办）业务事件随撤销置 cancelled（工单 02 的「问题撤销时置取消」——沿 M1/M2 先例）
+    if (confirmation) {
+      d.update(businessEvent).set({ state: 'cancelled' }).where(and(
+        eq(businessEvent.objectType, 'problem_confirmation'),
+        eq(businessEvent.objectId, confirmation.id),
+        eq(businessEvent.state, 'pending'),
+      )).run()
+    }
     recordExecutionEvent(d, {
       objectType: 'issue',
       objectId: row.id,

@@ -1,7 +1,10 @@
-// 冒烟前置数据脚本（M3（里程碑 3，整改闭环）工单 01「不符合项台账」页面无头冒烟专用；不进测试基线）：
+// 冒烟前置数据脚本（M3（里程碑 3，整改闭环）工单 01「不符合项台账」与工单 02「现场问题确认单」无头冒烟专用；不进测试基线）：
 // 向专属隔离库写入「发布分册→标准检查单→批次审批发布→任务/成员/负责人→下发→填写→提交入账」的链条数据，
 // 产出两条已入账问题（第一条的源评估结论已翻转——台账差异标记用；第二条保持待确认——受控撤销用）。
-// 运行：npx tsx tools/smoke-m3-prep.ts（连库经 DATABASE_URL 显式指向专属库 data/test-m3-smoke.db；
+// 工单 02 起加参数 --with-confirmation：再产出第三条已入账问题，并把它的确认单在脚本里走到签认生效
+//（编制→受控补充→上传附件→提交核对→核对退回→补充重提→核对通过→签认生效；问题转 root_analysis（根因分析）、
+// 期限三列保持空——工单 03 接入），供台账页「确认单」区块与状态翻转展示用。
+// 运行：npx tsx tools/smoke-m3-prep.ts [--with-confirmation]（连库经 DATABASE_URL 显式指向专属库 data/test-m3-smoke.db；
 // 存档目录同查 UPLOAD_DIR——两个环境变量都显式指向 data/test- 前缀，写法照 tools/smoke-m2-prep.ts）
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -20,6 +23,12 @@ import { createBatch, publishPlanBatch, reviewBatch, setPlanChecklists, submitBa
 import { assignOwner, dispatch, ensureTask, setMembers, updateSchedule } from '../server/utils/task-dispatch-service'
 import { saveAssessment } from '../server/utils/execution-service'
 import { submit } from '../server/utils/submission-service'
+import {
+  checkConfirmation, createConfirmation, signConfirmation, submitConfirmation, updateContent,
+  uploadConfirmationAttachment,
+} from '../server/utils/confirmation-service'
+
+const WITH_CONFIRMATION = process.argv.includes('--with-confirmation')
 
 const dbUrl = process.env.DATABASE_URL
 if (!dbUrl || !dbUrl.startsWith('data/test-')) {
@@ -84,10 +93,11 @@ async function main() {
   const [execution] = db.select().from(checklistExecution).where(eq(checklistExecution.planChecklistId, rows[0]!.id)).limit(1).all()
   if (!execution) throw new Error('没有实例')
 
-  // 填写：前两个检查项定为不符合（草稿资料齐全），其余符合——提交后入账两个问题
+  // 填写：前两或三个检查项定为不符合（草稿资料齐全），其余符合——提交后入账对应数量的问题
+  const problemCount = WITH_CONFIRMATION ? 3 : 2
   const items = db.select().from(assessment).where(eq(assessment.executionId, execution.id)).orderBy(asc(assessment.sortOrder)).all()
   for (const [index, item] of items.entries()) {
-    const isProblem = index < 2
+    const isProblem = index < problemCount
     saveAssessment(db, SHI, execution.id, item.itemKey, {
       updatedRevision: item.updatedRevision,
       checklistVersionId: execution.checklistVersionId,
@@ -99,11 +109,32 @@ async function main() {
     }, NOW)
   }
   const submitted = submit(db, SHI, execution.id, NOW)
-  if (submitted.registeredIssues.length !== 2) throw new Error(`入账问题数不对：${submitted.registeredIssues.length}`)
+  if (submitted.registeredIssues.length !== problemCount) throw new Error(`入账问题数不对：${submitted.registeredIssues.length}`)
 
   // 第一条的源评估结论翻转为符合（直改评估行构造 M2（里程碑 2，计划与执行）D21 场景）——台账差异标记用
   const first = db.select().from(issue).where(eq(issue.number, submitted.registeredIssues[0]!.number)).limit(1).all()[0]!
   db.update(assessment).set({ conclusion: 'documented_implemented' }).where(eq(assessment.id, first.assessmentId)).run()
+
+  // --with-confirmation：第三条的确认单在脚本里走到签认生效（工单 02 冒烟——台账页「确认单」区块与状态翻转展示用）
+  if (WITH_CONFIRMATION) {
+    const third = db.select().from(issue).where(eq(issue.number, submitted.registeredIssues[2]!.number)).limit(1).all()[0]!
+    const created = createConfirmation(db, ACTOR, third.id, NOW)
+    updateContent(db, ACTOR, third.id, { fact: '冒烟第三项（补充后）：手册与作业指导书均已更新，残留一处签署缺失。' }, NOW)
+    uploadConfirmationAttachment(db, ACTOR, third.id, {
+      originalName: '冒烟依据附件.txt', mediaType: 'text/plain',
+      data: Buffer.from('冒烟用确认单依据附件：现场照片清单。', 'utf8'),
+    }, NOW)
+    submitConfirmation(db, ACTOR, third.id, NOW)
+    checkConfirmation(db, ACTOR, third.id, { decision: 'return', comment: '冒烟退回：补一句影响范围说明。' }, NOW)
+    updateContent(db, ACTOR, third.id, { fact: '冒烟第三项（重提）：手册与作业指导书均已更新，残留一处签署缺失；影响限于南京基地一处。' }, NOW)
+    submitConfirmation(db, ACTOR, third.id, NOW)
+    checkConfirmation(db, ACTOR, third.id, { decision: 'pass' }, NOW)
+    signConfirmation(db, ACTOR, third.id, { comment: '冒烟签认：同意，按确认事实执行整改。' }, NOW)
+    const [signedIssue] = db.select().from(issue).where(eq(issue.id, third.id)).limit(1).all()
+    if (signedIssue!.status !== 'root_analysis' || signedIssue!.dueOn !== null)
+      throw new Error(`确认单生效后问题状态或期限不对：status=${signedIssue!.status} dueOn=${signedIssue!.dueOn}`)
+    console.log(`  确认单生效用（已转根因分析、期限空）：${third.number}（确认单 ${created.number}）`)
+  }
   const [entry] = db.select({ code: auditPlanEntry.code }).from(auditPlanEntry).where(eq(auditPlanEntry.id, e1)).limit(1).all()
   console.log(`冒烟前置数据就绪：下发 ${outcome.dispatchedCount} 张（任务 ${taskId}、条目 ${entry?.code}）；入账问题 ${submitted.registeredIssues.length} 条——`)
   console.log(`  差异标记用（源评估已翻转）：${submitted.registeredIssues[0]!.number}`)

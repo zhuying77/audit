@@ -82,8 +82,9 @@ const EXT_MEDIA_TYPES: Record<string, string> = {
   txt: 'text/plain',
 }
 
-/** 上传文件的有效媒体类型：multipart 给了非通用类型按它算；空或通用二进制流按扩展名推；都推不出原样返回 */
-function effectiveMediaType(rawType: string | undefined, fileName: string): string {
+/** 上传文件的有效媒体类型：multipart 给了非通用类型按它算；空或通用二进制流按扩展名推；都推不出原样返回。
+ *  M3（里程碑 3，整改闭环）工单 02 起导出：确认单依据附件沿用同一判定与白名单（EVIDENCE_MEDIA_TYPES） */
+export function effectiveMediaType(rawType: string | undefined, fileName: string): string {
   const generic = rawType === undefined || rawType === '' || rawType === 'application/octet-stream'
   if (!generic) return rawType!
   const ext = fileName.toLowerCase().split('.').pop() ?? ''

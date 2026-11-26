@@ -1,14 +1,17 @@
 <script setup lang="ts">
-// 不符合项台账页（M3（里程碑 3，整改闭环）工单 01，ISSUE-01—05）：列表＋八项筛选＋详情抽屉
-// （事实、风险三值与矩阵快照、来源追溯、办理时间线；确认单/根因/措施/验证四个区块占位，
-// 随工单 02—06 逐张点亮）。只读对全体登录用户开放（需求 4.1 节管理层/查询人员行：读接口登录即可且全量）；
-// 撤销按钮按 ledger.manage 显示（服务端校验不依赖按钮显隐）、仅「确认单不存在或未生效」的已入账问题可撤销（D6）；
-// 来源差异「源评估已变化」由服务端现算（推导不写库——M2（里程碑 2，计划与执行）D21 移交的问题侧）。
+// 不符合项台账页（M3（里程碑 3，整改闭环）工单 01，ISSUE-01—05；工单 02 起详情抽屉的「确认单」区块点亮）：
+// 列表＋八项筛选＋详情抽屉（事实、风险三值与矩阵快照、来源追溯、办理时间线；确认单区块随工单 02 点亮，
+// 根因/措施/验证三个占位随工单 04—06 逐张点亮）。只读对全体登录用户开放（需求 4.1 节管理层/查询人员行：
+// 读接口登录即可且全量）；撤销按钮按 ledger.manage 显示、确认单各动作按 confirmation.write /
+// confirmation.sign / evidence.download 显示（服务端校验不依赖按钮显隐——签认的同树校验（D2）在服务端，
+// 按钮照权限码显示）；来源差异「源评估已变化」由服务端现算（推导不写库——M2（里程碑 2，计划与执行）
+// D21 移交的问题侧）。
+import type { ConfirmationContentSnapshot, ConfirmationView } from '~~/server/utils/confirmation-service'
 import type { IssueDetail, IssueLedgerRow } from '~~/server/utils/issue-ledger-service'
 import type { OrgNode } from '~~/server/utils/user-service'
 import type { TrackingView } from '~~/server/utils/tracking-service'
-// 状态/类别/台账状态的中文词表从服务端单一来源导入（R04（第 4 轮）处置：原先页面手抄副本、口径易走样——
-// 照 execution-labels.ts／monthly.vue 先例收拢；该模块零依赖，页面打包无服务端代码）
+// 状态/类别/台账状态/确认单状态的中文词表从服务端单一来源导入（R04（第 4 轮）处置：原先页面手抄副本、
+// 口径易走样——照 execution-labels.ts／monthly.vue 先例收拢；该模块零依赖，页面打包无服务端代码）
 import { issueCategoryLabel, issueStatusLabel, ISSUE_STATUS_LABELS } from '~~/server/utils/issue-labels'
 import { flattenOrgs } from '~/utils/org-tree'
 import { useAuthStore } from '~/stores/auth'
@@ -19,6 +22,12 @@ useHead({ title: '不符合项台账' })
 const auth = useAuthStore()
 /** 撤销需台账管理权限（ledger.manage）；服务端校验不依赖按钮显隐 */
 const canManage = computed(() => auth.can('ledger.manage'))
+/** 确认单编制侧（confirmation.write）：编制、受控补充、同步来源、风险调整、上传附件、提交核对 */
+const canPrepare = computed(() => auth.can('confirmation.write'))
+/** 确认单核对与签认（confirmation.sign——另须与问题责任单位同树（D2），服务端校验） */
+const canCheckSign = computed(() => auth.can('confirmation.sign'))
+/** 附件下载与预览（evidence.download） */
+const canDownload = computed(() => auth.can('evidence.download'))
 
 /** 办理状态标签的配色（文字词表见服务端 issue-labels.ts） */
 const STATUS_TYPE: Record<string, 'success' | 'info' | 'warning' | 'danger' | 'primary'> = {
@@ -33,6 +42,263 @@ const ACTION_LABELS: Record<string, string> = {
   registered: '正式入账', withdrawn: '受控撤销', draft_discarded: '草稿废弃',
 }
 const actionLabel = (a: string) => ACTION_LABELS[a] ?? a
+
+// ---------- 详情抽屉（工单 01；确认单区块挂在详情里） ----------
+
+const detail = ref<IssueDetail | null>(null)
+const detailOpen = ref(false)
+const detailError = ref<string | null>(null)
+
+async function openDetail(row: IssueLedgerRow) {
+  detailOpen.value = true
+  detail.value = null
+  detailError.value = null
+  try {
+    detail.value = await $fetch<IssueDetail>(`/api/issues/${row.issueId}`)
+  } catch (err) {
+    detailError.value = errorReason(err, '问题详情加载失败')
+  }
+}
+
+// ---------- 确认单区块（工单 02：编制、受控补充与风险调整、核对与签认、附件、版本历史） ----------
+
+/** 确认单状态标签的配色（文字词表见服务端 issue-labels.ts 的 CONFIRMATION_STATUS_LABELS） */
+const CONFIRMATION_STATUS_TYPE: Record<string, 'success' | 'info' | 'warning' | 'danger' | 'primary'> = {
+  draft: 'info', checking: 'primary', signing: 'warning', returned: 'danger', effective: 'success',
+}
+/** 确认单业务事件动作的中文显示（与服务端写入的动作名对应） */
+const CONFIRMATION_ACTION_LABELS: Record<string, string> = {
+  created: '编制建单', content_updated: '受控补充内容', source_synced: '同步来源', risk_adjusted: '风险调整',
+  submitted: '提交核对', checked_approved: '核对通过', checked_returned: '核对退回', signed: '签认生效',
+  attachment_uploaded: '附件上传',
+}
+const confirmationActionLabel = (a: string) => CONFIRMATION_ACTION_LABELS[a] ?? a
+/** 确认单事件待办状态的中文显示 */
+const stateLabel = (s: string) => (s === 'pending' ? '待办中' : s === 'cancelled' ? '已取消' : '已办结')
+
+/** 等级 → 中文显示（等级名以快照里的矩阵为准，读不到退回固定词表——照台账详情同一口径） */
+const FALLBACK_LEVEL_LABELS: Record<number, string> = { 1: '一级', 2: '二级', 3: '三级', 4: '四级' }
+function levelLabelOf(level: number | null, matrixSnapshot: unknown): string {
+  if (level === null) return '—'
+  const levels = (matrixSnapshot as { matrix?: { levels?: { level: number; name: string }[] } } | null)?.matrix?.levels
+  const name = levels?.find((l) => l.level === level)?.name
+  return name ?? FALLBACK_LEVEL_LABELS[level] ?? `${level} 级`
+}
+
+/** 确认单动作的忙碌态（同一时间只跑一个动作；key 用动作名） */
+const confirmationBusy = ref<string | null>(null)
+/** 附件上传的文件选择框 */
+const attachmentInput = ref<HTMLInputElement | null>(null)
+const attachmentUploading = ref(false)
+
+/** 受控补充表单（draft/returned 可编辑；提交时只带改过的键） */
+const editForm = reactive({
+  fact: '' as string,
+  departmentId: null as number | null,
+  responsiblePersonId: null as number | null,
+})
+/** 风险调整表单（仅签认前——D3；severity/likelihood 空＝不动；adjusted：''＝不动、0＝清除人工调整、1—4＝设级） */
+const riskForm = reactive({
+  severity: null as number | null,
+  likelihood: null as number | null,
+  adjusted: '' as '' | 0 | 1 | 2 | 3 | 4,
+  adjustmentReason: '' as string,
+})
+/** 责任人候选（审计员名册——页面选择用；服务端接受任意在册用户标识） */
+const personOptions = ref<{ id: number; label: string }[]>([])
+
+/** 详情（重）载后把确认单内容回填进编辑表单（只在没动手时回填——动作完成后整块刷新） */
+watch(() => detail.value?.confirmation, (confirmation) => {
+  if (!confirmation?.content) return
+  const content = confirmation.content as ConfirmationContentSnapshot
+  editForm.fact = content.fact ?? ''
+  editForm.departmentId = content.responsibility.departmentId
+  editForm.responsiblePersonId = content.responsibility.responsiblePersonId
+  riskForm.severity = null
+  riskForm.likelihood = null
+  riskForm.adjusted = ''
+  riskForm.adjustmentReason = ''
+}, { immediate: true })
+
+/** 重载当前详情（各确认单动作成功后刷新整块） */
+async function reloadDetail() {
+  const issueId = detail.value?.issueId
+  if (issueId === undefined) return
+  detail.value = await $fetch<IssueDetail>(`/api/issues/${issueId}`)
+}
+
+/** 确认单动作的共用骨架：跑一个动作、成功提示＋重载、失败提示 */
+async function runConfirmationAction(key: string, run: () => Promise<unknown>, successText: string) {
+  confirmationBusy.value = key
+  try {
+    await run()
+    ElMessage.success(successText)
+    await reloadDetail()
+  } catch (err) {
+    ElMessage.error(errorReason(err, '操作失败，请稍后重试'))
+  } finally {
+    confirmationBusy.value = null
+  }
+}
+
+const issueIdOfDetail = () => detail.value?.issueId
+
+/** 确认单接口的地址（创建/更新/同步/风险调整分流、提交、核对、签认、附件）；
+ *  统一标成普通 string：这批路径带子路由，模板串直配类型化路由表会触发超深比较（配合 $fetch<unknown> 绕开） */
+const confirmationUrl = (suffix = ''): string => `/api/issues/${issueIdOfDetail()}/confirmation${suffix}`
+
+/** 编制确认单（一问题一份；初始内容由服务端从问题现值组装） */
+function prepareConfirmation() {
+  if (issueIdOfDetail() === undefined) return
+  void runConfirmationAction('prepare', () => $fetch<unknown>(confirmationUrl(), { method: 'POST', body: {} }), '确认单已编制（初始内容取自问题现值）')
+}
+
+/** 受控补充事实与责任（draft/returned；只提交有值的键——留空＝不动） */
+function saveContent() {
+  if (issueIdOfDetail() === undefined) return
+  const body: Record<string, unknown> = {}
+  if (editForm.fact.trim()) body.fact = editForm.fact.trim()
+  if (editForm.departmentId !== null) body.departmentId = editForm.departmentId
+  if (editForm.responsiblePersonId !== null) body.responsiblePersonId = editForm.responsiblePersonId
+  void runConfirmationAction(
+    'content',
+    () => $fetch<unknown>(confirmationUrl(), { method: 'POST', body }),
+    '受控补充已保存（内容版本加一，历次内容留事件快照）',
+  )
+}
+
+/** 同步来源（draft/checking/returned；按问题现值重新组装——ISSUE-04「未确认内容可受控同步」） */
+function syncSource() {
+  if (issueIdOfDetail() === undefined) return
+  void runConfirmationAction(
+    'sync',
+    () => $fetch<unknown>(confirmationUrl(), { method: 'POST', body: { action: 'sync' } }),
+    '已按问题现值同步（内容版本加一）',
+  )
+}
+
+/** 风险调整（仅签认前——D3：改严重度/可能性按当时矩阵重算，或设/清人工调整等级） */
+function saveRiskAdjustment() {
+  if (issueIdOfDetail() === undefined) return
+  const risk: Record<string, unknown> = {}
+  if (riskForm.severity !== null) risk.severity = riskForm.severity
+  if (riskForm.likelihood !== null) risk.likelihood = riskForm.likelihood
+  if (riskForm.adjusted !== '') {
+    risk.adjustedRiskLevel = riskForm.adjusted === 0 ? null : riskForm.adjusted
+    if (riskForm.adjusted !== 0) risk.adjustmentReason = riskForm.adjustmentReason.trim()
+  }
+  if (Object.keys(risk).length === 0) {
+    ElMessage.warning('先在风险调整里选一项（严重度/可能性，或人工调整等级）')
+    return
+  }
+  void runConfirmationAction(
+    'risk',
+    () => $fetch<unknown>(confirmationUrl(), { method: 'POST', body: { risk } }),
+    '风险调整已保存（旧值留事件快照；新矩阵不重算历史）',
+  )
+}
+
+/** 提交核对（draft/returned → checking；首次提交写流程快照） */
+function submitForCheck() {
+  const issueId = issueIdOfDetail()
+  if (issueId === undefined) return
+  void runConfirmationAction(
+    'submit',
+    () => $fetch<unknown>(confirmationUrl('/submit'), { method: 'POST' }),
+    '已提交核对（记待办；退回后可修改重提，沿用同一单）',
+  )
+}
+
+/** 核对：通过转签认 */
+function checkPass() {
+  const issueId = issueIdOfDetail()
+  if (issueId === undefined) return
+  void runConfirmationAction(
+    'check',
+    () => $fetch<unknown>(confirmationUrl('/check'), { method: 'POST', body: { decision: 'pass' } }),
+    '核对通过，转待签认',
+  )
+}
+
+/** 核对：退回（意见必填） */
+async function checkReturn() {
+  const issueId = issueIdOfDetail()
+  if (issueId === undefined) return
+  let comment: string
+  try {
+    const boxed = await ElMessageBox.prompt('退回必须填写核对意见（意见记业务事件，不落单据列）。', '核对退回', {
+      type: 'warning', confirmButtonText: '退回', cancelButtonText: '取消',
+      inputPlaceholder: '核对意见（必填）', inputValidator: (v: string) => (v && v.trim() ? true : '核对意见必填'),
+    })
+    comment = String(boxed.value ?? '').trim()
+  } catch {
+    return
+  }
+  void runConfirmationAction(
+    'check',
+    () => $fetch<unknown>(confirmationUrl('/check'), { method: 'POST', body: { decision: 'return', comment } }),
+    '已退回（编制人可修改后重提，内容版本加一）',
+  )
+}
+
+/** 签认生效（可选意见；同一事务写签认四列、问题转根因分析、期限留待工单 03） */
+async function signEffective() {
+  const issueId = issueIdOfDetail()
+  if (issueId === undefined) return
+  let comment = ''
+  try {
+    const boxed = await ElMessageBox.prompt(
+      '签认后确认单内容与问题的事实/风险冻结（源问题后续变化不改写已签认内容，差异走台账标记）。签认意见可空。',
+      '签认生效确认',
+      {
+        type: 'warning', confirmButtonText: '签认生效', cancelButtonText: '取消',
+        inputPlaceholder: '签认意见（可空）',
+      },
+    )
+    comment = String(boxed.value ?? '').trim()
+  } catch {
+    return
+  }
+  void runConfirmationAction(
+    'sign',
+    () => $fetch<unknown>(confirmationUrl('/sign'), { method: 'POST', body: comment ? { comment } : {} }),
+    '签认生效：问题转根因分析（期限由工单 03 的期限计算在同一事务落值——本票保持空）',
+  )
+}
+
+/** 附件上传（编制与重提时可上传；类型白名单与 20MB（兆字节）上限同评估证据） */
+function onAttachmentFile(e: Event) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  void uploadAttachment(file)
+  input.value = '' // 允许再次选择同一文件
+}
+
+async function uploadAttachment(file: File) {
+  const issueId = issueIdOfDetail()
+  if (issueId === undefined) return
+  const fd = new FormData()
+  fd.append('file', file, file.name)
+  attachmentUploading.value = true
+  try {
+    const saved = await $fetch<{ fileName: string }>(confirmationUrl('/attachment'), { method: 'POST', body: fd })
+    ElMessage.success(`附件「${(saved as { fileName: string }).fileName}」已上传（绑定当前内容版本）`)
+    await reloadDetail()
+  } catch (err) {
+    ElMessage.error(errorReason(err, '附件上传失败，请稍后重试'))
+  } finally {
+    attachmentUploading.value = false
+  }
+}
+
+/** 附件的受控预览与下载地址（需 evidence.download——无权限的人看到说明而非链接；服务端仍会校验） */
+function attachmentUrl(fileId: number, disposition: 'inline' | 'attachment') {
+  return `/api/issues/${issueIdOfDetail()}/confirmation/attachment/${fileId}?disposition=${disposition}`
+}
+function previewAttachment(fileId: number) {
+  window.open(attachmentUrl(fileId, 'inline'), '_blank')
+}
 
 // ---------- 筛选与加载 ----------
 
@@ -110,24 +376,14 @@ onMounted(async () => {
   } catch {
     // 候选加载失败不阻塞台账主数据（筛选框仍可留空看全量）
   }
-})
-
-// ---------- 详情抽屉 ----------
-
-const detail = ref<IssueDetail | null>(null)
-const detailOpen = ref(false)
-const detailError = ref<string | null>(null)
-
-async function openDetail(row: IssueLedgerRow) {
-  detailOpen.value = true
-  detail.value = null
-  detailError.value = null
+  // 责任人候选：审计员名册（页面选择用；服务端接受任意在册用户标识）
   try {
-    detail.value = await $fetch<IssueDetail>(`/api/issues/${row.issueId}`)
-  } catch (err) {
-    detailError.value = errorReason(err, '问题详情加载失败')
+    const roster = await $fetch<{ items: { id: number; displayName: string }[] }>('/api/roster/auditors')
+    personOptions.value = roster.items.map((r) => ({ id: r.id, label: r.displayName }))
+  } catch {
+    // 名册读不到不阻塞确认单表单（责任人可暂不改）
   }
-}
+})
 
 // ---------- 受控撤销（D6：仅「确认单不存在或未生效」的已入账问题） ----------
 
@@ -252,7 +508,7 @@ async function withdraw(row: IssueLedgerRow) {
     </el-table>
 
     <!-- 详情抽屉 -->
-    <el-drawer v-model="detailOpen" size="620px" :title="detail ? `问题 ${detail.number}` : '问题详情'">
+    <el-drawer v-model="detailOpen" size="640px" :title="detail ? `问题 ${detail.number}` : '问题详情'">
       <el-alert v-if="detailError" type="error" :closable="false" :title="detailError" />
       <div v-if="detail" class="detail">
         <div class="detail-head">
@@ -279,7 +535,7 @@ async function withdraw(row: IssueLedgerRow) {
             <template v-if="detail.risk.adjustedRiskLevel !== null">；人工调整等级 <b>{{ detail.risk.adjustedRiskLevelLabel }}</b></template>
             ；当前等级 <b>{{ detail.risk.currentLevelLabel ?? '—' }}</b>
           </p>
-          <p class="muted">矩阵快照随入账定格（新矩阵不重算历史）；风险调整入口随工单 02 的确认单编制点亮。</p>
+          <p class="muted">矩阵快照随入账定格（新矩阵不重算历史）；签认前的风险调整入口在下方确认单区块（D3）。</p>
         </div>
 
         <div class="block">
@@ -305,10 +561,157 @@ async function withdraw(row: IssueLedgerRow) {
           </p>
         </div>
 
+        <!-- 确认单区块（工单 02 点亮） -->
         <div class="block">
-          <h4>确认单 / 根因 / 措施 / 验证（占位）</h4>
+          <h4>现场问题确认单</h4>
+          <template v-if="detail.confirmation">
+            <div class="detail-head">
+              <el-tag :type="CONFIRMATION_STATUS_TYPE[detail.confirmation.status] ?? 'info'">{{ detail.confirmation.statusLabel }}</el-tag>
+              <span class="issue-code">{{ detail.confirmation.number }}</span>
+              <span class="muted">内容版本 v{{ detail.confirmation.contentRevision }} · 编制 {{ detail.confirmation.preparedBy.name ?? detail.confirmation.preparedBy.id }}（{{ detail.confirmation.preparedAt }}）</span>
+            </div>
+
+            <!-- 内容（服务端从问题现值组装；历次内容在下方版本历史） -->
+            <template v-if="detail.confirmation.content">
+              <p class="fact-text">事实：{{ detail.confirmation.content.fact ?? '—' }}</p>
+              <p class="muted">
+                依据（来源快照引用）：{{ detail.confirmation.content.basis.displayNo ?? '—' }}（键 {{ detail.confirmation.content.basis.itemKey ?? '—' }} ·
+                检查单 {{ detail.confirmation.content.basis.checklistCode ?? '—' }} · 任务 {{ detail.confirmation.content.basis.taskCode ?? '—' }}）
+              </p>
+              <p>
+                类别：{{ categoryLabel(detail.confirmation.content.category) }}；
+                风险：严重度 {{ detail.confirmation.content.risk.severity ?? '—' }} × 可能性 {{ detail.confirmation.content.risk.likelihood ?? '—' }} ＝ {{ detail.confirmation.content.risk.riskValue ?? '—' }}
+                （自动 {{ levelLabelOf(detail.confirmation.content.risk.automaticRiskLevel, detail.confirmation.content.risk.matrixSnapshot) }}
+                <template v-if="detail.confirmation.content.risk.adjustedRiskLevel !== null">，人工调整 {{ levelLabelOf(detail.confirmation.content.risk.adjustedRiskLevel, detail.confirmation.content.risk.matrixSnapshot) }}</template>）
+              </p>
+              <p class="muted">
+                责任部门：{{ detail.confirmation.content.responsibility.departmentName ?? '—' }} ·
+                责任人：{{ detail.confirmation.content.responsibility.responsiblePersonName ?? '—' }}
+              </p>
+            </template>
+
+            <!-- 编制侧：受控补充（draft/returned；类别与来源性质不可改——RULE-05、RISK-04） -->
+            <div v-if="canPrepare && detail.confirmation.can.edit" class="subform">
+              <p class="form-title">受控补充事实与责任（内容版本加一；历次内容留事件快照）</p>
+              <el-input v-model="editForm.fact" type="textarea" :rows="2" placeholder="事实（留空＝本次不动）" />
+              <div class="form-row">
+                <el-select v-model="editForm.departmentId" filterable clearable placeholder="责任部门（留空＝不动）" style="width: 200px">
+                  <el-option v-for="u in unitOptions" :key="u.id" :value="u.id" :label="u.label" />
+                </el-select>
+                <el-select v-model="editForm.responsiblePersonId" filterable clearable placeholder="责任人（留空＝不动）" style="width: 180px">
+                  <el-option v-for="p in personOptions" :key="p.id" :value="p.id" :label="p.label" />
+                </el-select>
+                <el-button size="small" type="primary" :loading="confirmationBusy === 'content'" @click="saveContent">保存补充</el-button>
+              </div>
+            </div>
+
+            <!-- 编制侧：风险调整（仅签认前——D3） -->
+            <div v-if="canPrepare && detail.confirmation.can.adjustRisk" class="subform">
+              <p class="form-title">风险调整（仅签认前；类别与来源性质不可改——RULE-05、RISK-04）</p>
+              <div class="form-row">
+                <span class="muted">严重度</span>
+                <el-input-number v-model="riskForm.severity" :min="1" :max="5" size="small" style="width: 110px" placeholder="不动" />
+                <span class="muted">可能性</span>
+                <el-input-number v-model="riskForm.likelihood" :min="1" :max="5" size="small" style="width: 110px" placeholder="不动" />
+                <span class="muted">人工调整等级</span>
+                <el-select v-model="riskForm.adjusted" size="small" style="width: 150px" placeholder="不动">
+                  <el-option label="不动" value="" />
+                  <el-option label="清除人工调整" :value="0" />
+                  <el-option v-for="n in [1, 2, 3, 4]" :key="n" :label="['一级', '二级', '三级', '四级'][n - 1]" :value="n" />
+                </el-select>
+              </div>
+              <div class="form-row">
+                <el-input v-model="riskForm.adjustmentReason" size="small" style="width: 320px" placeholder="人工调整理由（设人工调整等级时必填）" />
+                <el-button size="small" type="primary" :loading="confirmationBusy === 'risk'" @click="saveRiskAdjustment">保存风险调整</el-button>
+              </div>
+              <p class="muted">改严重度/可能性会按当时矩阵重算乘积与自动等级并更新矩阵快照（旧值留事件快照）；设人工调整等级须同写理由/人员/时间。</p>
+            </div>
+
+            <!-- 附件（义务⑦⑩：编制与重提时可上传；下载需 evidence.download） -->
+            <div class="subform">
+              <p class="form-title">依据附件（file_link（文件关联）绑定内容版本）</p>
+              <el-table v-if="detail.confirmation.attachments.length" :data="detail.confirmation.attachments" border size="small">
+                <el-table-column label="文件名" min-width="160" show-overflow-tooltip>
+                  <template #default="{ row }">{{ (row as ConfirmationView['attachments'][number]).fileName }}</template>
+                </el-table-column>
+                <el-table-column label="类型" width="120">
+                  <template #default="{ row }">{{ (row as ConfirmationView['attachments'][number]).mediaTypeLabel }}</template>
+                </el-table-column>
+                <el-table-column label="版本" width="60">
+                  <template #default="{ row }">v{{ (row as ConfirmationView['attachments'][number]).contentRevision }}</template>
+                </el-table-column>
+                <el-table-column label="操作" width="130">
+                  <template #default="{ row }">
+                    <template v-if="canDownload">
+                      <el-button link type="primary" size="small" @click="previewAttachment((row as ConfirmationView['attachments'][number]).fileId)">预览</el-button>
+                      <a class="link" :href="attachmentUrl((row as ConfirmationView['attachments'][number]).fileId, 'attachment')" download>下载</a>
+                    </template>
+                    <span v-else class="muted">需下载权限</span>
+                  </template>
+                </el-table-column>
+              </el-table>
+              <p v-else class="muted">还没有依据附件。</p>
+              <div v-if="canPrepare && detail.confirmation.can.edit" class="form-row">
+                <input ref="attachmentInput" type="file" class="file-input" @change="onAttachmentFile">
+                <el-button size="small" type="primary" :loading="attachmentUploading" @click="attachmentInput?.click()">上传附件</el-button>
+                <span class="muted">图片与文档，单文件不超过 20MB（兆字节）；下载与预览记操作日志。</span>
+              </div>
+            </div>
+
+            <!-- 动作区（按权限码与状态显隐；签认的同树校验（D2）在服务端） -->
+            <div class="actions subform">
+              <el-button v-if="canPrepare && detail.confirmation.can.edit" size="small" type="primary"
+                :loading="confirmationBusy === 'submit'" @click="submitForCheck">提交核对</el-button>
+              <el-button v-if="canPrepare && detail.confirmation.can.syncSource" size="small"
+                :loading="confirmationBusy === 'sync'" @click="syncSource">同步来源</el-button>
+              <el-button v-if="canCheckSign && detail.confirmation.can.check" size="small" type="success"
+                :loading="confirmationBusy === 'check'" @click="checkPass">核对通过</el-button>
+              <el-button v-if="canCheckSign && detail.confirmation.can.check" size="small" type="danger"
+                :loading="confirmationBusy === 'check'" @click="checkReturn">核对退回</el-button>
+              <el-button v-if="canCheckSign && detail.confirmation.can.sign" size="small" type="warning"
+                :loading="confirmationBusy === 'sign'" @click="signEffective">签认生效</el-button>
+              <p v-if="detail.confirmation.status === 'checking' && !canCheckSign" class="muted">等待责任单位接口人核对（须持签认权限且与责任单位同树）。</p>
+              <p v-if="detail.confirmation.status === 'signing' && !canCheckSign" class="muted">等待责任单位领导签认（须持签认权限且与责任单位同树）。</p>
+            </div>
+
+            <!-- 签认事实（生效后展示：签认人、时间与所签内容版本——CONFIRM-03） -->
+            <div v-if="detail.confirmation.status === 'effective'" class="subform">
+              <p>
+                签认人：{{ detail.confirmation.signedBy?.name ?? detail.confirmation.signedBy?.id ?? '—' }} ·
+                签认时间：{{ detail.confirmation.signedAt ?? '—' }} · 生效时间：{{ detail.confirmation.effectiveAt ?? '—' }}
+              </p>
+              <p class="muted">
+                签认绑定内容版本 v{{ ((detail.confirmation.signerSnapshot as { signedContentRevision?: number } | null)?.signedContentRevision ?? detail.confirmation.contentRevision) }}；
+                生效后确认单内容与问题的事实/风险冻结（源问题后续变化走台账差异标记）。
+              </p>
+            </div>
+
+            <!-- 版本历史与办理轨迹（业务事件） -->
+            <div class="subform">
+              <p class="form-title">内容版本与办理轨迹（业务事件）</p>
+              <el-timeline v-if="detail.confirmation.events.length">
+                <el-timeline-item v-for="e in detail.confirmation.events" :key="e.id" :timestamp="e.occurredAt"
+                  :type="e.state === 'pending' ? 'primary' : e.state === 'cancelled' ? 'info' : undefined">
+                  <b>{{ confirmationActionLabel(e.action) }}</b><template v-if="e.contentRevision !== null"> · v{{ e.contentRevision }}</template> · {{ e.actorName || '—' }}
+                  <el-tag v-if="e.state !== 'completed'" size="small" :type="e.state === 'pending' ? 'warning' : 'info'">{{ stateLabel(e.state) }}</el-tag>
+                  <span v-if="e.comment" class="muted">（{{ e.comment }}）</span>
+                </el-timeline-item>
+              </el-timeline>
+              <p v-else class="muted">还没有业务事件。</p>
+            </div>
+          </template>
+          <template v-else-if="canPrepare && detail.ledgerStatus === 'registered' && detail.status === 'awaiting_confirmation'">
+            <el-button type="primary" size="small" :loading="confirmationBusy === 'prepare'" @click="prepareConfirmation">编制确认单</el-button>
+            <span class="muted">一问题一份（domain-001 第 3 条）；初始内容由服务端从问题现值组装，CF（现场问题确认单）编号创建时分配。</span>
+          </template>
+          <p v-else class="muted">
+            还没有确认单<template v-if="detail.status !== 'awaiting_confirmation'">（问题已离开待确认阶段）</template>。
+          </p>
+        </div>
+
+        <div class="block">
+          <h4>根因 / 措施 / 验证（占位）</h4>
           <el-space wrap>
-            <el-tag type="info">确认单：随工单 02 点亮</el-tag>
             <el-tag type="info">根因与处置：随工单 04 点亮</el-tag>
             <el-tag type="info">措施执行：随工单 05 点亮</el-tag>
             <el-tag type="info">整改验证：随工单 06 点亮</el-tag>
@@ -361,4 +764,9 @@ async function withdraw(row: IssueLedgerRow) {
 .fact-text { white-space: pre-wrap; }
 .link { color: var(--el-color-primary); text-decoration: none; }
 .actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.subform { margin-top: 8px; padding: 8px; border: 1px solid #e4e7ed; border-radius: 4px; }
+.subform p { margin: 0 0 6px; font-size: 13px; line-height: 1.7; }
+.form-title { font-weight: 600; }
+.form-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+.file-input { display: none; }
 </style>

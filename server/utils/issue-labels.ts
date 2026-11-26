@@ -28,6 +28,22 @@ export const ISSUE_CATEGORY_LABELS: Record<string, string> = {
   observation: '观察项',
 }
 
+/** 现场问题确认单状态（problem_confirmation.status 词表，M3（里程碑 3，整改闭环）工单 02——
+ *  CONFIRM-02 的流程：编制 → 提交核对 → 接口人核对（通过/退回）→ 单位领导签认生效）的中文标签：
+ *  确认单服务视图与台账详情「确认单」区块共用 */
+export const CONFIRMATION_STATUS_LABELS: Record<string, string> = {
+  draft: '编制中',
+  checking: '待核对',
+  signing: '待签认',
+  returned: '已退回',
+  effective: '已生效',
+}
+
+/** 现场问题确认单状态的中文标签（词表外的编码照原样显示，不猜） */
+export function confirmationStatusLabel(status: string): string {
+  return CONFIRMATION_STATUS_LABELS[status] ?? status
+}
+
 /** 问题办理状态的中文标签（词表外的编码照原样显示，不猜） */
 export function issueStatusLabel(status: string): string {
   return ISSUE_STATUS_LABELS[status] ?? status
