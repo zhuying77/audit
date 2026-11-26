@@ -7,17 +7,15 @@ import { useDb } from '../../../../db'
 import { exportOfflinePackage } from '../../../../utils/offline-service'
 import { executionResult, requireExecutionActor, requireExecutionId } from '../../../../utils/execution-http'
 import { recordOperation } from '../../../../utils/operation-log-service'
-import { requirePermission } from '../../../../utils/permission-service'
 
 export default defineEventHandler((event) => executionResult(() => {
   const id = requireExecutionId(event)
-  const user = requirePermission(event, 'offline.transfer')
-  const actor = requireExecutionActor(event)
+  const actor = requireExecutionActor(event, 'offline.transfer')
   const outcome = exportOfflinePackage(useDb(), actor, id, new Date().toISOString())
   // 发送文件之前记导出日志（照批次原件下载的写法）：能走到这里说明权限与成员校验都过了
   recordOperation(useDb(), {
-    actorId: user.id,
-    actor: { account: user.account, displayName: user.displayName },
+    actorId: actor.id,
+    actor: { account: actor.account, displayName: actor.displayName },
     action: 'offline.export',
     objectType: 'offline_transfer',
     objectId: outcome.transferId,

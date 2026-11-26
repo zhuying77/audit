@@ -31,7 +31,7 @@ const STATUS_TAG: Record<string, 'primary' | 'warning' | 'danger' | 'success' | 
   returned: 'danger',
   approved: 'success',
 }
-const statusText = (row: ExecutionQueueRow) => (row.status === 'returned' ? '退回补充' : row.statusLabel)
+const statusText = (row: ExecutionQueueRow) => row.statusLabel
 
 function open(row: ExecutionQueueRow) {
   navigateTo(`/execution/assessment?id=${row.executionId}`)

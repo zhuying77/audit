@@ -402,7 +402,7 @@ async function loadOrgOptions() {
   if (orgOptions.value.length) return
   try {
     const res = await $fetch<{ items: OrgNode[] }>('/api/roster/organizations')
-    // 扁平化共用 app/utils/org-tree.ts（R15 判断题，里程碑末专项清理——原先与跟踪页各有一份）；在用过滤保留在本页
+    // 扁平化共用 app/utils/org-tree.ts（R15（第 15 轮） 判断题，里程碑末专项清理——原先与跟踪页各有一份）；在用过滤保留在本页
     orgOptions.value = flattenOrgs(res.items)
       .filter((n) => n.status === 'active')
       .map((n) => ({ id: n.id, code: n.code, name: n.name }))
@@ -775,7 +775,7 @@ const attachSummary = (entry: PlanEntryView) => {
         发布：<template v-if="detail.publishedAt">{{ formatChinaTime(detail.publishedAt) }}（整批快照已冻结）</template><template v-else>未发布</template>
       </p>
 
-      <!-- 引用有新版本提示条（只有草稿批次提示与更新——服务端 refreshReferences 只认草稿，R10 收紧对齐） -->
+      <!-- 引用有新版本提示条（只有草稿批次提示与更新——服务端 refreshReferences 只认草稿，R10（第 10 轮） 收紧对齐） -->
       <el-alert v-if="detail !== null && detail.status === 'draft' && canWrite && staleRows.length" type="warning" :closable="false" class="stale-banner">
         <template #title>
           有 {{ staleRows.length }} 张引用的检查单发布了更新的生效版本（编制中提示，ITEM-16）：

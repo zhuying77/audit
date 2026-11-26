@@ -9,7 +9,7 @@
 // 的具体校验都在服务层（分工/负责人/组长），接口层不做权限码判定。
 import { getRouterParam, type H3Event } from 'h3'
 import { badRequest, domainResult } from './http-errors'
-import { requireLogin } from './permission-service'
+import { type PermissionCode, requireLogin, requirePermission } from './permission-service'
 import { ExecutionDenied, ExecutionNotFound, ExecutionRejected } from './execution-service'
 import type { PlanActor } from './plan-service'
 
@@ -28,9 +28,11 @@ export function requireItemKey(event: H3Event): string {
   return key
 }
 
-/** 受控执行接口的闸：确认已登录（未登录 401），返回服务层操作人（分工与任务角色的校验在服务层做） */
-export function requireExecutionActor(event: H3Event): PlanActor {
-  const user = requireLogin(event)
+/** 受控执行接口的闸：确认已登录（未登录 401），返回服务层操作人（分工与任务角色的校验在服务层做）。
+ *  可选传权限码（工单 08 的离线三接口用——offline.transfer 是执行侧唯一在接口层做权限码判定的例外组：
+ *  离线是跨页面入口的独立作业面，接口层先行判码可在进入服务层前拦掉无权调用；R21（第 21 轮）兜底合一，消双重 requireLogin） */
+export function requireExecutionActor(event: H3Event, permission?: PermissionCode): PlanActor {
+  const user = permission ? requirePermission(event, permission) : requireLogin(event)
   return { id: user.id, account: user.account, displayName: user.displayName }
 }
 

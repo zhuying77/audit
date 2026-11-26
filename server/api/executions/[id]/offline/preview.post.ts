@@ -7,12 +7,10 @@ import { readBody } from 'h3'
 import { useDb } from '../../../../db'
 import { previewOfflineReturn, type OfflineReturnPayload } from '../../../../utils/offline-service'
 import { executionResult, requireExecutionActor, requireExecutionId } from '../../../../utils/execution-http'
-import { requirePermission } from '../../../../utils/permission-service'
 
 export default defineEventHandler(async (event) => {
   const id = requireExecutionId(event)
-  requirePermission(event, 'offline.transfer')
-  const actor = requireExecutionActor(event)
+  const actor = requireExecutionActor(event, 'offline.transfer')
   const body = await readBody(event) as OfflineReturnPayload
   return executionResult(() => previewOfflineReturn(useDb(), actor, id, body))
 })

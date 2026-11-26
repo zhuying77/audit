@@ -77,7 +77,7 @@ export function addMonths(date: string, months: number): string {
   const total = ((y as number) * 12 + ((m as number) - 1)) + months
   const ny = Math.floor(total / 12)
   const nm = (total % 12) + 1
-  // 目标月的天数：用下月第 0 日（即本月最后一天）的 UTC 表示取
+  // 目标月的天数：用下月第 0 日（即本月最后一天）的 UTC（协调世界时）表示取
   const lastDay = new Date(Date.UTC(ny, nm, 0)).getUTCDate()
   const nd = Math.min(d as number, lastDay)
   return `${String(ny).padStart(4, '0')}-${String(nm).padStart(2, '0')}-${String(nd).padStart(2, '0')}`

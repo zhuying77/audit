@@ -20,9 +20,13 @@ const ACTION_OPTIONS: { value: string; label: string }[] = [
   { value: 'archive.download', label: '批次原件下载' },
   { value: 'permission.denied', label: '权限拒绝' },
   { value: 'template.export', label: '模板导出' },
+  { value: 'evidence.download', label: '证据附件下载（含预览）' }, // M2（里程碑 2，计划与执行）工单 06 接入——R21（第 21 轮）兜底补同步
+  { value: 'offline.export', label: '离线导出' }, // M2 工单 08 接入
+  { value: 'offline.return', label: '离线回传' }, // M2 工单 08 接入
 ]
-/** 对象类型的中文名（规格「数据约定」：操作日志的对象类型是批次与模板两种；别的值照原样显示） */
-const OBJECT_TYPE_NAMES: Record<string, string> = { import_batch: '批次', checklist_template: '模板' }
+/** 对象类型的中文名（页面不导入服务端代码的独立抄录副本；别的值照原样显示）。
+ *  M2（里程碑 2，计划与执行）起对象类型扩为四类：新增 assessment（评估证据）与 offline_transfer（离线记录）——R21（第 21 轮）兜底补同步 */
+const OBJECT_TYPE_NAMES: Record<string, string> = { import_batch: '批次', checklist_template: '模板', assessment: '评估', offline_transfer: '离线记录' }
 const RESULT_TAGS: Record<OperationLogRow['result'], { type: 'success' | 'danger'; label: string }> = {
   success: { type: 'success', label: '成功' },
   failure: { type: 'danger', label: '失败' },

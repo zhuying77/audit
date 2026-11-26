@@ -9,19 +9,17 @@ import { useDb } from '../../../../db'
 import { applyOfflineReturn, type OfflineReturnPayload } from '../../../../utils/offline-service'
 import { executionResult, requireExecutionActor, requireExecutionId } from '../../../../utils/execution-http'
 import { recordOperation } from '../../../../utils/operation-log-service'
-import { requirePermission } from '../../../../utils/permission-service'
 
 export default defineEventHandler(async (event) => {
   const id = requireExecutionId(event)
-  const user = requirePermission(event, 'offline.transfer')
-  const actor = requireExecutionActor(event)
+  const actor = requireExecutionActor(event, 'offline.transfer')
   const body = await readBody(event) as OfflineReturnPayload
   // 哈希的输入＝请求体的规范化序列化：同一文件的两次上传得到同一对象、同一序列化、同一哈希（重复导入据此识别）
   const result = executionResult(() =>
     applyOfflineReturn(useDb(), actor, id, body, JSON.stringify(body), new Date().toISOString()))
   recordOperation(useDb(), {
-    actorId: user.id,
-    actor: { account: user.account, displayName: user.displayName },
+    actorId: actor.id,
+    actor: { account: actor.account, displayName: actor.displayName },
     action: 'offline.return',
     objectType: 'offline_transfer',
     objectId: result.transferId,

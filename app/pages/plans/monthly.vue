@@ -11,7 +11,7 @@ import type {
 } from '~~/server/utils/task-dispatch-service'
 import type { UserProfile } from '~~/server/utils/user-service'
 import { DISCIPLINE_NAMES } from '~~/server/utils/disciplines'
-// 状态的中文词表从服务端单一来源导入（R11 判断题，里程碑末专项清理——原先页面自抄一份、口径易走样）；
+// 状态的中文词表从服务端单一来源导入（R11（第 11 轮） 判断题，里程碑末专项清理——原先页面自抄一份、口径易走样）；
 // 该模块零依赖，页面打包无服务端代码（同 disciplines 的口径）
 import { executionStatusLabel, taskStatusLabel } from '~~/server/utils/execution-labels'
 import { useAuthStore } from '~/stores/auth'
@@ -36,7 +36,6 @@ const EXECUTION_STATUS_TYPE: Record<string, 'success' | 'info' | 'warning' | 'da
 const taskTag = (status: string) => TASK_STATUS_TYPE[status] ?? 'info'
 const taskLabel = (status: string) => taskStatusLabel(status)
 const executionTag = (status: string) => EXECUTION_STATUS_TYPE[status] ?? 'info'
-const executionLabel = (status: string) => executionStatusLabel(status)
 /** 任务事件动作的中文标签 */
 const EVENT_ACTION_LABELS: Record<string, string> = {
   created: '创建任务',
@@ -517,7 +516,7 @@ const selectedDispatchable = computed(() => selectedRowIds.value.filter((id) =>
           <el-table-column label="实例状态" width="90">
             <template #default="{ row }">
               <el-tag v-if="(row as TaskPlanRowView).executionStatus" size="small" :type="executionTag((row as TaskPlanRowView).executionStatus ?? '')">
-                {{ executionLabel((row as TaskPlanRowView).executionStatus ?? '') }}
+                {{ executionStatusLabel((row as TaskPlanRowView).executionStatus ?? '') }}
               </el-tag>
               <span v-else class="muted">未下发</span>
             </template>

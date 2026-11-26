@@ -12,6 +12,7 @@
 // 工单 08 激活：头部「导出离线文件」（JSON（JavaScript 对象表示法）附件下载）与「回传离线文件」向导
 // （选文件 → 预览清单 → 确认应用；需 offline.transfer 权限且实例可编辑——无权限/只读时不显示入口）。
 import type { AssessmentItemView, ExecutionDetailView, MaturityRecord } from '~~/server/utils/execution-service'
+import { natureLabel } from '~/utils/standard-labels'
 import type { EvidenceView } from '~~/server/utils/evidence-service'
 import type { ChecklistVersionItemRow, ChecklistVersionItemsResult, ChecklistVersionSummary } from '~~/server/utils/checklist-query-service'
 import type { OrgNode, UserProfile } from '~~/server/utils/user-service'
@@ -41,7 +42,7 @@ const CONCLUSION_OPTIONS_INTERNAL = [
   { value: 'not_applicable', label: '不适用' },
 ]
 const MATURITY_TIERS = ['Established', 'Mature', 'Leading']
-const NATURE_LABELS: Record<string, string> = { S: '强制标准', RP: '建议措施' }
+// 条款性质标签复用 standard-labels 先例（R21（第 21 轮）兜底收拢——原先自抄的第五份词表与条款库页叫法不一致）
 
 const detail = ref<ExecutionDetailView | null>(null)
 const loading = ref(true)
@@ -386,9 +387,9 @@ function downloadEvidence(row: EvidenceView) {
 }
 /** 大小的可读显示（字节 → KB（千字节）/MB（兆字节）） */
 function sizeText(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+  if (bytes < 1024) return `${bytes} B（字节）`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB（千字节）`
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB（兆字节）`
 }
 
 // ---------- 追加临时检查项（EXEC-18） ----------
@@ -514,7 +515,7 @@ const statusTag = computed(() => {
   }
   return map[detail.value?.status ?? ''] ?? 'info'
 })
-const statusText = computed(() => (detail.value?.status === 'returned' ? '退回补充' : detail.value?.statusLabel ?? ''))
+const statusText = computed(() => detail.value?.statusLabel ?? '')
 const assessedCount = computed(() => (detail.value?.items ?? []).filter((i) => i.conclusion !== null).length)
 </script>
 
@@ -582,7 +583,7 @@ const assessedCount = computed(() => (detail.value?.items ?? []).filter((i) => i
             <h3>{{ selected.displayNo }}
               <el-tag v-if="selected.sourceType === 'temporary'" size="small" type="primary">临时项</el-tag>
               <el-tag v-else-if="selected.sourceType === 'standard'" size="small" :type="selected.source.nature === 'S' ? 'danger' : 'info'">
-                {{ NATURE_LABELS[selected.source.nature ?? ''] ?? selected.source.nature ?? '' }}
+                {{ natureLabel(selected.source.nature ?? null) }}
               </el-tag>
               <el-tag v-else size="small" type="info">内部项</el-tag>
             </h3>

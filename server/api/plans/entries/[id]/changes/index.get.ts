@@ -8,8 +8,9 @@ import { requireLogin } from '../../../../../utils/permission-service'
 import { requirePlanId } from '../../../../../utils/plan-http'
 
 export default defineEventHandler((event) => {
-  const id = requirePlanId(event, '条目')
+  // 闸序与其余计划读接口统一：先登录后取 id（R21（第 21 轮）兜底——此前 id 在前，未登录＋非法 id 会得 400 而非 401）
   requireLogin(event)
+  const id = requirePlanId(event, '条目')
   const db = useDb()
   return domainResult(() => ({
     changes: listChanges(db, id),
