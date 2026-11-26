@@ -19,13 +19,13 @@
 //   办理时间线与根因区块共用同一份）；提交记 pending 待办，assignedTo＝按流程快照权限码＋同问题责任单位
 //   树筛出的第一个在用用户（票面口径——沿用确认单先例）；退回给提交人留 pending 待办，重提/办结时置完成。
 // 报错走共用映射口径：被拒绝 400（RootCauseRejected）、找不到 404（RootCauseNotFound）；原因放消息。
-import { and, asc, eq, like } from 'drizzle-orm'
+import { and, asc, eq, inArray } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import { appUser, businessEvent, issue, rootCause } from '../db/schema'
 import {
   observationDispositionStatusLabel, rootApprovalStatusLabel, rootCauseMethodLabel,
 } from './issue-labels'
-import { loadActiveWorkflowSetting, type WorkflowNodesSnapshot } from './setting-service'
+import { loadActiveRectifyWorkflow, type WorkflowNodesSnapshot } from './setting-service'
 import { usersWithPermission, type PlanActor } from './plan-service'
 import { orgOfUser, sameTree } from './confirmation-service'
 
@@ -96,22 +96,6 @@ function parseAnalysis(json: string): RootAnalysisContent | null {
 /** 根因审批流程快照（记在业务事件里——issue 无快照列，「字段撑不住」清单第 9 条）；
  *  各流程配置的快照结构同构，类型收在 setting-service 的 WorkflowNodesSnapshot，这里是它的别名 */
 export type RootCauseWorkflowSnapshot = WorkflowNodesSnapshot
-
-/** 读当前生效的根因审批流程配置 rectify_workflow（与延期审批共用同一配置）：没有生效配置或缺少带权限的
- *  approve（审批）节点时给可读原因；装载走 setting-service 的共用件 */
-export function loadActiveRectifyWorkflow(db: Dbx): { snapshot: RootCauseWorkflowSnapshot; permission: string } | { reason: string } {
-  const loaded = loadActiveWorkflowSetting(db, {
-    code: 'rectify_workflow',
-    name: '根因与延期审批流程配置',
-    purpose: '提交根因审批',
-    expectedNodes: [{ code: 'approve', label: 'approve（审批）' }],
-  })
-  if ('reason' in loaded) return { reason: loaded.reason }
-  return {
-    snapshot: loaded.snapshot,
-    permission: loaded.snapshot.nodes.find((n) => n?.code === 'approve')?.permission ?? 'rectify.approve',
-  }
-}
 
 // ---------- 业务事件（对象类型 issue、动作前缀 root_——台账时间线与根因区块共用） ----------
 
@@ -282,14 +266,15 @@ export function saveAnalysis(db: Dbx, actor: PlanActor, issueId: number, input: 
 // ---------- 提交审批（转 submitted＋流程快照事件＋pending 待办） ----------
 
 /**
- * 提交根因审批（工单 04 验收「整体审批」条；权限 rectify.execute 在接口层判）：
+ * 提交根因审批（工单 04 验收「整体审批」条；权限 rectify.execute 在接口层判；导出缀名照
+ * submitConfirmation 先例——Nitro（服务端框架）自动导入撞 submission-service 的同名 submit，R12 判断题④）：
  * draft/returned 可提交（退回补充后重提沿用同一份内容）；提交前须已保存分析方法/过程/分析人员且至少
  * 有一条根因条目（空内容不给送审）。同一事务：root_approval_status 转 submitted、写 root_submitted_by/at，
  * rectify_workflow 流程快照（配置标识、修订号、节点）记在 pending 业务事件上（issue 无快照列——
  * 「字段撑不住」清单第 9 条）；assignedTo＝按流程权限码＋同问题责任单位树筛出的第一个在用用户
  * （票面口径——沿用确认单先例）。退回产生的填报侧待办随重提办结。
  */
-export function submit(db: Dbx, actor: PlanActor, issueId: number, now: string): RootCauseView {
+export function submitRootCause(db: Dbx, actor: PlanActor, issueId: number, now: string): RootCauseView {
   const row = loadIssueOrThrow(db, issueId)
   assertEditable(row)
   const analysis = parseAnalysis(row.rootAnalysisJson)
@@ -298,7 +283,7 @@ export function submit(db: Dbx, actor: PlanActor, issueId: number, now: string):
   const causes = db.select({ id: rootCause.id }).from(rootCause).where(eq(rootCause.issueId, row.id)).all()
   if (causes.length === 0) reject('至少要有一条根因条目才能提交审批（一个问题多条根因——domain-001 第 4 条）')
 
-  const workflow = loadActiveRectifyWorkflow(db)
+  const workflow = loadActiveRectifyWorkflow(db, '提交根因审批')
   if ('reason' in workflow) reject(workflow.reason)
 
   return db.transaction((tx) => {
@@ -362,12 +347,13 @@ function loadSubmittedIssueOrThrow(db: Dbx, issueId: number): typeof issue.$infe
 }
 
 /**
- * 通过根因审批（工单 04 验收「整体审批」「批准后锁定」条；权限 rectify.approve 在接口层判——D1 单位领导）：
+ * 通过根因审批（工单 04 验收「整体审批」「批准后锁定」条；权限 rectify.approve 在接口层判——D1 单位领导；
+ * 导出缀名 approveRootCause 照 submitConfirmation 先例——与 extension-service 的泛名 approve 消同名告警）：
  * 仅 submitted 可办。同一事务：root_approval_status 转 approved、写 root_approved_by/at；issue.status 转
  * action_planning（办理状态映射——观察项处置也在此阶段）；提交待办置完成；意见可空（记事件）。
  * 批准后 root_analysis_json 与 root_cause 条目锁定（saveAnalysis 的 assertEditable 拦截——服务层校验）。
  */
-export function approve(db: Dbx, actor: PlanActor, issueId: number, input: RootApprovalDecisionInput, now: string): RootCauseView {
+export function approveRootCause(db: Dbx, actor: PlanActor, issueId: number, input: RootApprovalDecisionInput, now: string): RootCauseView {
   const row = loadSubmittedIssueOrThrow(db, issueId)
   const comment = typeof input.comment === 'string' ? input.comment.trim() : ''
 
@@ -412,12 +398,13 @@ export function approve(db: Dbx, actor: PlanActor, issueId: number, input: RootA
 }
 
 /**
- * 退回根因（工单 04 验收「整体审批」条；权限 rectify.approve 在接口层判）：仅 submitted 可办；
+ * 退回根因（工单 04 验收「整体审批」条；权限 rectify.approve 在接口层判；导出缀名 returnRootCause 与
+ * 提交/通过两件一致——泛名 return 消自动导入歧义，不再沿用「Analysis」后缀）：仅 submitted 可办；
  * 意见必填入 root_approval_comment（退回意见落列——表有这一列，历次意见同时留业务事件）；
- * root_approval_status 转 returned，issue 停在 root_analysis（退回可补充后重提——重提沿用 submit）；
+ * root_approval_status 转 returned，issue 停在 root_analysis（退回可补充后重提——重提沿用 submitRootCause）；
  * 提交待办置完成、给提交人留 pending 待办（沿确认单核对退回先例）。
  */
-export function returnAnalysis(db: Dbx, actor: PlanActor, issueId: number, input: RootApprovalDecisionInput, now: string): RootCauseView {
+export function returnRootCause(db: Dbx, actor: PlanActor, issueId: number, input: RootApprovalDecisionInput, now: string): RootCauseView {
   const row = loadSubmittedIssueOrThrow(db, issueId)
   const comment = typeof input.comment === 'string' ? input.comment.trim() : ''
   if (!comment) reject('退回必须填写审批意见（意见落 root_approval_comment 列并留业务事件）')
@@ -524,6 +511,11 @@ function personBriefOf(db: Dbx, id: number | null): { id: number; name: string |
   return { id, name: row?.name ?? null }
 }
 
+/** 根因视图时间线的动作清单（显式清单取数——不用 like 'root_%' 通配：LIKE（模糊查询）里 `_` 是单字符
+ *  通配符，词表外前缀相近的动作会被误伤（R04（第 4 轮）同款教训）；新增根因侧动作时在此与 issue-labels
+ *  的 ROOT_CAUSE_ACTION_LABELS 各补一条） */
+const ROOT_CAUSE_EVENT_ACTIONS = ['root_analysis_saved', 'root_submitted', 'root_approved', 'root_returned'] as const
+
 /** 组装根因视图（GET /api/issues/[id]/root-analysis 的数据源；台账详情根因区块摘要也从这里取） */
 export function getRootCauseView(db: Dbx, issueId: number): RootCauseView {
   if (!Number.isInteger(issueId) || issueId <= 0) reject('问题标识必须是正整数')
@@ -531,7 +523,11 @@ export function getRootCauseView(db: Dbx, issueId: number): RootCauseView {
   if (!row) throw new RootCauseNotFound(`问题 ${issueId} 不存在`)
   const causes = db.select().from(rootCause).where(eq(rootCause.issueId, row.id)).orderBy(asc(rootCause.sortOrder), asc(rootCause.id)).all()
   const events = db.select().from(businessEvent)
-    .where(and(eq(businessEvent.objectType, 'issue'), eq(businessEvent.objectId, row.id), like(businessEvent.action, 'root_%')))
+    .where(and(
+      eq(businessEvent.objectType, 'issue'),
+      eq(businessEvent.objectId, row.id),
+      inArray(businessEvent.action, [...ROOT_CAUSE_EVENT_ACTIONS]),
+    ))
     .orderBy(asc(businessEvent.id)).all()
     .map((event) => {
       let actorName = ''

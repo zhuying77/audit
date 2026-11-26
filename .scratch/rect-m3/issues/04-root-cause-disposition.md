@@ -91,7 +91,22 @@ Status: ready-for-agent
 
 1. 本代理未提交任何 commit；工作树含前任＋续做全部改动（git status 见上文清单），提交与评审送审（R12 起，高风险两轮）由窗口做。
 2. `npm run typecheck` 退出码 0（本机复跑两次）；`npm run test` 31 个文件 696 项全过（基线 30 文件 669 项，＋1 文件＋27 项，只增不减）；真实开发库 data/audit.db（mtime 2026-11-26 22:54 未变）与 data/uploads（1 项未变）前后未触碰；冒烟/探针产物（data/test-m3-smoke.* 与 uploads、/tmp 探针文件）已清理，服务按 PID（进程标识符）终止。
-3. Nitro 自动导入对 submit/approve 同名导出有两条 WARN（root-cause-service vs submission-service/extension-service）——所有调用点均显式导入、无运行时影响；要不要消告警（如别名导出）留评审裁。
+3. Nitro 自动导入对 submit/approve 同名导出有两条 WARN（警告）（root-cause-service vs submission-service/extension-service）——所有调用点均显式导入、无运行时影响；要不要消告警（如别名导出）留评审裁。
 4. 页面走查只做到无头浏览器断言（区块渲染、状态与只读锁定），视觉细节（间距/折叠/滚动）留人工抽查批次。
 5. 前任未留下的取舍由本代理按「票面＋任务书」从紧补齐（见上六条）；若用户对 voluntary_action 理由必填或快照超集有异议，改动面各为一处校验/一个快照键。
 
+
+### 2026-11-27（续做实施子代理）R12 处置——六项必改全部落实（未提交——提交由窗口做）
+
+R12 结论「有条件通过」（报告 `reviews/R12-review.md`）；必改 2（缩写两处）窗口已直改，其余六项本代理处置如下（全部为小改，逐项对应 R12 结论编号）：
+
+1. **必改 1（规范轴硬违规①——唯一行为性必改）**：`app/pages/issues/rectify.vue` 填报表单 `v-if="rootCause.can.edit"` 改 `rootCause.can.edit && canExecute`——can（动作口径）与权限码双闸，无 rectify.execute（整改办理权限）者落只读分支（照同页延期表单 `canExecute && canRequest` 先例）；通过/退回动作（`can.approve && canApprove`）与观察项处置入口（`canDispose`）此前已双闸，未动。
+2. **必改 3（判断题②）**：`loadActiveRectifyWorkflow` 上提 `server/utils/setting-service.ts` 一份共用导出（purpose（用途短语）参数化——根因审批传「提交根因审批」、延期申请传「申请延期」，其余口径两副本原本逐字一致）；`root-cause-service.ts` 与 `extension-service.ts` 各删自己的副本改调共用件（各自的 WorkflowNodesSnapshot 别名类型保留），工单 03 的 R10 收拢注释随迁。
+3. **必改 4（判断题③）**：root_ 动作六条中文收进 `issue-labels.ts`（ROOT_CAUSE_ACTION_LABELS＋rootCauseActionLabel——含 observation_disposed/closed_archived 两条）；整改办理页删本地 ROOT_ACTION_LABELS 改引函数、台账页 ACTION_LABELS 用展开并入六条（台账页自己的 registered/withdrawn/draft_discarded 三条留在本地），两页删副本同引一份。
+4. **必改 5（判断题④）**：根因服务泛名导出改缀名——submit→submitRootCause、approve→approveRootCause、returnAnalysis→returnRootCause（照 confirmation-service 的 submitConfirmation 先例）；调用点同步：三个写接口（submit/approve/return.post.ts，别名导入随之取消）、测试（16 处调用）、冒烟 prep（3 处）； Nitro（服务端框架）同名导出两条 WARN（警告）消失（typecheck 输出零 WARN）。
+5. **必改 6（判断题⑤＋界面文案）**：closure-service 的 snapshotSections 两写字面量提 ARCHIVE_SNAPSHOT_SECTIONS 常量（事件快照与返回值共用）；用户可见文案里的条目号换业务语——整改办理页「重开属后续受控流程——ARCH-04」→「重开属后续受控流程，当前不提供」、「一个问题多条——domain-001 第 4 条」→「一个问题可有多条根因」（条目号移入 HTML 注释），台账详情处置行同款去 ARCH-04；台账页确认单区块的 domain-001（工单 02 已合入、R07—R09 未标）不在本票范围未动。
+6. **必改 7（规格轴存疑②③）**：disposeObservation 事件顺序对调——observation_disposed 先落、closeAndArchiveTx 后执行（时间线因果；no_action 的关闭归档事实由决定本身推出，不依赖归档执行结果；对调后关闭归档快照的事件并集自然包含处置事件，全程快照更完整）；getRootCauseView 的 `like 'root_%'` 改显式动作清单 ROOT_CAUSE_EVENT_ACTIONS＋inArray 取数（不用 LIKE（模糊查询）转义——清单更直白，`_` 通配误伤的口子彻底关掉；注释注明与 ROOT_CAUSE_ACTION_LABELS 同步补）；测试补顺序断言（处置先于关闭归档——钉住对调后的因果顺序）。
+
+**验证数字**：`npm run typecheck` 退出码 0（错误 0＋WARN（警告）0——两条同名导出告警消失）；`npm run test` 31 个文件 696 项全过（与 R12 基线持平，只增不减达成）；`test/root-cause-service.test.ts`＋`test/deadline-extension-service.test.ts` 两文件 53 项先行复跑全过（工单 03 消费 loadActiveRectifyWorkflow 的回归随跑确认）；真实开发库 data/audit.db（mtime 2026-11-26 22:54 未变）与 data/uploads（1 项未变）前后未触碰；tools/smoke-m3-prep.ts 不在 typecheck/test 覆盖范围，另以隔离库双环境变量实跑 `--with-root-cause` 一轮确认改名后可用（5 条问题、观察项 004 草稿/005 已批准形态正确），产物已清。
+
+**拿不准/留给窗口的点**：①事件顺序对调后 closed_archived 快照的 events 并集含 observation_disposed（对调前不含）——判更贴合 ARCH-02（全程快照）口径，若评审认为快照应严格取处置前时点，改回只需把 recordClosureEvent 挪回 closeAndArchiveTx 之后（顺序断言随之反向）；②ROOT_CAUSE_EVENT_ACTIONS 与 ROOT_CAUSE_ACTION_LABELS 的四条 root_ 动作是两处清单（一处在服务取数、一处在页面标签）——保持显式双清单不强行合并（服务端 import 页面词表的 keys 会把 observation_disposed/closed_archived 也带进时间线取数，口径不同），新增动作时两处各补一条已在注释注明；③台账页确认单区块的 domain-001 条目号留档未改（工单 02 范围）——如里程碑末全量清扫时一并处理即可。

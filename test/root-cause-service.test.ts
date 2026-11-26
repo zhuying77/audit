@@ -50,7 +50,7 @@ import {
   uploadConfirmationAttachment,
 } from '../server/utils/confirmation-service'
 import {
-  approve, getRootCauseView, returnAnalysis, saveAnalysis, submit as submitRootCause,
+  approveRootCause, getRootCauseView, returnRootCause, saveAnalysis, submitRootCause,
   RootCauseNotFound, RootCauseRejected,
 } from '../server/utils/root-cause-service'
 import { closeAndArchive, disposeObservation, ClosureRejected } from '../server/utils/closure-service'
@@ -150,7 +150,7 @@ function approveRootCauseOf(issueId: number, now: string) {
     ],
   }, now)
   submitRootCause(db, ACTOR, issueId, now)
-  approve(db, ACTOR, issueId, {}, now)
+  approveRootCause(db, ACTOR, issueId, {}, now)
 }
 
 beforeAll(async () => {
@@ -392,9 +392,9 @@ describe('工单 04：整体审批——提交（流程快照记事件、待办�
   })
 
   it('退回：意见必填、意见落 root_approval_comment、问题停在 root_analysis、给提交人留 pending 待办；退回态审批被拒', () => {
-    expect(() => returnAnalysis(db, ACTOR, findingIssues[1]!.id, {}, NOW)).toThrow(/退回必须填写审批意见/)
+    expect(() => returnRootCause(db, ACTOR, findingIssues[1]!.id, {}, NOW)).toThrow(/退回必须填写审批意见/)
     const before = reloadIssue(findingIssues[1]!.id)
-    const view = returnAnalysis(db, ACTOR, findingIssues[1]!.id, { comment: '  追问深度不够，请补到第三层为什么。 ' }, NOW)
+    const view = returnRootCause(db, ACTOR, findingIssues[1]!.id, { comment: '  追问深度不够，请补到第三层为什么。 ' }, NOW)
     expect(view.rootApprovalStatus).toBe('returned')
     expect(view.approvalComment).toBe('追问深度不够，请补到第三层为什么。')
     const row = reloadIssue(findingIssues[1]!.id)
@@ -409,8 +409,8 @@ describe('工单 04：整体审批——提交（流程快照记事件、待办�
     const submitted = rootEventsOf(findingIssues[1]!.id).filter((e) => e.action === 'root_submitted')
     expect(submitted[0]!.state).toBe('completed') // 提交待办随退回办结
     // 退回态没有待审批内容：通过与再退回都被拒
-    expect(() => approve(db, ACTOR, findingIssues[1]!.id, {}, NOW)).toThrow(/已被退回/)
-    expect(() => returnAnalysis(db, ACTOR, findingIssues[1]!.id, { comment: '再退一次' }, NOW)).toThrow(/已被退回/)
+    expect(() => approveRootCause(db, ACTOR, findingIssues[1]!.id, {}, NOW)).toThrow(/已被退回/)
+    expect(() => returnRootCause(db, ACTOR, findingIssues[1]!.id, { comment: '再退一次' }, NOW)).toThrow(/已被退回/)
   })
 
   it('退回后可补充重提：编辑窗重新打开、重提沿用同一流程、历次提交与意见留业务事件', () => {
@@ -432,7 +432,7 @@ describe('工单 04：整体审批——提交（流程快照记事件、待办�
 
   it('批准：approved＋批准人/时刻、issue.status 转 action_planning（办理状态映射）、提交待办置完成、意见可空', () => {
     const before = reloadIssue(findingIssues[1]!.id)
-    const view = approve(db, ACTOR, findingIssues[1]!.id, {}, NOW)
+    const view = approveRootCause(db, ACTOR, findingIssues[1]!.id, {}, NOW)
     expect(view.rootApprovalStatus).toBe('approved')
     expect(view.approvedBy?.id).toBe(admin.id)
     expect(view.approvedAt).toBe(NOW)
@@ -449,8 +449,8 @@ describe('工单 04：整体审批——提交（流程快照记事件、待办�
   })
 
   it('重复审批被拒：已批准的问题不能再通过或退回', () => {
-    expect(() => approve(db, ACTOR, findingIssues[1]!.id, {}, NOW)).toThrow(/不能重复审批/)
-    expect(() => returnAnalysis(db, ACTOR, findingIssues[1]!.id, { comment: '再退' }, NOW)).toThrow(/不能重复审批/)
+    expect(() => approveRootCause(db, ACTOR, findingIssues[1]!.id, {}, NOW)).toThrow(/不能重复审批/)
+    expect(() => returnRootCause(db, ACTOR, findingIssues[1]!.id, { comment: '再退' }, NOW)).toThrow(/不能重复审批/)
   })
 
   it('找不到与标识不合法：不存在的问题 404 形态、非正整数 400 形态', () => {
@@ -466,7 +466,7 @@ describe('工单 04：整体审批——提交（流程快照记事件、待办�
 describe('工单 04：批准后锁定——分析内容与条目不得增删改（增/改/删各一拒）', () => {
   it('批准 findingIssues[0] 的根因后：新增、修改、删除条目各被拒一次，root_cause 行与 root_analysis_json 逐字节不变', () => {
     submitRootCause(db, ACTOR, findingIssues[0]!.id, NOW) // 分析已在「分析填报」组保存并同步过——直接提交
-    approve(db, ACTOR, findingIssues[0]!.id, { comment: '同意，按此开展措施制定。' }, NOW)
+    approveRootCause(db, ACTOR, findingIssues[0]!.id, { comment: '同意，按此开展措施制定。' }, NOW)
     expect(reloadIssue(findingIssues[0]!.id).status).toBe('action_planning')
     const rowBefore = reloadIssue(findingIssues[0]!.id)
     const causesBefore = rootCauseRowsOf(findingIssues[0]!.id)
@@ -612,6 +612,8 @@ describe('工单 04：no_action 闰年用例（observationIssues[0]，归档时�
     const actions = rootEventsOf(observationIssues[0]!.id).map((e) => e.action)
     expect(actions).toContain('observation_disposed')
     expect(actions).toContain('closed_archived')
+    // 处置事件先于关闭归档事件（时间线因果顺序——R12（第 12 轮）规格轴存疑②对调后在此钉住）
+    expect(actions.indexOf('observation_disposed')).toBeLessThan(actions.indexOf('closed_archived'))
   })
 
   it('全程快照完整性（ARCH-02）：问题、确认单、根因、措施、验证与历次事件区块齐备且内容可对上', () => {

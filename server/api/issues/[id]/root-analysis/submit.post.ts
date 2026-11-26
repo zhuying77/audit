@@ -5,7 +5,7 @@
 // 与问题责任单位同树的第一人。无内容/无条目、阶段不符（未生效）、已提交/已批准各 400（可读原因）；
 // 问题不存在 404。
 import { useDb } from '../../../../db'
-import { RootCauseNotFound, RootCauseRejected, submit as submitRootAnalysis } from '../../../../utils/root-cause-service'
+import { RootCauseNotFound, RootCauseRejected, submitRootCause } from '../../../../utils/root-cause-service'
 import { domainResult } from '../../../../utils/http-errors'
 import { requirePermission } from '../../../../utils/permission-service'
 
@@ -14,7 +14,7 @@ export default defineEventHandler((event) => {
   // 权限闸在取 body 之前（无权者不读请求体；本接口无 body，闸照样先行）
   const user = requirePermission(event, 'rectify.execute')
   const actor = { id: user.id, account: user.account, displayName: user.displayName }
-  return domainResult(() => submitRootAnalysis(useDb(), actor, id, new Date().toISOString()), {
+  return domainResult(() => submitRootCause(useDb(), actor, id, new Date().toISOString()), {
     rejected: RootCauseRejected,
     missing: RootCauseNotFound,
     missingMessage: `问题 ${getRouterParam(event, 'id') ?? id} 不存在`,

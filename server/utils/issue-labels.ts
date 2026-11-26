@@ -114,6 +114,20 @@ export function observationDispositionStatusLabel(disposition: string): string {
   return OBSERVATION_DISPOSITION_LABELS[disposition] ?? disposition
 }
 
+/** 根因侧与关闭归档的业务事件动作中文（M3（里程碑 3，整改闭环）工单 04——root_ 前缀四条＋观察项处置
+ *  与关闭归档两条；R12（第 12 轮）判断题③收拢：整改办理页根因区块事件轨迹与台账页办理时间线原先各抄
+ *  一份，收进这一份单一来源） */
+export const ROOT_CAUSE_ACTION_LABELS: Record<string, string> = {
+  root_analysis_saved: '保存根因分析', root_submitted: '提交根因审批',
+  root_approved: '根因审批通过', root_returned: '根因退回',
+  observation_disposed: '观察项处置', closed_archived: '关闭归档',
+}
+
+/** 根因侧与关闭归档动作的中文标签（词表外的编码照原样显示，不猜） */
+export function rootCauseActionLabel(action: string): string {
+  return ROOT_CAUSE_ACTION_LABELS[action] ?? action
+}
+
 /** 问题办理状态的中文标签（词表外的编码照原样显示，不猜） */
 export function issueStatusLabel(status: string): string {
   return ISSUE_STATUS_LABELS[status] ?? status

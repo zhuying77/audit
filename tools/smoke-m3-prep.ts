@@ -7,7 +7,7 @@
 // 生效事务同刻落期限三列与计算依据快照——工单 03 已接入），供台账页「确认单」区块与状态翻转展示用。
 // 工单 03 起加参数 --with-extension（隐含 --with-confirmation）：对第三条问题再走一次「申请延期→单位领导批准」，
 // 产出带期限与一次已批准延期的问题，供整改办理页的期限区块（对照快照工作日清单核对届满日）与延期历史展示用。
-// 工单 04 起加参数 --with-root-cause（隐含 --with-confirmation）：计划条目追加 ORG 2.2（两个 RP（建议措施）项），
+// 工单 04 起加参数 --with-root-cause（隐含 --with-confirmation）：计划条目追加 ORG（组织）2.2（两个 RP（建议措施）项），
 // 第三条（发现项）走「保存根因分析→提交审批→单位领导批准」（根因已批准的发现项——整改办理页根因区块展示用）；
 // 另产出两条观察项问题（第四、五条）各走完确认单生效与根因批准，供观察项处置探针（voluntary_action 与
 // no_action 两路——处置动作本身留给冒烟探针经接口打）。
@@ -37,7 +37,7 @@ import {
 } from '../server/utils/confirmation-service'
 import { approve, request } from '../server/utils/extension-service'
 import {
-  approve as approveRootCause, saveAnalysis, submit as submitRootCause,
+  approveRootCause, saveAnalysis, submitRootCause,
 } from '../server/utils/root-cause-service'
 
 const WITH_ROOT_CAUSE = process.argv.includes('--with-root-cause')

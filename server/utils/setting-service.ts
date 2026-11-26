@@ -101,3 +101,22 @@ export function loadActiveWorkflowSetting(db: Db, load: WorkflowSettingLoad): { 
     return { reason: `${load.name}（${load.code} 修订 ${setting.revisionNo}）缺少带权限的 ${missing.map((m) => m.label).join('或')}节点，无法${load.purpose}` }
   return { snapshot: { settingId: setting.id, revisionNo: setting.revisionNo, nodes } }
 }
+
+/** 读当前生效的根因与延期审批流程配置 rectify_workflow（根因审批与延期审批共用同一配置——第三处消费
+ *  起从 root-cause-service 与 extension-service 的两份收拢成这一份，R12（第 12 轮）判断题②）：
+ *  没有生效配置或缺少带权限的 approve（审批）节点时给可读原因。purpose（用途短语）由调用侧传入拼报错
+ *  文案（根因审批＝「提交根因审批」、延期申请＝「申请延期」——两处用途不同、其余口径一致）；
+ *  节点权限从快照取（approve 节点的权限核对已在期望节点拦过，末位回退 rectify.approve 只是兜底不猜） */
+export function loadActiveRectifyWorkflow(db: Db, purpose: string): { snapshot: WorkflowNodesSnapshot; permission: string } | { reason: string } {
+  const loaded = loadActiveWorkflowSetting(db, {
+    code: 'rectify_workflow',
+    name: '根因与延期审批流程配置',
+    purpose,
+    expectedNodes: [{ code: 'approve', label: 'approve（审批）' }],
+  })
+  if ('reason' in loaded) return { reason: loaded.reason }
+  return {
+    snapshot: loaded.snapshot,
+    permission: loaded.snapshot.nodes.find((n) => n?.code === 'approve')?.permission ?? 'rectify.approve',
+  }
+}

@@ -5,7 +5,7 @@
 // body：{ comment? }（审批意见可空，记业务事件）。仅 submitted（待审批）可办（其余状态各 400 可读原因）；
 // 问题不存在 404。
 import { useDb } from '../../../../db'
-import { approve, RootCauseNotFound, RootCauseRejected } from '../../../../utils/root-cause-service'
+import { approveRootCause, RootCauseNotFound, RootCauseRejected } from '../../../../utils/root-cause-service'
 import { domainResult } from '../../../../utils/http-errors'
 import { requirePermission } from '../../../../utils/permission-service'
 
@@ -16,7 +16,7 @@ export default defineEventHandler(async (event) => {
   const actor = { id: user.id, account: user.account, displayName: user.displayName }
   const body = await readBody<Record<string, unknown> | null>(event).catch(() => null)
   const input = { comment: body !== null && typeof body === 'object' ? body.comment : undefined }
-  return domainResult(() => approve(useDb(), actor, id, input, new Date().toISOString()), {
+  return domainResult(() => approveRootCause(useDb(), actor, id, input, new Date().toISOString()), {
     rejected: RootCauseRejected,
     missing: RootCauseNotFound,
     missingMessage: `问题 ${getRouterParam(event, 'id') ?? id} 不存在`,

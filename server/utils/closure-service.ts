@@ -121,10 +121,9 @@ export function disposeObservation(db: Dbx, actor: PlanActor, issueId: number, i
     )).run()
     if (updated.changes === 0) reject('问题的处置状态刚被他人改动，请刷新后重试')
 
-    // no_action：同一事务直接关闭归档（可没有措施与验证单——domain-001 第 5 条）
-    let archive: ArchiveOutcome | null = null
-    if (decision === 'no_action') archive = closeAndArchiveTx(d, actor, row.id, now, { kind: 'observation_no_action', reason })
-
+    // 处置事件先落（observation_disposed 先于 closed_archived——时间线因果顺序，R12（第 12 轮）规格轴
+    // 存疑②对调）；no_action 的关闭归档事实（状态与是否归档）由决定本身推出，不依赖归档执行结果
+    const willArchive = decision === 'no_action'
     recordClosureEvent(d, {
       objectId: row.id,
       action: 'observation_disposed',
@@ -137,10 +136,14 @@ export function disposeObservation(db: Dbx, actor: PlanActor, issueId: number, i
         categoryBefore: row.category,
         categoryAfter: decision === 'upgrade' ? 'finding' : row.category,
         numberUnchanged: true,
-        issueStatusAfter: archive !== null ? 'closed' : row.status,
-        archived: archive !== null,
+        issueStatusAfter: willArchive ? 'closed' : row.status,
+        archived: willArchive,
       },
     })
+
+    // no_action：同一事务直接关闭归档（可没有措施与验证单——domain-001 第 5 条）
+    let archive: ArchiveOutcome | null = null
+    if (willArchive) archive = closeAndArchiveTx(d, actor, row.id, now, { kind: 'observation_no_action', reason })
     const [fresh] = d.select().from(issue).where(eq(issue.id, row.id)).limit(1).all()
     return {
       issueId: row.id,
@@ -198,6 +201,13 @@ export interface ArchiveOutcome {
   /** 全程快照落库了哪些区块（ARCH-02 的完整性对照） */
   snapshotSections: string[]
 }
+
+/** 全程快照落库的区块清单（ARCH-02 的完整性对照——事件快照与返回值共用一份，R12（第 12 轮）判断题⑤
+ *  收拢：原先同函数两写字面量数组） */
+const ARCHIVE_SNAPSHOT_SECTIONS = [
+  'issue', 'confirmation', 'rootCauses', 'correctiveActions', 'verification',
+  'verificationRecords', 'extensionRequests', 'events',
+]
 
 /** 关闭归档的归因（记进事件快照——no_action 与工单 06 验证通过两处调用可区分） */
 export interface ArchiveCause {
@@ -320,7 +330,7 @@ export function closeAndArchiveTx(d: Dbx, actor: PlanActor, issueId: number, now
       archivedOn,
       retentionUntil,
       files: fileUpdates,
-      snapshotSections: ['issue', 'confirmation', 'rootCauses', 'correctiveActions', 'verification', 'verificationRecords', 'extensionRequests', 'events'],
+      snapshotSections: ARCHIVE_SNAPSHOT_SECTIONS,
     },
   })
 
@@ -332,6 +342,6 @@ export function closeAndArchiveTx(d: Dbx, actor: PlanActor, issueId: number, now
     archivedOn,
     retentionUntil,
     files: fileUpdates,
-    snapshotSections: ['issue', 'confirmation', 'rootCauses', 'correctiveActions', 'verification', 'verificationRecords', 'extensionRequests', 'events'],
+    snapshotSections: ARCHIVE_SNAPSHOT_SECTIONS,
   }
 }

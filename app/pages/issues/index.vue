@@ -16,7 +16,7 @@ import type { TrackingView } from '~~/server/utils/tracking-service'
 // 口径易走样——照 execution-labels.ts／monthly.vue 先例收拢；该模块零依赖，页面打包无服务端代码）
 import {
   issueCategoryLabel, issueStatusLabel, issueStatusType, ISSUE_STATUS_LABELS,
-  rootApprovalStatusType, rootCauseMethodLabel,
+  ROOT_CAUSE_ACTION_LABELS, rootApprovalStatusType, rootCauseMethodLabel,
 } from '~~/server/utils/issue-labels'
 import { flattenOrgs } from '~/utils/org-tree'
 import { useAuthStore } from '~/stores/auth'
@@ -37,12 +37,12 @@ const canDownload = computed(() => auth.can('evidence.download'))
 // 办理状态标签的文字与配色都从服务端 issue-labels.ts 单一来源导入（配色原先与整改办理页各抄一份——R10 判断题①收拢）
 const statusLabel = (s: string) => issueStatusLabel(s)
 const categoryLabel = (c: string | null) => (c === null ? '—' : issueCategoryLabel(c))
-/** 时间线动作的中文显示（与 M2（里程碑 2，计划与执行）写入的动作名对应；未识别的照原样显示） */
+/** 时间线动作的中文显示（与 M2（里程碑 2，计划与执行）写入的动作名对应；未识别的照原样显示）。
+ *  根因侧与关闭归档六条并入服务端 issue-labels.ts 的 ROOT_CAUSE_ACTION_LABELS 单一来源
+ * （R12（第 12 轮）判断题③收拢——与整改办理页根因区块同引一份），台账页自己的三条动作留在本地 */
 const ACTION_LABELS: Record<string, string> = {
   registered: '正式入账', withdrawn: '受控撤销', draft_discarded: '草稿废弃',
-  // 根因侧与关闭归档动作（工单 04 点亮根因区块后时间线上会出现——词表外仍照原样显示）
-  root_analysis_saved: '保存根因分析', root_submitted: '提交根因审批', root_approved: '根因审批通过',
-  root_returned: '根因退回', observation_disposed: '观察项处置', closed_archived: '关闭归档',
+  ...ROOT_CAUSE_ACTION_LABELS,
 }
 const actionLabel = (a: string) => ACTION_LABELS[a] ?? a
 
@@ -755,7 +755,7 @@ async function withdraw(row: IssueLedgerRow) {
               观察项处置：{{ detail.rootCauseAnalysis.disposition.dispositionLabel }} ·
               理由：{{ detail.rootCauseAnalysis.disposition.reason }} ·
               决定人：{{ detail.rootCauseAnalysis.disposition.by?.name ?? detail.rootCauseAnalysis.disposition.by?.id ?? '—' }}
-              · 时间：{{ detail.rootCauseAnalysis.disposition.at ?? '—' }}（决定记录后不提供反改——重开属后续受控流程 ARCH-04）
+              · 时间：{{ detail.rootCauseAnalysis.disposition.at ?? '—' }}（决定记录后不提供反改——重开属后续受控流程，当前不提供）
             </p>
           </template>
           <p v-else class="muted">还没进入根因分析阶段（确认单生效后点亮）。</p>

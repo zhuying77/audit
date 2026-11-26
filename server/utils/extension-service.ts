@@ -19,7 +19,7 @@ import { and, asc, eq } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import { appUser, businessEvent, extensionRequest, issue } from '../db/schema'
 import { extensionStatusLabel } from './issue-labels'
-import { loadActiveWorkflowSetting, type WorkflowNodesSnapshot } from './setting-service'
+import { loadActiveRectifyWorkflow, type WorkflowNodesSnapshot } from './setting-service'
 import { usersWithPermission, type PlanActor } from './plan-service'
 import { isValidCalendarDate } from '#shared/utils/china-date'
 
@@ -38,24 +38,9 @@ function reject(message: string): never {
 // ---------- 流程配置（义务⑪：rectify_workflow——与根因审批共用；快照记业务事件；装载走 setting-service 的共用件，R10 判断题②收拢） ----------
 
 /** 延期审批流程快照（记在业务事件里——extension_request 无快照列，「字段撑不住」清单第 9 条）；
- *  各流程配置的快照结构同构，类型收在 setting-service 的 WorkflowNodesSnapshot，这里是它的别名 */
-export type ExtensionWorkflowSnapshot = WorkflowNodesSnapshot
-
-/** 读当前生效的根因与延期审批流程配置 rectify_workflow：没有生效配置或缺少带权限的 approve（审批）节点时
- *  给可读原因；工单 04 的根因审批消费同一配置，也从 setting-service 的共用装载取 */
-function loadActiveRectifyWorkflow(db: Dbx): { snapshot: ExtensionWorkflowSnapshot; permission: string } | { reason: string } {
-  const loaded = loadActiveWorkflowSetting(db, {
-    code: 'rectify_workflow',
-    name: '根因与延期审批流程配置',
-    purpose: '申请延期',
-    expectedNodes: [{ code: 'approve', label: 'approve（审批）' }],
-  })
-  if ('reason' in loaded) return { reason: loaded.reason }
-  return {
-    snapshot: loaded.snapshot,
-    permission: loaded.snapshot.nodes.find((n) => n?.code === 'approve')?.permission ?? 'rectify.approve',
-  }
-}
+ *  各流程配置的快照结构同构，类型收在 setting-service 的 WorkflowNodesSnapshot，这里是它的别名。
+ *  rectify_workflow 的装载收在 setting-service 的 loadActiveRectifyWorkflow 一份（工单 04 起
+ *  与根因审批共用——R12（第 12 轮）判断题②收拢），本服务调用侧只传用途短语「申请延期」 */
 
 // ---------- 业务事件（对象类型 extension_request——白名单见 rectification-object-types.ts） ----------
 
@@ -222,7 +207,7 @@ export function request(db: Dbx, actor: PlanActor, issueId: number, input: Exten
   if (pending)
     reject(`这个问题已有一项待审批的延期申请（申请延至 ${pending.requestedDueOn}，同一时刻仅一项——先等单位领导审批办结再重新申请）`)
 
-  const workflow = loadActiveRectifyWorkflow(db)
+  const workflow = loadActiveRectifyWorkflow(db, '申请延期')
   if ('reason' in workflow) reject(workflow.reason)
 
   return db.transaction((tx) => {

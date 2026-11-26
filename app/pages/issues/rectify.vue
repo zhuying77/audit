@@ -13,7 +13,8 @@ import type { ExtensionIssueView, ExtensionView } from '~~/server/utils/extensio
 import type { RootCauseView } from '~~/server/utils/root-cause-service'
 import {
   issueCategoryLabel, issueStatusLabel, issueStatusType, ISSUE_STATUS_LABELS,
-  OBSERVATION_DISPOSITION_LABELS, rootApprovalStatusLabel, rootApprovalStatusType, rootCauseMethodLabel,
+  OBSERVATION_DISPOSITION_LABELS, rootApprovalStatusLabel, rootApprovalStatusType,
+  rootCauseActionLabel, rootCauseMethodLabel,
 } from '~~/server/utils/issue-labels'
 import { errorReason } from '~/utils/error-reason'
 import { useAuthStore } from '~/stores/auth'
@@ -198,12 +199,8 @@ const METHOD_GUIDES: Record<string, string> = {
   fishbone: '指引：按人、机、料、法、环等维度分类列举候选原因，再逐项核证取舍。',
   free: '指引：按实际情况叙述分析过程与结论（方法仅辅助，人工判断为准）。',
 }
-/** 根因侧动作标签（事件轨迹展示用；词表外照原样显示——不猜） */
-const ROOT_ACTION_LABELS: Record<string, string> = {
-  root_analysis_saved: '保存根因分析', root_submitted: '提交根因审批',
-  root_approved: '根因审批通过', root_returned: '根因退回',
-}
-const rootActionLabel = (a: string) => ROOT_ACTION_LABELS[a] ?? a
+// 根因侧动作标签收在服务端 issue-labels.ts 的 ROOT_CAUSE_ACTION_LABELS／rootCauseActionLabel 单一来源
+//（R12（第 12 轮）判断题③收拢——本页事件轨迹与台账页办理时间线同引一份，词表外照原样显示——不猜）
 
 /** 分析填报表单（条目按清单顺序保存——排序由服务端落 sortOrder，这里提供上移/下移） */
 const analysisForm = reactive({
@@ -575,7 +572,7 @@ const canRequest = computed(() => {
               <p>理由：{{ rootCause.observationDisposition.reason }}</p>
               <p class="muted">
                 决定人：{{ rootCause.observationDisposition.by?.name ?? rootCause.observationDisposition.by?.id ?? '—' }}
-                · 时间：{{ rootCause.observationDisposition.at ?? '—' }}；决定记录后不提供反改（重开属后续受控流程——ARCH-04）。
+                · 时间：{{ rootCause.observationDisposition.at ?? '—' }}；决定记录后不提供反改（重开属后续受控流程，当前不提供）。
               </p>
             </div>
             <div v-else-if="rootCause.can.disposeObservation" class="subform">
@@ -587,8 +584,9 @@ const canRequest = computed(() => {
               <p v-else class="muted">观察项处置由质量审计管理人员办理（需台账管理权限 ledger.manage）。</p>
             </div>
 
-            <!-- 分析填报（rectify.execute 可编辑窗口内；锁定后只读展示） -->
-            <div v-if="rootCause.can.edit" class="subform">
+            <!-- 分析填报（rectify.execute 可编辑窗口内——can（动作口径）并权限码双闸，无权落只读分支；
+                 锁定后只读展示） -->
+            <div v-if="rootCause.can.edit && canExecute" class="subform">
               <p class="form-title">分析填报（方法指引与文本字段——方法仅辅助，人工判断为准，不做画板）</p>
               <div class="form-row">
                 <span class="muted">分析方法</span>
@@ -606,7 +604,8 @@ const canRequest = computed(() => {
               </div>
               <el-input v-model="analysisForm.process" type="textarea" :rows="4" class="reason-input"
                 placeholder="分析过程（必填：5Why（五问法）逐问、鱼骨图分类要点或自由叙述都记在这里）" />
-              <p class="form-title" style="margin-top: 8px">根因条目（一个问题多条——domain-001 第 4 条；顺序即保存后的排序）</p>
+              <!-- 一问题多根因的口径＝domain-001 第 4 条（条目号只在代码注释，不上界面） -->
+              <p class="form-title" style="margin-top: 8px">根因条目（一个问题可有多条根因；顺序即保存后的排序）</p>
               <div v-for="(cause, index) in analysisForm.causes" :key="`${cause.id ?? 'new'}-${index}`" class="form-row cause-row">
                 <span class="muted">{{ index + 1 }}.</span>
                 <el-input v-model="cause.description" placeholder="根因描述（必填）" style="width: 320px" />
@@ -658,7 +657,7 @@ const canRequest = computed(() => {
             <el-timeline v-if="rootCause.events.length" class="root-timeline">
               <el-timeline-item v-for="e in rootCause.events" :key="e.id" :timestamp="`${e.occurredAt} · ${e.actorName || '—'}`"
                 :type="e.state === 'pending' ? 'warning' : undefined">
-                <b>{{ rootActionLabel(e.action) }}</b>
+                <b>{{ rootCauseActionLabel(e.action) }}</b>
                 <span v-if="e.comment" class="muted">（{{ e.comment }}）</span>
               </el-timeline-item>
             </el-timeline>
