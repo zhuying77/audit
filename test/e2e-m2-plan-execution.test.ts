@@ -958,6 +958,11 @@ describe('工单 09：计划执行跟踪与催办', () => {
       expect((res as FetchError<any>).statusCode).toBe(400)
       expect(rejectReason(res)).toContain(name === '年度' ? '年度' : name === '月份' ? '年-月' : '审计类型不合法')
     }
+    // 单位与组长的坏值用例（R15（第 15 轮）补——票面验收 1 要求筛选值不合法 400 的端到端证据，此前只有服务层）
+    for (const bad of ['unitId=abc', 'leaderId=abc']) {
+      const res = await apiFetch(`/api/plans/tracking?${bad}`).catch((e: unknown) => e)
+      expect((res as FetchError<any>).statusCode).toBe(400)
+    }
     // 读接口只要登录：审计员可看；未登录 401
     await loginAs('zhangzhiming')
     expect((await apiFetch<TrackingView>('/api/plans/tracking')).tasks.length).toBeGreaterThan(0)

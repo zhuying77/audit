@@ -177,11 +177,11 @@ function fixtureExecution(input: {
 const NJ = 'NJFGS' // 南京分公司
 const YXKZ = 'YXKZ' // 运行控制中心
 /** 场景对象：五个条目（四个年度＋一个专项）与五个任务、六条实例事实 */
-let e1 = 0 // 南京 FA（ORG 1.1 已提交、MNT 未提交、ORG 1.2 已调减）
-let e2 = 0 // 南京 SA ORG（实例未提交；任务临期）
-let e3 = 0 // 运控 SA MNT（实例已提交；任务逾期且无组长）
-let e5 = 0 // 南京 FA（飞行事实；任务无起止日期）
-let s1 = 0 // 南京专项 SP ORG（实例退回补充中——完成口径保留；任务逾期）
+let e1 = 0 // 南京 FA（全面审计）（ORG（组织）1.1 已提交、MNT（维修）未提交、ORG（组织）1.2 已调减）
+let e2 = 0 // 南京 SA（系统审计）ORG（组织）（实例未提交；任务临期）
+let e3 = 0 // 运控 SA（系统审计）MNT（维修）（实例已提交；任务逾期且无组长）
+let e5 = 0 // 南京 FA（全面审计）（飞行事实；任务无起止日期）
+let s1 = 0 // 南京专项 SP（专项审计）ORG（组织）（实例退回补充中——完成口径保留；任务逾期）
 let t1 = 0
 let t2 = 0
 let t3 = 0
@@ -417,22 +417,22 @@ describe('工单 09：频次到期预警区（单位×专业推导）', () => {
   it('上次审计、下次到期（档位映射 D13）、临期与逾期升级档；专项实例不计入事实；排序逾期在前', () => {
     const board = frequencyDueBoard(db, NOW)
     expect(board).toHaveLength(3)
-    // 逾期在前：运控×维修（SA 年度档 12 个月：2025-05-20 → 2026-05-20，已逾期 190 天；升级线 [3,7] 全越 → 2 档）
+    // 逾期在前：运控×维修（SA（系统审计）年度档 12 个月：2025-05-20 → 2026-05-20，已逾期 190 天；升级线 [3,7] 全越 → 2 档）
     expect(board[0]).toMatchObject({
       unitName: '运行控制中心', discipline: 'MNT', disciplineName: '维修',
       lastAuditOn: '2025-05-20', nextDueOn: '2026-05-20', hint: 'overdue', daysLate: 190, escalationLevel: 2,
     })
-    // 临期次之：南京×飞行（FA 注册期档 24 个月：2025-01-10 → 2027-01-10，剩 45 天 ≤ 60 天窗口）
+    // 临期次之：南京×飞行（FA（全面审计）注册期档 24 个月：2025-01-10 → 2027-01-10，剩 45 天 ≤ 60 天窗口）
     expect(board[1]).toMatchObject({
       unitName: '南京分公司', discipline: 'FLT', lastAuditOn: '2025-01-10', nextDueOn: '2027-01-10',
       hint: 'dueSoon', daysLeft: 45,
     })
-    // 正常最后：南京×组织（FA：2025-03-10 → 2027-03-10，剩 104 天 > 60 天窗口）
+    // 正常最后：南京×组织（FA（全面审计）：2025-03-10 → 2027-03-10，剩 104 天 > 60 天窗口）
     expect(board[2]).toMatchObject({
       unitName: '南京分公司', discipline: 'ORG', lastAuditOn: '2025-03-10', nextDueOn: '2027-03-10',
       hint: 'ok', daysLeft: 104,
     })
-    // 专项（SP）条目的实例不计入事实：南京×组织的最近事实仍是年度条目 FA 的 2025-03-10
+    // 专项（SP（专项审计））条目的实例不计入事实：南京×组织的最近事实仍是年度条目 FA 的 2025-03-10
     //（专项实例提交于 2025-09-01，若被计入会覆盖该行——D13）
     expect(board.find((r) => r.discipline === 'ORG')!.lastAuditOn).toBe('2025-03-10')
     // 只读：预警区跑前后业务表无变化（义务③）
