@@ -78,13 +78,13 @@ Status: ready-for-agent
 **无头冒烟清单**（2026-11-27，隔离库 data/test-m3-smoke.db＋data/test-m3-smoke-uploads，服务 127.0.0.1:3312，探针 curl＋浏览器，冒烟后按 PID（进程标识符）21200 终止服务、测试库与上传目录已清、真实库一族与真实存档未触碰）：
 
 - 前置：`DATABASE_URL=data/test-m3-smoke.db UPLOAD_DIR=data/test-m3-smoke-uploads npx tsx tools/smoke-m3-prep.ts --with-confirmation` 产出三条入账问题（差异标记用／受控撤销用／确认单生效用 202611-SA-FO-NJFGS-003＋确认单 202611-SA-CF-NJFGS-001）。
-- 接口探针：未登录 GET/POST 401×2；演示管理员登录后台账三条（差异标记／待确认／根因分析各一）；问题 3 详情确认单 effective（已生效）、事件九条（created→content_updated→attachment_uploaded→submitted→checked_returned→content_updated→submitted→checked_approved→signed）、期限 dueOn/originalDueOn/basis 全空、签认快照姓名/公司根/unit_signer/所签版本 v3；问题 1 走 API 全链（编制 CF-002→风险调整 2×3→3×3＝9 二级→受控补充→同步→上传附件→提交→审计员何佳核对 403（无 confirmation.sign，permission.denied 留痕）→退回缺意见 400→退回带意见→重提→核对通过→签认生效）；签认后改内容 400（冻结文案）、撤销 400（已进入根因分析——阶段窗经状态翻转生效）；附件上传（Windows 路径经 cygpath）、下载 200（content-type/disposition/filename* 正确、字节数吻合）、未登录下载 401；操作日志 evidence.download（对象 problem_confirmation）与 permission.denied 各一条。
+- 接口探针：未登录 GET/POST 401×2；演示管理员登录后台账三条（差异标记／待确认／根因分析各一）；问题 3 详情确认单 effective（已生效）、事件九条（created→content_updated→attachment_uploaded→submitted→checked_returned→content_updated→submitted→checked_approved→signed）、期限 dueOn/originalDueOn/basis 全空、签认快照姓名/公司根/unit_signer/所签版本 v3；问题 1 走 API（应用程序接口）全链（编制 CF（现场问题确认单）-002→风险调整 2×3→3×3＝9 二级→受控补充→同步→上传附件→提交→审计员何佳核对 403（无 confirmation.sign，permission.denied 留痕）→退回缺意见 400→退回带意见→重提→核对通过→签认生效）；签认后改内容 400（冻结文案）、撤销 400（已进入根因分析——阶段窗经状态翻转生效）；附件上传（Windows 路径经 cygpath）、下载 200（content-type/disposition/filename* 正确、字节数吻合）、未登录下载 401；操作日志 evidence.download（对象 problem_confirmation）与 permission.denied 各一条。
 - 页面（浏览器）：台账三条渲染；问题 3 抽屉确认单区块完整（状态标签已生效、CF 编号、v3、内容四段、附件表（预览/下载链接）、签认人段落、九条版本历史含退回与签认意见）；「当前期限：—（确认单生效后由期限计算写入）」如期展示（期限空值展示）；张志明（审计员——有 confirmation.write 无 confirmation.sign）对 draft 确认单见编制表单/风险调整/上传/提交核对/同步来源、不见核对与签认按钮，提交后见「等待责任单位接口人核对」提示；演示管理员见核对通过/核对退回；页面链核对退回（意见弹窗必填）→受控补充→提交核对→核对通过→签认生效（意见弹窗）→状态翻转为已生效＋问题转根因分析＋冻结提示出现。
 - 冒烟中修掉一个页面 bug：责任人下拉取名册字段误写 userId（名册返回 id）导致显示原始标识——已改为 id 并复测显示「史国向」。
 
 **替用户先做的取舍**（请窗口汇总到延后账本）：
 
-1. **风险调整与受控补充的阶段窗从严**：D3 字面「仅签认前」未细分 signing（已核对通过待签认）态；本票从严取「进入签认即冻结」——adjustRisk/updateContent/上传附件在 signing 一律拒（可读原因指向退回重提），与「同步来源」的阶段窗（规格明文排除 signing）对齐；checking 态三者仍可办（字面允许）。理由：签认绑定所签内容版本，核对通过后再改内容会让签认版本绕过核对。放宽只动两处状态闸。
+1. **风险调整与受控补充的阶段窗从严**：D3 字面「仅签认前」未细分 signing（已核对通过待签认）态；本票从严取「进入签认即冻结」——adjustRisk/updateContent/上传附件在 signing 一律拒（可读原因指向退回重提），与「同步来源」的阶段窗（规格明文排除 signing）对齐；checking（待核对）态仅 adjustRisk（风险调整）仍可办（D3 字面「仅签认前」）；updateContent（受控补充）与附件上传的状态闸实为 draft/returned（编制与重提——附件合票面「编制与重提时可上传」字面；受控补充窗口规格未细分、从严同附件）。**R07 规格轴存疑①更正（2026-11-27）：本条原记述「checking 态三者仍可办」失实——实施即 draft/returned 闸，测试「checking 态拒传」自证；延后账本请按本更正后的口径登记。**理由：签认绑定所签内容版本，核对通过后再改内容会让签认版本绕过核对。放宽只动两处状态闸。
 2. **确认单附件不做移除入口**：票面与规格只提「编制与重提时可上传」与下载，未提移除（M2（里程碑 2，计划与执行）证据有移除）；按票面不做，重传走新版本。要补只加一个端点。
 3. **编制侧不做「仅编制人可办」的身份校验**：受控补充/同步/上传按权限码（confirmation.write）放行，不比对 prepared_by（与 M3（里程碑 3，整改闭环）其余动作的粗粒度权限口径一致——核对/签认也只有权限码＋同树）；演示里多账号兼演不受影响。要收紧＝一行比较。
 4. **附件下载的操作日志记在服务层**（openConfirmationAttachment 内）：M2（里程碑 2，计划与执行）证据下载记在接口层；为满足票面「服务层测试＋操作日志断言」移进服务层，行为不变（发送仍在接口层）。
@@ -96,3 +96,9 @@ Status: ready-for-agent
 - 端到端接口形态断言（401/403/400 的完整矩阵）按票面留工单 09 的 `test/e2e-m3-rectification.test.ts` 统一落；冒烟已先行核过一轮形态。
 - 页面人工走查攒到人工抽查（规格 Testing Decisions 口径）。
 
+
+### R07 处置记录（2026-11-27，实施子代理——必改 3、4）
+
+- **必改 3（删 EXT_OF_MEDIA_TYPE 复抄）**：`server/utils/evidence-service.ts` 在自家 `EXT_MEDIA_TYPES`（扩展名↔媒体类型映射，单一来源）之后新增模块加载时现算的反查表 `MEDIA_TYPE_EXT` 并导出 `mediaTypeExtension(mediaType): string | undefined`（同一媒体类型多扩展名时取映射表最后一个——如 image/jpeg 取 jpeg，与被删的复抄版取值一致）；`server/utils/confirmation-service.ts` 删掉整表复抄的 `EXT_OF_MEDIA_TYPE`，`uploadConfirmationAttachment` 的存档扩展段改调共用件。evidence-service 既有行为与其既有测试不动。
+- **必改 4（抽非同树拒绝共用辅助）**：`server/utils/confirmation-service.ts` 新增导出 `withConfirmationDeniedLog<T>(db, actor, run)`——跑一段办理，抛 `ConfirmationDenied`（非同树——D2）时先记 permission.denied（权限拒绝）操作日志（对象带确认单标识、detail 形态照旧）再原样抛回，其余异常透传；`check.post.ts` 与 `sign.post.ts` 删各自的同款 try/catch 改调共用件，两接口的 recordOperation 导入随之移除。行为与日志形态不变（domainResult 的 forbidden→403 映射、日志字段逐字保留）。
+- **验证**：`npm run typecheck`（类型检查）退出码 0；`npm run test` 29 个文件 643 项全过（只增不减口径内的持平——两项处置均为行为中性的收拢）；真实库一族与真实存档未触碰（data/audit.db 指纹与修改时间不变，测试守卫通过）。

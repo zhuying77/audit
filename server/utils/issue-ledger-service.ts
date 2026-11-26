@@ -603,7 +603,7 @@ export function withdrawIssue(db: Dbx, actor: PlanActor, issueId: number, reason
     }).where(and(eq(issue.id, row.id), eq(issue.ledgerStatus, 'registered'), eq(issue.status, 'awaiting_confirmation'))).run()
     if (result.changes === 0) reject('撤销未生效：问题的台账状态刚刚被他人改动，请刷新后重试')
     // 受影响单据标识（ISSUE-05）：未生效确认单行保留不动、不再可办理——事件快照带上它的标识与状态；
-    // 它名下的 pending（待办）业务事件随撤销置 cancelled（工单 02 的「问题撤销时置取消」——沿 M1/M2 先例）
+    // 它名下的 pending（待办）业务事件随撤销置 cancelled（工单 02 的「问题撤销时置取消」——沿 M1（里程碑 1，检查单）/M2（里程碑 2，计划与执行）先例）
     if (confirmation) {
       d.update(businessEvent).set({ state: 'cancelled' }).where(and(
         eq(businessEvent.objectType, 'problem_confirmation'),

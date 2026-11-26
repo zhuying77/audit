@@ -31,7 +31,7 @@
 //   （附件）、content_revision 绑确认单内容版本；下载与预览需 evidence.download（接口层权限闸）并记
 //   操作日志（动作沿用 evidence.download；不做任务成员范围校验——那是评估证据的口径）；
 // - 待办与事件：提交核对记 pending 业务事件（assignedTo＝按流程快照 check 节点权限＋同树筛出的第一个
-//   在用用户），核对办结/退回重提/问题撤销时置完成/办结（沿 M1/M2 先例）；每次内容修订的业务事件
+//   在用用户），核对办结/退回重提/问题撤销时置完成/办结（沿 M1（里程碑 1，检查单）/M2（里程碑 2，计划与执行）先例）；每次内容修订的业务事件
 //   带 content_revision 与旧内容快照。
 // 报错走共用映射口径：被拒绝 400（ConfirmationRejected）、找不到 404（ConfirmationNotFound）、
 // 非同树 403（ConfirmationDenied——D2 的树校验；权限码层面的 403 在接口层 requirePermission）。
@@ -49,7 +49,7 @@ import { insertWithCodeRetry, nextDocumentNumber } from './numbering-service'
 import { issueNumberSeedOf, loadRiskMatrix, riskTripleOf, type IssueSourceSnapshot } from './submission-service'
 import { usersWithPermission, type PlanActor } from './plan-service'
 import { activeRoleBindingConditions } from './role-binding'
-import { EVIDENCE_MAX_BYTES, EVIDENCE_MEDIA_TYPES, effectiveMediaType } from './evidence-service'
+import { EVIDENCE_MAX_BYTES, EVIDENCE_MEDIA_TYPES, effectiveMediaType, mediaTypeExtension } from './evidence-service'
 import { recordOperation } from './operation-log-service'
 import { confirmationStatusLabel } from './issue-labels'
 import { chinaDateOf, todayInChina } from '#shared/utils/china-date'
@@ -961,18 +961,6 @@ export interface ConfirmationAttachmentInput {
   data: Buffer
 }
 
-/** 由扩展名反查存档文件名的扩展段（照 evidence-service 的做法：只认白名单键，客户端文件名末段可含路径字符） */
-const EXT_OF_MEDIA_TYPE = new Map(Object.entries({
-  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
-  pdf: 'application/pdf', doc: 'application/msword',
-  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  xls: 'application/vnd.ms-excel',
-  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  ppt: 'application/vnd.ms-powerpoint',
-  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-  txt: 'text/plain',
-}).map(([ext, type]) => [type, ext]))
-
 /**
  * 上传依据附件（工单 02 验收「依据附件」条；权限 confirmation.write 在接口层判）：
  * 编制与重提（draft/returned）时可上传；文件入存档根目录下「对象＋日期」子目录
@@ -998,7 +986,8 @@ export function uploadConfirmationAttachment(db: Dbx, actor: PlanActor, issueId:
     reject(`不支持的附件类型「${mediaType}」：只收常见图片（PNG（便携式网络图形）、JPG（联合图像专家组格式）等）与文档（PDF（便携文档格式）、Office（办公软件格式）文档等）`)
 
   const hash = sha256Hex(file.data)
-  const ext = EXT_OF_MEDIA_TYPE.get(mediaType) ?? ''
+  // 扩展段按媒体类型反查（R07 处置：走 evidence-service 的单一来源反查，不复抄映射表）
+  const ext = mediaTypeExtension(mediaType) ?? ''
   const dir = `${uploadDir()}/confirmations/${row.id}/${chinaDateOf(now)}`
   mkdirSync(dir, { recursive: true })
   const storagePath = `confirmations/${row.id}/${chinaDateOf(now)}/${hash}${ext ? `.${ext}` : ''}`
@@ -1122,5 +1111,31 @@ export function openConfirmationAttachment(db: Dbx, actor: PlanActor, fileId: nu
     confirmationId: confirmation.id,
     confirmationNumber: confirmation.number,
     contentRevision: link.contentRevision,
+  }
+}
+
+// ---------- 接口层共用辅助（R07 必改 4：两接口的同款拒绝日志收拢到一处） ----------
+
+/**
+ * 跑一段确认单办理，抛 ConfirmationDenied（非同树——D2）时先记 permission.denied（权限拒绝）操作日志
+ * （对象带确认单标识）再原样抛回（接口层经 domainResult 的 forbidden 选项转 403）——
+ * check（核对）/sign（签认）两个接口共用这一份 try/catch，不再各自复抄；其余异常原样透传。
+ */
+export function withConfirmationDeniedLog<T>(db: Dbx, actor: PlanActor, run: () => T): T {
+  try {
+    return run()
+  } catch (e) {
+    if (e instanceof ConfirmationDenied) {
+      recordOperation(db, {
+        actorId: actor.id,
+        actor: { account: actor.account, displayName: actor.displayName },
+        action: 'permission.denied',
+        objectType: e.confirmationId !== undefined ? 'problem_confirmation' : undefined,
+        objectId: e.confirmationId,
+        result: 'failure',
+        details: { permission: 'confirmation.sign', scope: 'same_org_tree_as_responsible_department' },
+      })
+    }
+    throw e
   }
 }

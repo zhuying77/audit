@@ -82,6 +82,19 @@ const EXT_MEDIA_TYPES: Record<string, string> = {
   txt: 'text/plain',
 }
 
+/** 媒体类型 → 存档文件名用的扩展段（反查表）。单一来源＝上面的 EXT_MEDIA_TYPES（扩展名↔媒体类型映射），
+ *  在模块加载时现算反转；同一媒体类型有多个扩展名时取映射表里的最后一个（如 image/jpeg 取 jpeg）。
+ *  R07 处置导出：上传方按媒体类型反查扩展段一律调 mediaTypeExtension，不再各自复抄反向表 */
+const MEDIA_TYPE_EXT: ReadonlyMap<string, string> = new Map(
+  Object.entries(EXT_MEDIA_TYPES).map(([ext, type]) => [type, ext]),
+)
+
+/** 媒体类型 → 存档文件名用的扩展段（在白名单里返回其扩展名、不含则返回 undefined）——反查走单一来源
+ *  MEDIA_TYPE_EXT，别处不得复抄映射表 */
+export function mediaTypeExtension(mediaType: string): string | undefined {
+  return MEDIA_TYPE_EXT.get(mediaType)
+}
+
 /** 上传文件的有效媒体类型：multipart 给了非通用类型按它算；空或通用二进制流按扩展名推；都推不出原样返回。
  *  M3（里程碑 3，整改闭环）工单 02 起导出：确认单依据附件沿用同一判定与白名单（EVIDENCE_MEDIA_TYPES） */
 export function effectiveMediaType(rawType: string | undefined, fileName: string): string {
