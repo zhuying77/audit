@@ -52,6 +52,7 @@ import { activeRoleBindingConditions } from './role-binding'
 import { EVIDENCE_MAX_BYTES, EVIDENCE_MEDIA_TYPES, effectiveMediaType, mediaTypeExtension } from './evidence-service'
 import { recordOperation } from './operation-log-service'
 import { confirmationStatusLabel } from './issue-labels'
+import { applyOnEffective, DeadlineRejected } from './deadline-service'
 import { chinaDateOf, todayInChina } from '#shared/utils/china-date'
 
 type Dbx = BetterSQLite3Database<typeof import('../db/schema')>
@@ -848,8 +849,9 @@ export function checkConfirmation(db: Dbx, actor: PlanActor, issueId: number, in
 
 // ---------- 签认生效（生效事务：签认四列＋issue.status 翻转＋期限调用位） ----------
 
-/** 期限计算调用位（工单 03 接入——本票空实现）：在生效事务内调用，传生效时刻（零时区时间串，
- *  工单 03 按中国时区取生效日的次一工作日起算）；抛错则整个生效事务回滚（各步同成同败） */
+/** 期限计算调用位（工单 02 预留、工单 03 已接入真实现 deadline-service 的 applyOnEffective）：在生效事务内调用，
+ *  传生效时刻（零时区时间串，按中国时区取生效日的次一工作日起算，写 issue 期限三列与计算依据快照）；
+ *  抛错则整个生效事务回滚（各步同成同败）。测试可注入替身（含抛错用例——回滚断言） */
 export type ConfirmationDeadlineCalculator = (db: Dbx, issueId: number, effectiveAt: string) => void
 
 /** 签认入参：comment 可选（记事件——「字段撑不住」清单第 1 条，签认意见不落列） */
@@ -863,8 +865,8 @@ export interface ConfirmationSignInput {
  * - 写签认四列（signed_by/signed_at/effective_at/signer_snapshot_json——ck_confirmation_effective_complete 兜底）；
  *   signer_snapshot_json 存签认时姓名、单位、持码角色（授 confirmation.sign 的在用角色）与所签内容版本；
  * - issue.status 转 root_analysis（办理状态映射——以旧状态与乐观守卫条件更新防并发）；
- * - 调期限计算位（可注入，传生效时刻；本票默认空实现，期限三列保持空——工单 03 接入）；
- *   任一步抛错整个事务回滚（生效各步同成同败）。
+ * - 调期限计算位（可注入，传生效时刻；默认调工单 03 的真实现 applyOnEffective——同一事务落 issue 期限三列
+ *   与计算依据快照）；任一步抛错整个事务回滚（生效各步同成同败）。
  * 生效后确认单内容与问题的事实/风险冻结（本服务全部写路径拒 effective；源问题后续变化不改写已签认内容，
  * 差异走台账标记——工单 01）。
  */
@@ -936,8 +938,14 @@ export function signConfirmation(db: Dbx, actor: PlanActor, issueId: number, inp
       eq(issue.updatedRevision, issueRow.updatedRevision),
     )).run()
     if (flipped.changes === 0) reject('问题的办理状态刚被他人改动，签认未生效，请刷新后重试')
-    // 期限计算调用位（工单 03 接入——本票默认空实现，期限三列保持空）
-    calculateDeadline?.(d, issueRow.id, now)
+    // 期限计算调用位（工单 02 预留、工单 03 接入）：默认调真实现 applyOnEffective——同一事务写 issue 期限三列
+    // 与计算依据快照（配置变化不静默重算历史）；配置缺失/取值不合法时给可读 400 并回滚整个生效事务
+    try {
+      ;(calculateDeadline ?? applyOnEffective)(d, issueRow.id, now)
+    } catch (e) {
+      if (e instanceof DeadlineRejected) reject(e.message)
+      throw e
+    }
     recordConfirmationEvent(d, {
       objectId: row.id,
       action: 'signed',

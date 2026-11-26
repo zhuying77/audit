@@ -44,6 +44,20 @@ export function confirmationStatusLabel(status: string): string {
   return CONFIRMATION_STATUS_LABELS[status] ?? status
 }
 
+/** 延期申请状态（extension_request.status 词表，M3（里程碑 3，整改闭环）工单 03——
+ *  整改责任人申请（submitted（待审批））→ 单位领导批准（approved）/驳回（rejected））的中文标签：
+ *  延期服务视图与整改办理页的延期历史共用 */
+export const EXTENSION_STATUS_LABELS: Record<string, string> = {
+  submitted: '待审批',
+  approved: '已批准',
+  rejected: '已驳回',
+}
+
+/** 延期申请状态的中文标签（词表外的编码照原样显示，不猜） */
+export function extensionStatusLabel(status: string): string {
+  return EXTENSION_STATUS_LABELS[status] ?? status
+}
+
 /** 问题办理状态的中文标签（词表外的编码照原样显示，不猜） */
 export function issueStatusLabel(status: string): string {
   return ISSUE_STATUS_LABELS[status] ?? status

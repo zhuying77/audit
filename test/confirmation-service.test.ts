@@ -16,7 +16,8 @@
 // - 签认绑定与冻结（CONFIRM-03、COMMON-02、D2）：signer_snapshot_json 存姓名/单位/持码角色/所签内容版本；
 //   生效后内容与问题事实/风险冻结（全部写路径被拒、快照不变）；核对与签认的同树校验拒绝（非同树 403 形态）；
 // - 生效事务（设计 10 节）：各步同成同败（期限计算位抛错整单回滚）；生效后 issue.status=root_analysis、
-//   签认四列齐写；期限调用位在生效事务内被调用（工单 03 接入——本票传「现在」，期限三列保持空）；
+//   签认四列齐写；期限调用位在生效事务内被调用（工单 03 起默认调真实现落期限三列——本文件用注入替身验
+//   调用位契约，真实现的落值断言在 deadline-extension-service.test.ts）；
 // - 依据附件（义务⑦⑩）：file_link 对象类型 problem_confirmation、用途 attachment（附件）、绑定内容版本；
 //   下载记操作日志（动作沿用 evidence.download、对象为确认单标识）；编制与重提时可上传、checking 拒传；
 // - 待办与事件：提交核对记 pending（assignedTo＝check（核对）节点权限＋同树筛出的第一个）；核对办结、
@@ -591,7 +592,7 @@ describe('工单 02：签认生效（生效事务各步同成同败、签认四�
     expect(() => signConfirmation(db, ACTOR, issues[1]!.id, {}, NOW)).toThrow(/不能签认/) // 问题二的确认单还在 draft
   })
 
-  it('签认生效：四列齐写、signer_snapshot_json 绑姓名/单位/持码角色/所签内容版本、issue.status 转 root_analysis、期限调用位在生效事务内被调用（期限三列保持空）', () => {
+  it('签认生效：四列齐写、signer_snapshot_json 绑姓名/单位/持码角色/所签内容版本、issue.status 转 root_analysis、期限调用位在生效事务内被调用（注入替身绕过真计算——期限三列保持空；真实现的落值断言在工单 03 的测试文件）', () => {
     const calls: { issueId: number; effectiveAt: string }[] = []
     const confirmationId = reloadConfirmation(issues[3]!.id).id
     const view = signConfirmation(db, ACTOR, issues[3]!.id, { comment: '同意，按确认事实执行整改。' }, NOW, (d, issueId, effectiveAt) => {
@@ -618,7 +619,8 @@ describe('工单 02：签认生效（生效事务各步同成同败、签认四�
     const issueAfter = reloadIssue(issues[3]!.id)
     expect(issueAfter.status).toBe('root_analysis')
     expect(issueAfter.ledgerStatus).toBe('registered')
-    // 期限三列保持空（工单 03 接入——本票只留调用位）
+    // 期限三列保持空：本用例注入的计算位替身不写库（工单 03 起默认调真实现 applyOnEffective——
+    // 落值与快照断言在工单 03 的 deadline-extension-service.test.ts；此处保留替身是为验调用位契约）
     expect([issueAfter.dueOn, issueAfter.originalDueOn, issueAfter.deadlineBasisSnapshotJson]).toEqual([null, null, null])
     const signed = confirmationEvents(row.id).filter((e) => e.action === 'signed').pop()!
     expect(signed.comment).toBe('同意，按确认事实执行整改。')

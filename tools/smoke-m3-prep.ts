@@ -1,11 +1,14 @@
-// 冒烟前置数据脚本（M3（里程碑 3，整改闭环）工单 01「不符合项台账」与工单 02「现场问题确认单」无头冒烟专用；不进测试基线）：
+// 冒烟前置数据脚本（M3（里程碑 3，整改闭环）工单 01「不符合项台账」、工单 02「现场问题确认单」与
+// 工单 03「期限计算与延期」无头冒烟专用；不进测试基线）：
 // 向专属隔离库写入「发布分册→标准检查单→批次审批发布→任务/成员/负责人→下发→填写→提交入账」的链条数据，
 // 产出两条已入账问题（第一条的源评估结论已翻转——台账差异标记用；第二条保持待确认——受控撤销用）。
 // 工单 02 起加参数 --with-confirmation：再产出第三条已入账问题，并把它的确认单在脚本里走到签认生效
-//（编制→受控补充→上传附件→提交核对→核对退回→补充重提→核对通过→签认生效；问题转 root_analysis（根因分析）、
-// 期限三列保持空——工单 03 接入），供台账页「确认单」区块与状态翻转展示用。
-// 运行：npx tsx tools/smoke-m3-prep.ts [--with-confirmation]（连库经 DATABASE_URL 显式指向专属库 data/test-m3-smoke.db；
-// 存档目录同查 UPLOAD_DIR——两个环境变量都显式指向 data/test- 前缀，写法照 tools/smoke-m2-prep.ts）
+//（编制→受控补充→上传附件→提交核对→核对退回→补充重提→核对通过→签认生效；问题转 root_analysis（根因分析），
+// 生效事务同刻落期限三列与计算依据快照——工单 03 已接入），供台账页「确认单」区块与状态翻转展示用。
+// 工单 03 起加参数 --with-extension（隐含 --with-confirmation）：对第三条问题再走一次「申请延期→单位领导批准」，
+// 产出带期限与一次已批准延期的问题，供整改办理页的期限区块（对照快照工作日清单核对届满日）与延期历史展示用。
+// 运行：npx tsx tools/smoke-m3-prep.ts [--with-confirmation] [--with-extension]（连库经 DATABASE_URL 显式指向专属库
+// data/test-m3-smoke.db；存档目录同查 UPLOAD_DIR——两个环境变量都显式指向 data/test- 前缀，写法照 tools/smoke-m2-prep.ts）
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { asc, eq } from 'drizzle-orm'
@@ -27,8 +30,9 @@ import {
   checkConfirmation, createConfirmation, signConfirmation, submitConfirmation, updateContent,
   uploadConfirmationAttachment,
 } from '../server/utils/confirmation-service'
+import { approve, request } from '../server/utils/extension-service'
 
-const WITH_CONFIRMATION = process.argv.includes('--with-confirmation')
+const WITH_CONFIRMATION = process.argv.includes('--with-confirmation') || process.argv.includes('--with-extension')
 
 const dbUrl = process.env.DATABASE_URL
 if (!dbUrl || !dbUrl.startsWith('data/test-')) {
@@ -115,7 +119,9 @@ async function main() {
   const first = db.select().from(issue).where(eq(issue.number, submitted.registeredIssues[0]!.number)).limit(1).all()[0]!
   db.update(assessment).set({ conclusion: 'documented_implemented' }).where(eq(assessment.id, first.assessmentId)).run()
 
-  // --with-confirmation：第三条的确认单在脚本里走到签认生效（工单 02 冒烟——台账页「确认单」区块与状态翻转展示用）
+  // --with-confirmation：第三条的确认单在脚本里走到签认生效（工单 02 冒烟——台账页「确认单」区块与状态翻转展示用）。
+  // 生效事务同刻落期限三列（工单 03 真实现）：生效日＝中国时区 2026-11-26（周四）→ 起算 11-27（周五）、
+  // 手工重算工作日 27、30、12-01..04、12-07..10——届满 2026-12-10（11/12 月无例外日，纯周末规则）
   if (WITH_CONFIRMATION) {
     const third = db.select().from(issue).where(eq(issue.number, submitted.registeredIssues[2]!.number)).limit(1).all()[0]!
     const created = createConfirmation(db, ACTOR, third.id, NOW)
@@ -131,9 +137,20 @@ async function main() {
     checkConfirmation(db, ACTOR, third.id, { decision: 'pass' }, NOW)
     signConfirmation(db, ACTOR, third.id, { comment: '冒烟签认：同意，按确认事实执行整改。' }, NOW)
     const [signedIssue] = db.select().from(issue).where(eq(issue.id, third.id)).limit(1).all()
-    if (signedIssue!.status !== 'root_analysis' || signedIssue!.dueOn !== null)
+    if (signedIssue!.status !== 'root_analysis' || signedIssue!.dueOn !== '2026-12-10' || signedIssue!.originalDueOn !== '2026-12-10')
       throw new Error(`确认单生效后问题状态或期限不对：status=${signedIssue!.status} dueOn=${signedIssue!.dueOn}`)
-    console.log(`  确认单生效用（已转根因分析、期限空）：${third.number}（确认单 ${created.number}）`)
+    console.log(`  确认单生效用（已转根因分析、期限 2026-12-10）：${third.number}（确认单 ${created.number}）`)
+
+    // --with-extension（工单 03 冒烟）：对第三条问题走一次「申请延期→单位领导批准」——
+    // 当前期限 2026-12-10 → 批准延至 2026-12-31（初始期限保持 2026-12-10，延期历史留旧值与新值）
+    if (process.argv.includes('--with-extension')) {
+      const requested = request(db, ACTOR, third.id, { requestedDueOn: '2026-12-31', reason: '冒烟延期：备件到货延期，需顺延整改完成日期。' }, NOW)
+      approve(db, ACTOR, requested.extensionId, { comment: '冒烟批准：情况属实，同意顺延。' }, NOW)
+      const [extended] = db.select().from(issue).where(eq(issue.id, third.id)).limit(1).all()
+      if (extended!.dueOn !== '2026-12-31' || extended!.originalDueOn !== '2026-12-10')
+        throw new Error(`延期批准后期限不对：dueOn=${extended!.dueOn} originalDueOn=${extended!.originalDueOn}`)
+      console.log(`  延期链用（当前期限 2026-12-31、初始期限 2026-12-10、延期历史 1 条已批准）：${third.number}`)
+    }
   }
   const [entry] = db.select({ code: auditPlanEntry.code }).from(auditPlanEntry).where(eq(auditPlanEntry.id, e1)).limit(1).all()
   console.log(`冒烟前置数据就绪：下发 ${outcome.dispatchedCount} 张（任务 ${taskId}、条目 ${entry?.code}）；入账问题 ${submitted.registeredIssues.length} 条——`)
