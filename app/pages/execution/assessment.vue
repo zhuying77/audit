@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 评估填写页（M2（里程碑 2，计划与执行）工单 05＋07＋06）：左侧检查项队列（状态点：未评估/已评估/不适用/临时项标记）、
+// 评估填写页（M2（里程碑 2，计划与执行）工单 05＋07＋06＋08）：左侧检查项队列（状态点：未评估/已评估/不适用/临时项标记）、
 // 右侧填写区——结论（标准来源五态、内部与临时项三态）、不适用理由、实际评估日期、评估说明、参考文件及章节、
 // 审计行动、成熟度（判据展示＋人工档位＋支撑说明，判据调 M1（里程碑 1，检查单）版本检查项接口）、
 // 证据附件区（工单 06：上传〔仅当前分工人、实例未锁定；图片与文档白名单、20MB（兆字节）上限；上传即锁版〕、
@@ -9,6 +9,8 @@
 // 版本校验（EXEC-12），冲突/换版给红色提示并可一键重新载入；「填写中途关闭标签页重开内容还在」依赖服务端
 // 已保存的内容（不依赖本地缓存）。顶部实例头部与版本信息（未锁版显示「当前执行版本」并可查看版本清单）。
 // 工单 07 激活：提交入口（缺项清单可定位跳转）、提交历史对比抽屉、组长复核（通过/退回）。
+// 工单 08 激活：头部「导出离线文件」（JSON（JavaScript 对象表示法）附件下载）与「回传离线文件」向导
+// （选文件 → 预览清单 → 确认应用；需 offline.transfer 权限且实例可编辑——无权限/只读时不显示入口）。
 import type { AssessmentItemView, ExecutionDetailView, MaturityRecord } from '~~/server/utils/execution-service'
 import type { EvidenceView } from '~~/server/utils/evidence-service'
 import type { ChecklistVersionItemRow, ChecklistVersionItemsResult, ChecklistVersionSummary } from '~~/server/utils/checklist-query-service'
@@ -486,6 +488,26 @@ async function doReview() {
 // ---------- 提交历史抽屉（EXEC-14） ----------
 const historyOpen = ref(false)
 
+// ---------- 离线导出与回传（工单 08，D14/D15） ----------
+/** 离线往返权限（offline.transfer——无权限的人不显示入口，服务端仍会校验） */
+const canOffline = computed(() => auth.can('offline.transfer'))
+const offlineReturnOpen = ref(false)
+
+/** 导出离线文件：GET 返回 JSON（JavaScript 对象表示法）附件（每次导出一行新导出记录） */
+function exportOffline() {
+  const a = document.createElement('a')
+  a.href = `/api/executions/${executionId.value}/offline/export`
+  a.rel = 'noopener'
+  a.click()
+  ElMessage.success('离线文件已开始下载（导出不锁版；导出记录已留痕）')
+}
+
+/** 回传成功后刷新详情（在线记录已变化） */
+async function onOfflineApplied() {
+  ElMessage.success('离线回传已应用：在线记录已更新')
+  await load()
+}
+
 const statusTag = computed(() => {
   const map: Record<string, 'primary' | 'warning' | 'danger' | 'success' | 'info'> = {
     not_started: 'primary', filling: 'warning', submitted: 'success', returned: 'danger', approved: 'success', withdrawn: 'info',
@@ -522,6 +544,10 @@ const assessedCount = computed(() => (detail.value?.items ?? []).filter((i) => i
           <el-button v-if="detail.viewer.canReview" type="warning" size="small" @click="openReview">复核（通过/退回）</el-button>
           <el-button v-if="detail.viewer.canAppendTemporary" size="small" @click="openAppend">追加临时检查项</el-button>
           <el-button size="small" @click="historyOpen = true">提交历史（{{ detail.submissionCount }}）</el-button>
+          <template v-if="canOffline && detail.editable">
+            <el-button size="small" @click="exportOffline">导出离线文件</el-button>
+            <el-button size="small" @click="offlineReturnOpen = true">回传离线文件</el-button>
+          </template>
         </div>
         <el-alert v-if="detail.status === 'returned'" type="warning" :closable="false" class="returned-tip"
           title="这张检查单被退回补充：完成数保留，请补齐后重新提交（first_submitted_at 不变，重提不重复计数）。" />
@@ -845,6 +871,9 @@ const assessedCount = computed(() => (detail.value?.items ?? []).filter((i) => i
 
     <!-- 提交历史与对比（EXEC-14） -->
     <ExecutionSubmissions v-model="historyOpen" :execution-id="executionId" :detail="detail" />
+
+    <!-- 回传离线文件向导（工单 08：选文件 → 预览清单 → 确认应用） -->
+    <ExecutionOfflineReturn v-model="offlineReturnOpen" :execution-id="executionId" @applied="onOfflineApplied" />
   </div>
 </template>
 

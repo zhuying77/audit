@@ -29,8 +29,9 @@ import { afterAll, describe, expect, it } from 'vitest'
 import { FetchError } from 'ofetch'
 import { and, eq } from 'drizzle-orm'
 import {
-  appUser, assessment, auditItem, businessEvent, checklist, checklistExecution, checklistItem, checklistVersion,
-  fileLink, issue, notification, operationLog, organization, role, storedFile, userRole,
+  appUser, assessment, auditItem, auditPlanBatch, auditPlanEntry, businessEvent, checklist, checklistExecution,
+  checklistItem, checklistVersion, executionSubmission, fileLink, issue, notification, operationLog, organization,
+  planChecklist, role, storedFile, userRole,
 } from '../server/db/schema'
 import type { PlanBatchDetail, BatchListRow, PlanEntryView, PlanChangeView, ChangeHistoryRow } from '../server/utils/plan-service'
 import type { CoveragePreview, CompletionRate } from '../server/utils/plan-derivation'
@@ -1373,5 +1374,301 @@ describe('工单 03：计划变更·调减（申请→审批→应用、队列�
     expect(appliedRow.summary).toContain('整条条目转已调减')
     // 时间线同时能看到任务层与实例层事件（排期、负责人分配、下发——执行层调整留痕可翻）
     expect(view.history.map((h) => h.action)).toEqual(expect.arrayContaining(['rescheduled', 'owner_assigned', 'dispatched']))
+  })
+})
+
+// ———————————————— 工单 08＋10：离线往返与全链收尾（演示剧本主链一条跑完） ————————————————
+
+describe('工单 08＋10：离线导出与回传、全链串联与登记核对', () => {
+  /** 主链对象：2030 批次——A（ORG（组织）1.1）走在线全链、B（ORG（组织）1.2）走离线往返、
+   *  模板行转单后下发但未实施（留给调减看分母变化） */
+  let chainBatchId = 0
+  let chainEntryId = 0
+  let chainTaskId = 0
+  let rowA = 0
+  let rowB = 0
+  let rowT = 0
+  let execA = 0
+  let execB = 0
+  let execT = 0
+  let auditorZhangId = 0
+
+  /** 导出离线包（拿响应文本与解析后的对象——改文件、预览、应用共用同一份） */
+  const exportPackage = async (executionId: number) => {
+    const res = await apiRequest(`/api/executions/${executionId}/offline/export`)
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-disposition')).toContain('attachment')
+    const text = await res.text()
+    return { text, pkg: JSON.parse(text) as Record<string, unknown> }
+  }
+
+  it('全链串联（演示剧本主链）：发布→预挂（selectable/published 落点取数）→审批发布→月度排期（授权校验命中）'
+    + '→模板转单→下发→填写（五态、成熟度、临时项）→草稿问题→提交入账→退回→重提→通过', async () => {
+    await loginAs('admin')
+    // 五落点（义务⑥）的预挂取数面：selectable=true 与 published=true 的清单里有将要用到的对象
+    const selectable = await apiFetch<{ items: ChecklistListRow[] }>('/api/checklists?selectable=true&size=100')
+    for (const code of ['ORG 1.1', 'ORG 1.2', 'ORG 1.3']) expect(selectable.items.map((r) => r.code)).toContain(code)
+    const publishedTemplates = await apiFetch<{ items: PublishedTemplateRow[] }>('/api/checklist-templates?published=true&size=100')
+    expect(publishedTemplates.items.some((t) => t.id === templateId)).toBe(true)
+
+    // 1. 批次与条目（预挂两张标准检查单＋一张模板——取数只来自 selectable/published 两个落点）
+    const batch = await apiFetch<{ batchId: number; code: string }>('/api/plans/batches', {
+      method: 'POST', body: { planYear: 2030, name: '2030 年度审计计划（全链）' },
+    })
+    expect(batch.code).toBe('PB-2030-001')
+    chainBatchId = batch.batchId
+    const entry = await apiFetch<{ entryId: number; code: string }>(`/api/plans/batches/${chainBatchId}/entries`, {
+      method: 'POST',
+      body: {
+        name: '2030 南京系统审计（全链）', auditedUnitId: unitIdNJ, auditType: 'SA', disciplineCodes: ['ORG'],
+        plannedMonthFrom: '2030-03', plannedMonthUntil: '2030-03', proposedLeaderId: leaderId,
+        planChecklists: [
+          { checklistId: selectable.items.find((r) => r.code === 'ORG 1.1')!.id },
+          { checklistId: selectable.items.find((r) => r.code === 'ORG 1.2')!.id },
+          { templateId },
+        ],
+      },
+    })
+    expect(entry.code).toBe('PE-2030-0001')
+    chainEntryId = entry.entryId
+    // 2. 提交 → 审批通过 → 发布（快照冻结）
+    await apiFetch(`/api/plans/batches/${chainBatchId}/submit`, { method: 'POST' })
+    await apiFetch(`/api/plans/batches/${chainBatchId}/review`, { method: 'POST', body: { decision: 'approve' } })
+    expect((await apiFetch<{ status: string }>(`/api/plans/batches/${chainBatchId}/publish`, { method: 'POST' })).status).toBe('published')
+    // 3. 月度排期：任务幂等创建、组长、成员（含无 ORG（组织）授权的于晓晨——授权校验命中的被拒用例）、负责人
+    const task = await apiFetch<{ taskId: number; code: string }>('/api/tasks', { method: 'POST', body: { planEntryId: chainEntryId } })
+    chainTaskId = task.taskId
+    const detail0 = await apiFetch<TaskDetailView>(`/api/tasks/${chainTaskId}`)
+    rowA = detail0.rows.find((r) => r.checklistCode === 'ORG 1.1')!.id
+    rowB = detail0.rows.find((r) => r.checklistCode === 'ORG 1.2')!.id
+    rowT = detail0.rows.find((r) => r.kind === 'template')!.id
+    await apiFetch(`/api/tasks/${chainTaskId}`, {
+      method: 'PATCH',
+      body: { schedule: { startDate: '2030-03-01', endDate: '2030-03-31', leaderId, dates: { [String(rowA)]: '2030-03-10', [String(rowB)]: '2030-03-11', [String(rowT)]: '2030-03-12' } } },
+    })
+    const roster = await apiFetch<{ items: UserProfile[] }>('/api/roster/auditors')
+    auditorZhangId = roster.items.find((u) => u.account === 'zhangzhiming')!.id
+    await apiFetch(`/api/tasks/${chainTaskId}`, {
+      method: 'PATCH', body: { members: [leaderId, auditorZhangId, roster.items.find((u) => u.account === 'yuxiaochen')!.id] },
+    })
+    const deniedOwner = await apiFetch(`/api/tasks/${chainTaskId}`, {
+      method: 'PATCH', body: { owner: { planChecklistId: rowA, userId: roster.items.find((u) => u.account === 'yuxiaochen')!.id } },
+    }).catch((e: unknown) => e)
+    expect((deniedOwner as FetchError<any>).statusCode).toBe(400)
+    expect(rejectReason(deniedOwner)).toContain('没有「组织与管理（ORG）」专业的授权记录')
+    for (const rowId of [rowA, rowB, rowT]) {
+      await apiFetch(`/api/tasks/${chainTaskId}`, { method: 'PATCH', body: { owner: { planChecklistId: rowId, userId: auditorZhangId } } })
+    }
+    // 4. 模板转单（instantiate 落点）：返回草稿第 1 版并被挂接到计划行；审批生效后才能下发
+    const converted = await apiFetch<{ checklistId: number; checklistCode: string; checklistVersionRevisionNo: number }>(
+      `/api/tasks/${chainTaskId}/instantiate`, { method: 'POST', body: { planChecklistId: rowT } })
+    expect(converted.checklistVersionRevisionNo).toBe(1)
+    const afterInstantiate = await apiFetch<TaskDetailView>(`/api/tasks/${chainTaskId}`)
+    expect(afterInstantiate.rows.find((r) => r.id === rowT)).toMatchObject({ kind: 'checklist', checklistId: converted.checklistId })
+    // 转出的草稿先补一个内部检查项（预挂模板只有名称没有检查项——空检查单不能提交审批）再走审批生效
+    await apiFetch(`/api/checklists/${converted.checklistId}/versions/1`, {
+      method: 'PUT',
+      body: { name: '2030 全链转单检查单', items: [{ sourceType: 'internal', requirementText: '全链转单内部检查项。' }] },
+    })
+    await apiFetch(`/api/checklists/${converted.checklistId}/versions/1/submit`, { method: 'POST' })
+    await apiFetch(`/api/checklists/${converted.checklistId}/versions/1/review`, { method: 'POST', body: { decision: 'approve' } })
+    // 5. 下发三张实例
+    const dispatched = await apiFetch<{ dispatchedCount: number }>(`/api/tasks/${chainTaskId}/dispatch`, {
+      method: 'POST', body: { planChecklistIds: [rowA, rowB, rowT] },
+    })
+    expect(dispatched.dispatchedCount).toBe(3)
+    const locate = (planChecklistId: number) => {
+      const [row] = db.select().from(checklistExecution).where(eq(checklistExecution.planChecklistId, planChecklistId)).all()
+      return row!.id
+    }
+    execA = locate(rowA)
+    execB = locate(rowB)
+    execT = locate(rowT)
+    // 6. 审计员张志明填写 A：五态结论、成熟度、临时项（键 T:1）、不符合草稿问题 → 提交（问题入账得编号）
+    await loginAs('zhangzhiming')
+    let detail = await apiFetch<ExecutionDetailView>(`/api/executions/${execA}`)
+    const first = detail.items[0]!
+    const saved = await apiFetch<AssessmentItemView>(`/api/executions/${execA}/assessments/${encodeURIComponent(first.itemKey)}`, {
+      method: 'PATCH',
+      body: {
+        updatedRevision: first.updatedRevision, checklistVersionId: detail.version.id,
+        conclusion: 'documented_only', assessedOn: '2030-03-10',
+        comment: '手册已更新但现场未同步（全链 e2e）。', maturity: { tier: 'Mature', note: '对照判据' },
+      },
+    })
+    expect(saved.draftIssue).not.toBeNull()
+    expect(saved.draftIssue!.number).toMatch(/^\d{6}-SA-FO-NJFGS-\d{3}$/)
+    const temp = await apiFetch<AssessmentItemView>(`/api/executions/${execA}/assessments`, {
+      method: 'POST', body: { requirementText: '全链临时核对项。', appendReason: '现场补充' },
+    })
+    expect(temp.itemKey).toBe('T:1')
+    await apiFetch(`/api/executions/${execA}/assessments/${encodeURIComponent(temp.itemKey)}`, {
+      method: 'PATCH',
+      body: { updatedRevision: temp.updatedRevision, checklistVersionId: detail.version.id, conclusion: 'conforming', assessedOn: '2030-03-10' },
+    })
+    detail = await apiFetch<ExecutionDetailView>(`/api/executions/${execA}`)
+    const orgs = await apiFetch<{ items: OrgNode[] }>('/api/roster/organizations')
+    const flat: OrgNode[] = []
+    const walk = (nodes: OrgNode[]) => { for (const n of nodes) { flat.push(n); walk(n.children) } }
+    walk(orgs.items)
+    const departmentId = flat.find((n) => n.code === 'NJFGS')!.id
+    // 补齐其余检查项的结论与日期，并给全部不符合项的草稿问题补齐资料（对齐提交校验 D10）
+    for (const item of detail.items) {
+      await apiFetch(`/api/executions/${execA}/assessments/${encodeURIComponent(item.itemKey)}`, {
+        method: 'PATCH',
+        body: {
+          updatedRevision: item.updatedRevision, checklistVersionId: detail.version.id,
+          conclusion: item.conclusion ?? 'documented_implemented',
+          assessedOn: item.assessedOn ?? '2030-03-10',
+          draftIssue: item.problem
+            ? { fact: '手册已更新但现场未同步（全链 e2e）。', severity: 2, likelihood: 3, departmentId, responsiblePersonId: auditorZhangId }
+            : undefined,
+        },
+      })
+    }
+    const outcome = await apiFetch<{ submissionNo: number; firstSubmission: boolean; registeredIssues: { number: string }[] }>(
+      `/api/executions/${execA}/submit`, { method: 'POST' })
+    expect(outcome.firstSubmission).toBe(true)
+    expect(outcome.registeredIssues).toHaveLength(1)
+    // 7. 组长退回（意见必填）→ 补充重提（first_submitted_at 不变、不重复计数）→ 通过锁定
+    await loginAs('shiguoxiang')
+    const returned = await apiFetch<{ executionStatus: string }>(`/api/executions/${execA}/review`, {
+      method: 'POST', body: { decision: 'return', comment: '补充说明后重提' },
+    })
+    expect(returned.executionStatus).toBe('returned')
+    await loginAs('zhangzhiming')
+    const before = await apiFetch<ExecutionDetailView>(`/api/executions/${execA}`)
+    expect(before.firstSubmittedAt).not.toBeNull()
+    await apiFetch(`/api/executions/${execA}/submit`, { method: 'POST' })
+    await loginAs('shiguoxiang')
+    const approved = await apiFetch<{ executionStatus: string }>(`/api/executions/${execA}/review`, {
+      method: 'POST', body: { decision: 'approve' },
+    })
+    expect(approved.executionStatus).toBe('approved')
+    // 完成口径：A 计入完成（分子 1），B 与转单实例未提交不计（分母 3——三行都 active 且已下发）
+    expect(completionRate(db, { planYear: 2030 }, new Date().toISOString())).toEqual({ numerator: 1, denominator: 3, rate: 1 / 3 })
+    await loginAs('admin')
+  })
+
+  it('工单 08：离线导出 → 编辑文件 → 预览 → 应用 → 在线记录变化；重复导入被拒；操作日志留痕；不触发提交', async () => {
+    await loginAs('zhangzhiming')
+    // 导出 B（负责人整单）：JSON（JavaScript 对象表示法）附件、格式标记与结构版本
+    const { pkg } = await exportPackage(execB)
+    expect(pkg.format).toBe('audit-offline-package')
+    expect(pkg.version).toBe(1)
+    expect((pkg.items as unknown[]).length).toBeGreaterThan(0)
+    // 编辑文件（D14 直接编辑字段）：第一项改结论为不符合＋日期＋说明
+    const items = pkg.items as Array<Record<string, unknown>>
+    items[0]!.conclusion = 'documented_only'
+    items[0]!.assessedOn = '2030-03-11'
+    items[0]!.comment = '离线填写（e2e）'
+    // 预览：全部将采用
+    const preview = await apiFetch<{ adoptCount: number; rejectCount: number }>(`/api/executions/${execB}/offline/preview`, {
+      method: 'POST', body: pkg,
+    })
+    expect(preview.adoptCount).toBe(items.length)
+    expect(preview.rejectCount).toBe(0)
+    // 应用：采用写入，在线记录变化（结论、说明、锁版、草稿问题派生走工单 07 同一条路）
+    const applied = await apiFetch<{ status: string; adoptCount: number }>(`/api/executions/${execB}/offline/apply`, {
+      method: 'POST', body: pkg,
+    })
+    expect(applied).toMatchObject({ status: 'imported' })
+    expect(applied.adoptCount).toBe(items.length)
+    const detail = await apiFetch<ExecutionDetailView>(`/api/executions/${execB}`)
+    const changed = detail.items.find((i) => i.itemKey === (items[0]!.itemKey as string))!
+    expect(changed).toMatchObject({ conclusion: 'documented_only', comment: '离线填写（e2e）', assessedOn: '2030-03-11' })
+    expect(detail.versionLocked).toBe(true)
+    expect(changed.draftIssue).not.toBeNull()
+    // 同一文件再导一次被拒（重复导入——同哈希）
+    const dupe = await apiFetch(`/api/executions/${execB}/offline/apply`, { method: 'POST', body: pkg }).catch((e: unknown) => e)
+    expect((dupe as FetchError<any>).statusCode).toBe(400)
+    expect(rejectReason(dupe)).toContain('已经导入过')
+    // 操作日志：offline.export 与 offline.return 各至少一行（对象类型 offline_transfer、结果成功）
+    const exportLogs = db.select().from(operationLog).where(eq(operationLog.action, 'offline.export')).all()
+    expect(exportLogs.length).toBeGreaterThanOrEqual(1)
+    expect(exportLogs.every((l) => l.objectType === 'offline_transfer' && l.result === 'success')).toBe(true)
+    const returnLogs = db.select().from(operationLog).where(eq(operationLog.action, 'offline.return')).all()
+    expect(returnLogs.length).toBeGreaterThanOrEqual(1)
+    expect(returnLogs.every((l) => l.objectType === 'offline_transfer')).toBe(true)
+    // 不触发提交（OFFLINE-08）：B 仍是填写中、没有提交记录（提交只能在线办理）
+    expect(detail.status).toBe('filling')
+    expect(db.select().from(executionSubmission).where(eq(executionSubmission.executionId, execB)).all()).toHaveLength(0)
+    await loginAs('admin')
+  })
+
+  it('工单 08：权限形态——未登录 401、无 offline.transfer 权限码的账号 403、非任务成员 403、对象不存在 404', async () => {
+    clearSession()
+    const unauthExport = await apiRequest(`/api/executions/${execB}/offline/export`)
+    expect(unauthExport.status).toBe(401)
+    const unauthPreview = await apiFetch(`/api/executions/${execB}/offline/preview`, { method: 'POST', body: {} }).catch((e: unknown) => e)
+    expect((unauthPreview as FetchError<any>).statusCode).toBe(401)
+    // 无 offline.transfer 权限码（工单 06 构造的 nodownload 账号——角色只有 checklist.custom.write）
+    await loginAs('nodownload')
+    const codeDenied = await apiRequest(`/api/executions/${execB}/offline/export`)
+    expect(codeDenied.status).toBe(403)
+    // 非任务成员（何佳——审计员角色带 offline.transfer，但不在这张单的任务里）
+    await loginAs('hejia')
+    const memberDenied = await apiRequest(`/api/executions/${execB}/offline/export`)
+    expect(memberDenied.status).toBe(403)
+    const memberDeniedReturn = await apiFetch(`/api/executions/${execB}/offline/preview`, {
+      method: 'POST', body: { format: 'audit-offline-package', version: 1, transferKey: 'x', baseline: {}, items: [] },
+    }).catch((e: unknown) => e)
+    expect((memberDeniedReturn as FetchError<any>).statusCode).toBe(403)
+    await loginAs('admin')
+    const absent = await apiRequest('/api/executions/999999/offline/export')
+    expect(absent.status).toBe(404)
+  })
+
+  it('工单 10：五个落点消费核对（义务⑥）与条款详情「关联检查单」落点', async () => {
+    await loginAs('admin')
+    const detail = await apiFetch<ExecutionDetailView>(`/api/executions/${execA}`)
+    // 落点 versions（换版与版本展示）：实例当前版本在 M1（里程碑 1）版本清单里且为生效
+    const versions = await apiFetch<{ items: ChecklistVersionSummary[] }>(`/api/checklists/${detail.checklist.id}/versions`)
+    const effective = versions.items.find((v) => v.status === 'effective')!
+    expect(effective.revisionNo).toBe(detail.version.revisionNo)
+    // 落点 standardItemId=（条款详情「关联检查单」的取数，D20）：ORG（组织）1.1.1 能查到引用它的检查单
+    const [item111] = db.select().from(auditItem).where(eq(auditItem.code, 'ORG 1.1.1')).all()
+    const related = await apiFetch<{ items: ChecklistListRow[] }>(`/api/checklists?standardItemId=${item111!.id}&size=100`)
+    expect(related.items.map((r) => r.code)).toContain('ORG 1.1')
+    expect(related.items.find((r) => r.code === 'ORG 1.1')).toMatchObject({
+      kind: 'standard', status: 'active', effectiveRevisionNo: detail.version.revisionNo,
+    })
+    // 落点 selectable/published/instantiate 已在主链用例按 M1（里程碑 1）承诺消费并断言：
+    // selectable/published＝预挂取数（主链用例开头）、instantiate＝模板转单返回草稿第 1 版并挂接计划行
+  })
+
+  it('工单 10：完成率三处一致（跟踪接口＝推导函数直算＝手工重算）；调减一张未实施单看分母变化', async () => {
+    await loginAs('admin')
+    // 调减未实施的转单实例（下发后没人填写——离线与在线都没动过它）→ 审批通过即应用
+    const created = await apiFetch<{ changeId: number }>(`/api/plans/entries/${chainEntryId}/changes`, {
+      method: 'POST', body: { planChecklistIds: [rowT], reason: '转单单 2030 年不再安排（全链收尾调减）' },
+    })
+    await apiFetch(`/api/plans/changes/${created.changeId}/submit`, { method: 'POST' })
+    const applied = await apiFetch<{ status: string; applied: { reducedExecutionIds: number[] } }>(`/api/plans/changes/${created.changeId}/review`, {
+      method: 'POST', body: { decision: 'approve' },
+    })
+    expect(applied.status).toBe('approved')
+    expect(applied.applied.reducedExecutionIds).toEqual([execT])
+
+    // 三处一致：手工重算（分母＝2030 年 active 计划行、分子＝其中 first_submitted_at 非空的实例）、
+    // 推导函数直算（completionRate）、跟踪接口返回——调减后 1/2
+    const activeRows = db.select({ id: planChecklist.id })
+      .from(planChecklist)
+      .innerJoin(auditPlanEntry, eq(planChecklist.planEntryId, auditPlanEntry.id))
+      .innerJoin(auditPlanBatch, eq(auditPlanEntry.batchId, auditPlanBatch.id))
+      .where(and(eq(auditPlanBatch.planYear, 2030), eq(planChecklist.status, 'active'))).all()
+    const submittedCount = activeRows.filter((r) => {
+      const [exec] = db.select({ first: checklistExecution.firstSubmittedAt }).from(checklistExecution)
+        .where(eq(checklistExecution.planChecklistId, r.id)).all()
+      return exec?.first != null
+    }).length
+    expect({ numerator: submittedCount, denominator: activeRows.length }).toEqual({ numerator: 1, denominator: 2 })
+    const view = await apiFetch<TrackingView>('/api/plans/tracking?year=2030')
+    expect(view.completion).toEqual({ numerator: 1, denominator: 2, rate: 0.5 })
+    expect(view.completion).toEqual(completionRate(db, { planYear: 2030 }, new Date().toISOString()))
+    // 调减后的实例退出实施队列
+    expect(db.select().from(checklistExecution).where(eq(checklistExecution.id, execT)).all()[0]!.scopeStatus).toBe('reduced')
+    const pending = await apiFetch<{ items: ExecutionQueueRow[] }>('/api/executions?view=pending')
+    expect(pending.items.some((r) => r.executionId === execT)).toBe(false)
   })
 })

@@ -965,8 +965,12 @@ function readDraftPatch(raw: SaveAssessmentInput['draftIssue']): DraftIssuePatch
  * 请重新载入」）→ 字段校验（结论分域、不适用理由、日期格式）→ 写入（修订号加一）→ 实质内容判定 →
  * 首次实质保存写实例 first_filled_at 并转 filling（锁版——D8）→ 结论为不符合时经提交复核服务派生/补齐草稿问题、
  * 结论离开不符合时清理未入账草稿（工单 07 做法 2）。
+ * 第 7 个参数（可选，工单 08 离线回传专用）：allowAnyAssignee＝放宽「仅当前分工人」的编辑权限——负责人的离线
+ * 范围是整单（D15 已裁定），回传应用由离线服务先做逐项范围分类，再以本参数走同一条保存路径；在线路径不传
+ * 本参数，行为不变。
  */
-export function saveAssessment(db: Dbx, actor: PlanActor, executionId: number, itemKey: string, payload: SaveAssessmentInput, now: string)
+export function saveAssessment(db: Dbx, actor: PlanActor, executionId: number, itemKey: string, payload: SaveAssessmentInput, now: string,
+  options?: { allowAnyAssignee?: boolean })
   : AssessmentItemView {
   if (typeof itemKey !== 'string' || !itemKey.trim()) reject('检查项键（itemKey）必填')
   const execution = loadExecutionOrThrow(db, executionId)
@@ -975,8 +979,9 @@ export function saveAssessment(db: Dbx, actor: PlanActor, executionId: number, i
   if (!editableStatusOf(execution))
     reject(`实例当前状态是「${executionStatusLabel(execution.status)}」，${execution.status === 'withdrawn' ? '已撤回的实例不能填写' : '已提交或已复核的评估只读，不能再修改'}`)
 
-  // 编辑权限：仅该检查项的当前分工人（EXEC-03；他人含组长与负责人调保存一律 403 并说明）
-  if (row.assigneeId !== actor.id)
+  // 编辑权限：仅该检查项的当前分工人（EXEC-03；他人含组长与负责人调保存一律 403 并说明；
+  // 离线回传的负责人整单范围见上方说明——D15）
+  if (row.assigneeId !== actor.id && !options?.allowAnyAssignee)
     deny(`只有检查项「${itemKey}」的当前分工人可以保存这份评估；你不是这一项的分工（如需调整分工请联系负责人或组长改派）`)
 
   // 版本校验（义务①，D9）：带着加载时的版本标识保存，已换版则提示重新载入——不把旧内容静默套到新版检查项

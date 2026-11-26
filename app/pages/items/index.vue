@@ -1,9 +1,13 @@
 <script setup lang="ts">
 // 条款库查询页（T5，基线 = 原型 m3「事项清单」）：从已发布条款多维检索标准条款，只读（ITEM-04）。
 // 数据全部来自库内已发布条款（发布事务写入），不用演示假数据；中文区域如实显示「待翻译」（演示边界 D3）。
+// 工单 10（M2（里程碑 2，计划与执行）收尾）：条款详情抽屉加只读「关联检查单」区块——数据来自 M1（里程碑 1）
+// 落点 GET /api/checklists?standardItemId=<条款标识>（D20 已裁定点亮；不新增接口），列出引用该条款的检查单。
 import type { ItemDetail, LibraryItemRow } from '~~/server/utils/item-library-service'
+import type { ChecklistListRow } from '~~/server/utils/checklist-query-service'
 import type { DisciplineOption } from '~~/server/utils/user-service'
 import { errorReason } from '~/utils/error-reason'
+import { checklistStatusLabel } from '~/utils/checklist-labels'
 import { FIVE_CHOICES, markerLabel, MARKER_OPTIONS, natureLabel, natureTag, translationLabel } from '~/utils/standard-labels'
 
 useHead({ title: '事项清单' })
@@ -34,6 +38,12 @@ const tree = ref<TreeDiscipline[]>([])
 const drawerOpen = ref(false)
 const drawer = ref<ItemDetail | null>(null)
 const drawerLoading = ref(false)
+
+// 「关联检查单」（工单 10，D20）：随详情一起取——生效版本里引用了该条款的检查单（M1（里程碑 1）落点接口）
+const relatedChecklists = ref<ChecklistListRow[]>([])
+const relatedLoading = ref(false)
+
+const KIND_LABELS: Record<string, string> = { standard: '标准检查单', custom_standard: '自制检查单' }
 
 function buildQuery(): string {
   const qp = new URLSearchParams()
@@ -161,13 +171,30 @@ watch(page, loadItems)
 async function openDetail(row: LibraryItemRow) {
   drawerLoading.value = true
   drawerOpen.value = true
+  relatedChecklists.value = []
   try {
     drawer.value = await $fetch<ItemDetail>(`/api/standard/items/${row.id}`)
   } catch (err) {
     ElMessage.error(errorReason(err, '条款详情加载失败，请稍后重试'))
     drawerOpen.value = false
-  } finally {
     drawerLoading.value = false
+    return
+  }
+  drawerLoading.value = false
+  await loadRelatedChecklists(row.id)
+}
+
+/** 「关联检查单」（工单 10，D20）：M1（里程碑 1）落点 GET /api/checklists?standardItemId=<条款标识>；
+ *  取不到时区块显示提示（不拦详情本身） */
+async function loadRelatedChecklists(itemId: number) {
+  relatedLoading.value = true
+  try {
+    const res = await $fetch<{ items: ChecklistListRow[] }>(`/api/checklists?standardItemId=${itemId}&size=100`)
+    relatedChecklists.value = res.items
+  } catch {
+    relatedChecklists.value = []
+  } finally {
+    relatedLoading.value = false
   }
 }
 
@@ -355,6 +382,26 @@ onMounted(() => {
           <p class="muted">本条款不适用成熟度评估（无 [MA]（成熟度评估）标记）。</p>
         </template>
 
+        <!-- 关联检查单（工单 10，D20）：只读区块——生效版本里引用了该条款的检查单（M1（里程碑 1）落点接口，不新增接口） -->
+        <h4>关联检查单（引用本条款的检查单）</h4>
+        <p v-if="relatedLoading" class="muted">正在加载关联检查单…</p>
+        <el-table v-else-if="relatedChecklists.length" :data="relatedChecklists" border size="small" class="related-table">
+          <el-table-column prop="code" label="编号" width="120" />
+          <el-table-column prop="name" label="名称" min-width="200" show-overflow-tooltip />
+          <el-table-column label="种类" width="110">
+            <template #default="{ row }">{{ KIND_LABELS[(row as ChecklistListRow).kind] ?? (row as ChecklistListRow).kind }}</template>
+          </el-table-column>
+          <el-table-column label="状态" width="90">
+            <template #default="{ row }">{{ checklistStatusLabel[(row as ChecklistListRow).status] ?? (row as ChecklistListRow).status }}</template>
+          </el-table-column>
+          <el-table-column label="当前生效版本" width="110">
+            <template #default="{ row }">
+              {{ (row as ChecklistListRow).effectiveRevisionNo !== null ? `第 ${(row as ChecklistListRow).effectiveRevisionNo} 版` : '—' }}
+            </template>
+          </el-table-column>
+        </el-table>
+        <p v-else class="muted">暂无关联检查单（还没有检查单的生效版本引用本条款）。</p>
+
         <h4>附件</h4>
         <p v-if="drawer.annex.hasAnnex" class="muted">
           本条款带附件（见原文）：请到「标准导入」页打开批次 {{ drawer.annex.batchId }} 下载批次原件核对。
@@ -412,4 +459,5 @@ h4 { margin: 16px 0 6px; font-size: 13px; color: #23516f; }
 .tier { margin-bottom: 12px; }
 .tier code { color: var(--el-color-primary); }
 .detail-foot { margin-top: 20px; padding-top: 10px; border-top: 1px dashed var(--el-border-color); }
+.related-table { margin-bottom: 4px; }
 </style>
