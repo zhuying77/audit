@@ -54,7 +54,7 @@ Status: ready-for-agent
 
 ### 2026-11-26 实施（03＋06 支撑组票实施子代理，交窗口验证）
 
-**实现摘要**：调减在 `server/utils/plan-service.ts` 扩展（createReduction／updateReduction／deleteReduction／submitReduction／reviewReduction〔通过即同事务 applyReduction〕／listChanges／entryChangeHistory 时间线）；六个路由（`server/api/plans/entries/[id]/changes/index.post.ts`＋`index.get.ts`、`server/api/plans/changes/[id]/submit.post.ts`＋`review.post.ts`＋`[id].patch.ts`＋`[id].delete.ts`）；`app/pages/plans/annual.vue` 加「发起调减」向导与「变更记录」对话框（申请清单＋变更历史时间线，条目表与专项表两个入口）；测试：`test/plan-service.test.ts` ＋8 项（构造走工单 04 真实下发链路）、端到端 ＋2 项。
+**实现摘要**：调减在 `server/utils/plan-service.ts` 扩展（createReduction／updateReduction／deleteReduction／submitReduction／reviewReduction〔通过即同事务 applyReduction〕／listChanges／entryChangeHistory 时间线）；六个路由（`server/api/plans/entries/[id]/changes/index.post.ts`＋`index.get.ts`、`server/api/plans/changes/[id]/submit.post.ts`＋`review.post.ts`＋`[id].patch.ts`＋`[id].delete.ts`）；`app/pages/plans/annual.vue` 加「发起调减」向导与「变更记录」对话框（申请清单＋变更历史时间线，条目表与专项表两个入口）；测试：`test/plan-service.test.ts` ＋10 项（R17（第 17 轮）更正：实为 10 个 it）（构造走工单 04 真实下发链路）、端到端 ＋2 项。
 
 **替用户先做的取舍**（请窗口汇总到延后账本）：
 1. 前后快照在票面形状（`planChecklists`＋`entryStatus`）之外另存 `reducedPlanChecklistIds`——应用时按它定位要调减的行（变更单表没有行清单列，「字段撑不住」清单同一思路，不加列）。

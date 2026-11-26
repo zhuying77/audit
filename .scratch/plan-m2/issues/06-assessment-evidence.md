@@ -53,7 +53,7 @@ Status: ready-for-agent
 
 ### 2026-11-26 实施（03＋06 支撑组票实施子代理，交窗口验证）
 
-**实现摘要**：证据服务 `server/utils/evidence-service.ts`（新建：uploadEvidence／listEvidence／removeEvidence／openEvidence）；四个路由（`server/api/executions/[id]/assessments/[itemKey]/evidence.post.ts`＋`evidence.get.ts`、`server/api/executions/[id]/evidence/[fileLinkId].delete.ts`、`server/api/evidence/[fileId].get.ts`）；`operation-log-service.ts` 登记 `evidence.download` 动作（第 8 个；`offline.export`/`offline.return` 随工单 08）与对象类型 `assessment`；`app/pages/execution/assessment.vue` 加「证据附件（EXEC-13）」区；测试：新建 `test/evidence-service.test.ts`（服务层 10 项，专属库 `data/test-m2-evidence.db`）、端到端 ＋6 项（上传/清单/下载/预览/403 两态/401/404/移除/提交后只读）。
+**实现摘要**：证据服务 `server/utils/evidence-service.ts`（新建：uploadEvidence／listEvidence／removeEvidence／openEvidence）；四个路由（`server/api/executions/[id]/assessments/[itemKey]/evidence.post.ts`＋`evidence.get.ts`、`server/api/executions/[id]/evidence/[fileLinkId].delete.ts`、`server/api/evidence/[fileId].get.ts`）；`operation-log-service.ts` 登记 `evidence.download` 动作（第 8 个；`offline.export`/`offline.return` 随工单 08）与对象类型 `assessment`；`app/pages/execution/assessment.vue` 加「证据附件（EXEC-13）」区；测试：新建 `test/evidence-service.test.ts`（服务层 9 项（R17（第 17 轮）更正；处置补「同内容二传被拒」后为 10 项），专属库 `data/test-m2-evidence.db`）、端到端 ＋6 项（上传/清单/下载/预览/403 两态/401/404/移除/提交后只读）。
 
 **替用户先做的取舍**（请窗口汇总到延后账本）：
 1. 已撤回（withdrawn）与已调减（scope_status=reduced）的实例同样拒传/拒移（400 可读原因）——票面只点名 submitted/approved 只读；withdrawn 与评估保存同口径（不能填写，复活后可再传），reduced 已退出实施队列。

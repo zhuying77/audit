@@ -2,7 +2,7 @@
 // 口径（.scratch/plan-m2/spec.md「评估证据附件」一节、必列义务⑤⑧、D8/D16 已裁定同意，权威记录
 // .scratch/plan-m2/ruling.md；ADR-0002（架构决策记录第 2 号）修订 3 的附件下载受控在此补齐）：
 // - 上传：仅该检查项当前分工人、实例未锁定（状态非 submitted/approved）时可传；文件入存档根目录下
-//   「对象＋日期」子目录（assessments/<实例标识>/<年-月-日>/，ADR-0002 配套体系「附件存储」行——修订 3 点名的
+//   「对象＋日期」子目录（assessments/<实例标识>/<年-月-日>/，ADR-0002（架构决策记录第 2 号）配套体系「附件存储」行——修订 3 点名的
 //   按人授权由接口层的 requirePermission 与本服务的任务成员/plan.write 范围校验补齐）；元数据入 stored_file
 //   （哈希、大小、类型、上传人、时间——哈希不设全局唯一，同材料多对象引用是设计行为）、关联入 file_link
 //   （对象类型 assessment、用途 evidence、内容修订＝检查项当前 updated_revision）。
@@ -50,7 +50,7 @@ function reject(message: string): never {
   throw new EvidenceRejected(message)
 }
 
-// ---------- 类型与大小限制（工单 06 验收第 2 条；演示上限，出处 ADR-0002 与需求 EXEC-13） ----------
+// ---------- 类型与大小限制（工单 06 验收第 2 条；演示上限，出处 ADR-0002（架构决策记录第 2 号）与需求 EXEC-13） ----------
 
 /** 常见图片与文档的媒体类型白名单（编码 → 中文名；上传与下载的说明文案共用这一份） */
 export const EVIDENCE_MEDIA_TYPES: Record<string, string> = {
@@ -178,13 +178,26 @@ export function uploadEvidence(db: Dbx, actor: PlanActor, executionId: number, i
   assertInstanceWritable(execution)
 
   const hash = sha256Hex(file.data)
-  const ext = name.toLowerCase().split('.').pop()
+  // 扩展名按白名单反查（R17（第 17 轮）处置：客户端文件名末段可含路径字符造意外子目录——只认白名单键）
+  const ext = (() => {
+    const tail = name.toLowerCase().split('.').pop() ?? ''
+    return EXT_MEDIA_TYPES[tail] !== undefined ? tail : ''
+  })()
   const dir = `${uploadDir()}/assessments/${execution.id}/${chinaDateOf(now)}`
   mkdirSync(dir, { recursive: true })
   const storagePath = `assessments/${execution.id}/${chinaDateOf(now)}/${hash}${ext ? `.${ext}` : ''}`
   const absolutePath = resolve(uploadDir(), storagePath)
   const tempPath = `${dir}/${hash}.${randomUUID()}.part`
   writeFileSync(tempPath, file.data)
+
+  // 同内容二传守卫（R17（第 17 轮）处置）：storage_path 唯一索引在「同实例同日同内容」时撞库报 500——
+  // 先查同路径行，命中给可读 400（同内容在清单里已有一份，重复上传不另存）
+  const [dupe] = db.select({ id: storedFile.id, originalName: storedFile.originalName })
+    .from(storedFile).where(eq(storedFile.storagePath, storagePath)).limit(1).all()
+  if (dupe) {
+    rmSync(tempPath, { force: true })
+    throw new EvidenceRejected(`相同内容的文件已上传过（首次上传的文件名「${dupe.originalName}」）——同一检查项当天重复上传同内容不另存一份`)
+  }
 
   try {
     db.transaction((tx) => {

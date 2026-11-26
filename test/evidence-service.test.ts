@@ -207,6 +207,27 @@ describe('工单 06：上传（分工人、锁定、存档目录、stored_file�
     expect(JSON.parse(event!.contentSnapshotJson!)).toMatchObject({ itemKey: item.itemKey, fileName: '现场照片.png', byteSize: bytes.length })
   })
 
+  it('同内容二传被拒（R17（第 17 轮）补）：同实例同日同内容撞 storage_path 唯一索引前先给可读 400，不产生第二行', () => {
+    const item = itemRow(ex12)
+    const bytes = [3, 1, 4, 1, 5, 9, 2, 6] // 与此前用例的字节不同——同日同实例不撞它们的 storage_path
+    const first = uploadEvidence(db, ZHANG, ex12, item.itemKey, {
+      originalName: '首传.png', mediaType: 'image/png', data: Buffer.from(bytes),
+    }, '2026-11-26T10:00:00.000Z')
+    // 同日同内容（换文件名也一样）：先撞服务层守卫，给可读原因带首次上传的文件名
+    expect(() => uploadEvidence(db, ZHANG, ex12, item.itemKey, {
+      originalName: '重传副本.png', mediaType: 'image/png', data: Buffer.from(bytes),
+    }, '2026-11-26T10:05:00.000Z')).toThrow(/相同内容的文件已上传过（首次上传的文件名「首传.png」）/)
+    // stored_file 同路径仍只有一行（守卫生效，未走到唯一索引）
+    const [fileRow] = db.select().from(storedFile).where(eq(storedFile.id, first.fileId)).all()
+    const samePath = db.select({ id: storedFile.id }).from(storedFile)
+      .where(eq(storedFile.storagePath, fileRow!.storagePath)).all()
+    expect(samePath).toHaveLength(1)
+    // 清理本用例的落库与落盘（不污染后续清单/移除用例的计数）
+    db.delete(fileLink).where(eq(fileLink.id, first.fileLinkId)).run()
+    db.delete(storedFile).where(eq(storedFile.id, first.fileId)).run()
+    rmSync(`${UPLOADS}/${fileRow!.storagePath}`, { force: true })
+  })
+
   it('上传即锁版（D8）：first_filled_at 写入、not_started 转 filling；已锁版二次上传不重复写', () => {
     let execution = reloadExecution(ex12)
     expect(execution.firstFilledAt).toBe(NOW) // 首次实质填写＝上传成功
