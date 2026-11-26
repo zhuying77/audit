@@ -4,7 +4,7 @@
 
 ## Standards 轴（规范）
 
-- 硬违规：`offline-service.ts:4` 头注释「离线导出/回传＝JSON 包简版」的 JSON 未括注（:3 首处已注）。其余新文件 SHA-256（安全散列算法 256 位）/JSON（JavaScript 对象表示法）/HTML（超文本标记语言）/ASCII（美国信息交换标准代码）/MB 均逐处已注。
+- 硬违规：`offline-service.ts:4` 头注释「离线导出/回传＝JSON 包简版」的 JSON 未括注（:3 首处已注）。其余新文件 SHA-256（安全散列算法 256 位）/JSON（JavaScript 对象表示法）/HTML（超文本标记语言）/ASCII（美国信息交换标准代码）/MB（兆字节）均逐处已注。
 - 判断题·Duplicated Code（重复代码）：`:523-525` 字面重写结论五态/三态域（应导入 `execution-service` 已导出的两常量）；`:151-157` 重写 CUS-/TMP- 显示编号规则；`:141-180` 三个宽松版解析重复；`:106-112` 与 `:626-633` 实例状态闸两份近似（`editableStatusOf` 未导出）。
 - 判断题（轻微）：`recordOfflineEvent` 为 businessEvent 插入的又一份服务内内联（沿每服务一份惯例，列里程碑末合并候选）；`:355-356` 归位失败撤销两行删除未包事务（evidence-service 同场景包了——建议对齐）。
 - 一致性核对通过：哈希与存档写法照 evidence/import 先例；三路由闸序同构、报错共用；offline.export/offline.return 已入登记；导出组装与 buildTemplateExport 仅共享格式标记惯例、不构成重复。
@@ -13,7 +13,7 @@
 
 - **缺失**：①工单 10「登记核对（证据：读代码＋测试输出）」端到端零登记断言（抽查代码相符、缺证据链）；②页面冒烟证据因实施中断缺失（代码已核）；③回传 apply 无权限码 403 无端到端用例。
 - **越界**：①改工单 05 `saveAssessment` 签名（新增第 7 参 `allowAnyAssignee`）超票面影响面清单；②文件形状多 `displayNo`、`notApplicableReason` 两字段（票面七字段外）。
-- **存疑**：①apply 对冲突/全拒（HTTP 200）也记 result='success' 的 offline.return（「成功记日志」未定义此形态）；②导出拒 reduced/withdrawn 与整包换版冲突超票面字面（与 D9 一致）；③同哈希幂等只拦 status='imported'（conflict/rejected 后同文件可再回传）；④成员无分工项导出 403（D15 空集解释）；⑤五落点断言中三个借主链注释、形态偏弱。
+- **存疑**：①apply 对冲突/全拒（HTTP（超文本传输协议）200）也记 result='success' 的 offline.return（「成功记日志」未定义此形态）；②导出拒 reduced/withdrawn 与整包换版冲突超票面字面（与 D9 一致）；③同哈希幂等只拦 status='imported'（conflict/rejected 后同文件可再回传）；④成员无分工项导出 403（D15 空集解释）；⑤五落点断言中三个借主链注释、形态偏弱。
 - 其余核对通过：导出裁剪 D15、冲突判定与再校验、应用走保存路径（锁版＋派生）、不触发提交、同哈希重复导入、权限与日志接入、登记相符。
 
 ## 结论

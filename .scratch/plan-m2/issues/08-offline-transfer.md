@@ -7,7 +7,7 @@
 Spec: `.scratch/plan-m2/spec.md`（「离线导出与回传」一节、必列义务①⑤、待用户裁定 D9、D14、D15；每张票的共同约定在 Further Notes）
 
 Category: enhancement
-Status: ready-for-agent
+Status: done
 
 - [ ] 导出：`GET /api/executions/[id]/offline/export` 返回 JSON（JavaScript 对象表示法）附件（外层 `{ format: 'audit-offline-package', version: 1, … }`）；基线快照存 `offline_transfer.baseline_snapshot_json`，导出文件入存档并记 `export_file_id`、`exported_by`、`exported_at`、`transfer_key` 唯一；导出前若未锁版且有更新生效版本，先走换版（D9）（证据：服务层测试＋查库核对）
 - [ ] 范围裁剪：请求者为负责人导出整单可编辑项、为普通成员只导出本人分工项（D15）；导出不写 `first_filled_at`（不锁版）（证据：服务层测试）
@@ -55,3 +55,4 @@ Status: ready-for-agent
 
 ## Comments
 - 2026-11-26 14:4x **实施交付（窗口接手记录）**：实施子代理完成实现与测试后在浏览器冒烟阶段因 5 小时用量上限中断（14:20 重置；中断的子代理按先例不续接），遗留 dev 服务器与冒烟产物已由窗口清理。实现：`server/utils/offline-service.ts`（导出〔懒换版、范围裁剪 D15、不锁版〕、预览〔冲突按 updated_revision 判定拒绝、不自动三方合并〕、应用〔再校验、事务内走 saveAssessment 含锁版与草稿派生、不触发提交〕、同哈希重复导入先查可读 400＋唯一索引兜底）＋3 个路由＋`execution-offline-return.vue` 回传向导＋两页入口＋操作日志 offline.export/offline.return 接入。测试：`test/offline-service.test.ts` 23 项＋端到端增补。**窗口独立验证**：typecheck（类型检查）退出码 0、27 个文件 579 项全过（基线 558 只增不减）、真实库一族与真实存档未触碰；**窗口 API（应用编程接口）级探针**（隔离库＋独立存档目录）：导出（audit-offline-package v1、负责人整单 2 项）→编辑（C:1 不符合/C:2 符合）→预览（adopt 2/reject 0）→应用（imported、在线两行落库、C:1 派生草稿带编号 202611-SA-FO-JWGC-001、应用后锁版）→**同文件重复导入可读 400**→无权 403。**浏览器冒烟未完成（中断所致）**：回传向导的页面交互攒人工走查，服务端行为由端到端与探针覆盖。取舍清单因中断未及落盘——增量中可辨识的实现选择由评审 R19 核对，窗口不代拟。
+- 2026-11-26 19:0x **关票**：R19 有条件通过（必改两条＋六条口径登账本第 84 条；规范轴换新代理执行——前任撞周/月上限按先例重发）→ R20 两轴通过（文书补正两处：报告括注、账本 84⑦ 补行——R19 存疑①实漏，照补正先例留痕）。关票前独立验证：typecheck（类型检查）退出码 0、27 个文件 580 项全过、真实库一族与真实存档未触碰；窗口 API（应用编程接口）级探针另证导出→编辑→预览→应用→重复导入 400→无权 403 全链。浏览器冒烟因实施中断未完成（攒人工走查），服务端行为由端到端与服务层覆盖。
