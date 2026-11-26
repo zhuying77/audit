@@ -258,9 +258,12 @@ export function closeAndArchiveTx(d: Dbx, actor: PlanActor, issueId: number, now
     ? d.select().from(verificationRecord).where(eq(verificationRecord.verificationId, verification.id)).orderBy(asc(verificationRecord.attemptNo)).all()
     : []
   const extensions = d.select().from(extensionRequest).where(eq(extensionRequest.issueId, row.id)).orderBy(asc(extensionRequest.id)).all()
-  // 历次事件：问题名下各对象（issue 本身、确认单、延期单、验证单与验证记录）的业务事件全量收齐（对象类型并集）
+  // 历次事件：问题名下各对象（issue 本身、确认单、措施、延期单、验证单与验证记录）的业务事件全量收齐
+  // （对象类型并集——工单 05 起措施事件以 corrective_action 类型记账，并集补该条件，R12（第 12 轮）存疑①
+  // 的定向对齐：根因侧事件记在 issue 名下（root-cause-service 的口径），已由 issue 条件覆盖）
   const eventConditions = [and(eq(businessEvent.objectType, 'issue'), eq(businessEvent.objectId, row.id))]
   if (confirmation) eventConditions.push(and(eq(businessEvent.objectType, 'problem_confirmation'), eq(businessEvent.objectId, confirmation.id)))
+  if (actions.length) eventConditions.push(and(eq(businessEvent.objectType, 'corrective_action'), inArray(businessEvent.objectId, actions.map((a) => a.id))))
   if (extensions.length) eventConditions.push(and(eq(businessEvent.objectType, 'extension_request'), inArray(businessEvent.objectId, extensions.map((e) => e.id))))
   if (verification) eventConditions.push(and(eq(businessEvent.objectType, 'problem_verification'), eq(businessEvent.objectId, verification.id)))
   if (records.length) eventConditions.push(and(eq(businessEvent.objectType, 'verification_record'), inArray(businessEvent.objectId, records.map((r) => r.id))))

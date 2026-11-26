@@ -56,3 +56,43 @@ Status: ready-for-agent
 - 多部门承担与按措施分别验证（domain-002 第 3、8 条的简化边界）。
 
 ## Comments
+
+### 2026-11-27（实施子代理）工单 05 交付（未提交——提交由窗口做）
+
+**交付物（文件级）**：
+
+1. `server/utils/action-service.ts`（新建）：`createAction`（根因批准闸＋条目归属校验＋类型词表＋sortOrder 服务端按根因内递增）、`updateAction`（类型/描述/执行说明选择性修改、旧值留事件快照、问题关闭后只读）、`transitionAction`（planned（待执行）→in_progress（执行中）→completed（已完成）邻接表校验不可跳级、completed_at 记实际完成事实、可顺带执行说明、首条执行中且问题在 action_planning（措施计划）时联动转 rectifying（整改中）——乐观守卫带旧状态）、`validateReadyForVerification`（纯校验单独导出——确认单生效＋全部措施完成＋每条有说明＋每条至少一条证据，缺项逐条报出、不写库；一条措施都没有按缺项报出）、`uploadActionEvidence`/`openActionEvidence`（存档「对象＋日期」子目录 actions/<措施标识>/<年-月-日>/、file_link 对象类型 corrective_action 用途 evidence（证据）、下载记 evidence.download 操作日志）、`getActionView`（按根因分组、带问题当前期限与随带前提校验结果、can.edit 口径）。措施业务事件全部以对象类型 corrective_action 记账（制定/修改/转执行中/转完成＋证据上传）。
+2. `server/utils/closure-service.ts`：closeAndArchiveTx 的归档快照事件并集补 corrective_action 条件（R12（第 12 轮）存疑①的定向对齐——根因侧事件记在 issue 名下、已由既有 issue 条件覆盖，注释注明）。**行为变更仅此一处且向后兼容**：无措施的问题快照不含新对象类型、有措施的问题原先漏收的事件现在收齐。
+3. 七个接口（权限闸全部在取 body/表单之前、报错走 domainResult）：`GET/POST /api/issues/[id]/actions`（读视图登录即可；制定需 rectify.execute）、`PUT /api/actions/[id]`、`POST /api/actions/[id]/transition`（rectify.execute）、`GET /api/issues/[id]/verify-readiness`（预检，rectify.execute——任务书口径）、`POST /api/actions/[id]/evidence`（multipart 字段 file，rectify.execute）、`GET /api/actions/[id]/evidence/[fileId]?disposition=`（下载/预览，evidence.download——照确认单附件下载端点先例，不做任务成员范围校验）。
+4. `server/utils/issue-labels.ts`：措施类型（纠正措施/预防措施）、执行状态（待执行/执行中/已完成＋配色）、措施侧事件动作（制定措施/修改措施/转执行中/转完成/上传执行证据/移除执行证据）三组词表收拢单一来源；`server/utils/issue-ledger-service.ts`：台账详情 actions 占位点亮为按根因分组的只读摘要（ActionSummaryGroup/Row——类型/描述/执行状态/执行说明/完成时刻/证据件数；办理入口在整改办理页）。
+5. 页面：`app/pages/issues/rectify.vue` 措施与执行区块点亮——继承期限提示（措施无独立期限，展示问题当前期限）、制定表单（根因下拉＋类型下拉＋描述）、按根因分组列措施（类型/状态标签、执行说明、转执行中/转完成〔完成弹窗可顺带补说明〕/维护执行说明/上传执行证据按钮——rectify.execute＋视图 can 双闸）、证据下载/预览链接（evidence.download 显隐）、「预检提交条件」按钮（GET verify-readiness 现算）＋缺项逐条清单（演示剧本第 6 步落点）；`app/pages/issues/index.vue` 台账详情措施区块点亮（只读表格＋空组提示行——冒烟走查中发现空组渲染空表后改为提示行）。台账页「整改验证：随工单 06 点亮」占位保留。
+6. `test/action-service.test.ts`（新建，23 项，专属库 data/test-m3-action.db＋data/test-m3-action-uploads，数据准备照工单 04 测试写法——ORG（组织）1.1 四个 S（强制标准）项入账为发现项，确认单生效＋根因批准起步）。真实数据守卫照既有写法（afterAll 比对 data/audit.db 指纹与 data/uploads 快照）。
+7. `tools/smoke-m3-prep.ts` 加 `--with-actions`（隐含 --with-root-cause）：第三条（根因已批准的发现项）挂纠正＋预防措施各一、纠正走到 completed（已完成）带执行说明与一条证据（问题联动转 rectifying（整改中））、预防留 planned（待执行）——缺项提示探针直接用。未带参数时行为与工单 04 版本完全一致（回归兼容）。
+
+**自测**：`npm run typecheck`（类型检查）退出码 0（错误 0、WARN（警告）0——无同名导出告警）；`npm run test` 32 个文件 719 项全过（基线 31 文件 696 项，＋1 文件＋23 项，只增不减；最终树状态复跑一轮确认）；真实开发库 data/audit.db（mtime 2026-11-26 22:54 未变）与 data/uploads 前后未触碰；冒烟/探针产物（data/test-m3-smoke.* 与 uploads、探针脚本）已清理、服务按 PID（进程标识符）终止。
+
+**无头冒烟（隔离库 data/test-m3-smoke.db＋data/test-m3-smoke-uploads 双环境变量，PORT=3211 起服务）断言清单**：
+
+- prep（--with-actions）：5 条问题（3 发现＋2 观察）；003 根因已批准后挂纠正（已完成带说明与证据）＋预防（待执行）各一、问题已转整改中；004 根因草稿；005 根因已批准。
+- 接口探针 26 断言全过：①GET actions 视图（两根因分组、纠正已完成/预防待执行、展示问题当前期限 2026-12-10、已完成措施带说明与证据一件、事件轨迹四动作齐、随带缺项 3 条）；②探针创建第三条措施→跳级（直提完成）400「不可跳级」→转执行中 200（不重复联动）→PUT 补执行说明 200→转完成 200（completed_at 落值）→multipart 证据上传 200；③预检缺项逐条报出（探针措施三项＋预防措施三项共 6 条，按措施描述定位）→全齐后只剩预防 3 条；④受控下载 200（Content-Disposition 附件名格式）；⑤权限与形态：未登录读视图/预检/下载各 401、审计员（史国向）读视图 200＋制定 403＋预检 403、不存在问题 404（可读 message）、类型词表外 400、根因未批准（004）制定措施 400「先走根因填报与审批」。探针脚本为 UTF-8（八位元统一字符编码）源文件经 node 运行——工单 04 的 Git Bash GBK（汉字内码扩展规范）控制台内联中文乱码假象不再出现。
+- 页面走查（无头浏览器）：整改办理页 003 办理抽屉「措施与执行」区块完整渲染（继承期限提示、制定表单、根因 1 分组三措施〔类型/状态标签/描述/执行说明/完成时刻/证据下载预览链接/事件轨迹〕、根因 2 空组提示、前提校验「还有 3 项缺件」逐条列出）；点「预检提交条件」缺项刷新；页面点「转执行中」端到端生效（预防措施转执行中标签、缺项清单同步、成功提示）；台账详情抽屉措施区块（按根因分组表格——类型/描述/执行状态/执行说明/完成时刻/证据件数、空根因组提示行）＋办理时间线中文标签。
+
+**替用户先做的取舍**：
+
+1. `GET /api/issues/[id]/actions` 读视图（登录即可）不在票面接口清单里——页面区块需要数据源，照 root-analysis GET（工单 04）先例补的一个读接口，属「页面点亮」的必要接线。
+2. 「全部措施 completed（已完成）」不按空集放行——一条措施都没有时按缺项报出「还没有制定任何措施」（D9 字面未明说空集；没有措施就没有可验证的整改事实，从严）。
+3. 措施事件动作词表六条（action_created/action_updated/action_started/action_completed＋evidence_uploaded/evidence_removed 沿用 evidence-service（评估证据服务）动作名）；evidence_removed 词表已登记、本票不提供移除接口（照确认单附件先例——只有上传与下载）。
+4. transitionAction 可顺带 executionNote（完成时页面弹窗补说明）；执行说明也可单独 PUT 维护——两条路同落 execution_note 列。
+5. corrective_action 表没有 updated_revision（修订号）列——写路径乐观守卫用 updated_at 兜底（同刻并发由 SQLite（嵌入式单文件数据库）单写者串行化）。
+6. 首条执行中的联动只在 issue.status=action_planning（措施计划）时翻——验证失败回整改的问题已在 rectifying（整改中），不重复翻（updated_revision 只递增一次，测试钉住）。
+7. file_link.content_revision 对措施证据固定 1（措施无版本列可绑；uq_file_link（唯一索引）需要该列参与唯一键——词表登记处已注明的三类用法一致）。
+8. 台账详情根因区块旁的「措施执行：随工单 05 点亮」占位标签移除、改为独立「措施与执行」区块；「整改验证：随工单 06 点亮」占位保留。
+
+**留给窗口核实的点**：
+
+1. 本代理未提交任何 commit；提交与评审送审（低风险票按 process-001（v0.4 分级）一轮收口）由窗口做。
+2. evidence.download 的 403（无权限码）形态冒烟未打——种子账号全员持码（五角色都有该码），权限闸代码路径与确认单附件下载端点完全一致（requirePermission('evidence.download')），未登录 401 已打；服务层操作日志断言在测试里覆盖。
+3. verify-readiness 按任务书口径收 rectify.execute（预检是整改责任人提交前自检）；只读视图 GET actions 登录即可——若评审认为预检应放开给只读角色，改一行权限码。
+4. 页面走查只做到无头浏览器断言（区块渲染、按钮链路端到端、缺项逐条定位），视觉细节（间距/折叠/滚动）留人工抽查批次。
+5. 冒烟浏览器（IAB（内置浏览器））对该应用取不到 ARIA（无障碍）树快照——走查用页面文本＋文本限定定位器兜底，断言以页面可见文本为准；这是走查手段差异不是应用缺陷。
+

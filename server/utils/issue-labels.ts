@@ -128,6 +128,58 @@ export function rootCauseActionLabel(action: string): string {
   return ROOT_CAUSE_ACTION_LABELS[action] ?? action
 }
 
+/** 措施类型（corrective_action.action_type 词表，M3（里程碑 3，整改闭环）工单 05——ACTION-01：纠正/预防
+ *  两类；ck_action_type 约束兜底）的中文标签：措施服务视图、台账详情措施区块与整改办理页共用 */
+export const ACTION_TYPE_LABELS: Record<string, string> = {
+  corrective: '纠正措施',
+  preventive: '预防措施',
+}
+
+/** 措施类型的中文标签（词表外的编码照原样显示，不猜） */
+export function actionTypeLabel(type: string): string {
+  return ACTION_TYPE_LABELS[type] ?? type
+}
+
+/** 措施执行状态（corrective_action.execution_status 词表，M3（里程碑 3，整改闭环）工单 05——ACTION-03：
+ *  planned（待执行）→in_progress（执行中）→completed（已完成）不可跳级；ck_action_execution_status 约束
+ *  限枚举）的中文标签：措施服务视图、台账详情措施区块与整改办理页共用 */
+export const ACTION_EXECUTION_STATUS_LABELS: Record<string, string> = {
+  planned: '待执行',
+  in_progress: '执行中',
+  completed: '已完成',
+}
+
+/** 措施执行状态的中文标签（词表外的编码照原样显示，不猜） */
+export function actionExecutionStatusLabel(status: string): string {
+  return ACTION_EXECUTION_STATUS_LABELS[status] ?? status
+}
+
+/** 措施执行状态标签的配色（词表外的编码用 info（信息）——不猜） */
+export const ACTION_EXECUTION_STATUS_TYPE: Record<string, 'success' | 'info' | 'warning' | 'danger' | 'primary'> = {
+  planned: 'info',
+  in_progress: 'primary',
+  completed: 'success',
+}
+
+/** 措施执行状态标签的配色（词表外的编码用 info（信息）——不猜） */
+export function actionExecutionStatusType(status: string): 'success' | 'info' | 'warning' | 'danger' | 'primary' {
+  return ACTION_EXECUTION_STATUS_TYPE[status] ?? 'info'
+}
+
+/** 措施侧业务事件动作中文（M3（里程碑 3，整改闭环）工单 05——对象类型 corrective_action 名下六条：
+ *  制定/修改/转执行中/转完成四条＋证据上传/移除两条〔沿 evidence-service（评估证据服务）的既有动作名〕；
+ *  整改办理页措施区块的事件轨迹用这份单一来源，词表外照原样显示不猜） */
+export const ACTION_EVENT_LABELS: Record<string, string> = {
+  action_created: '制定措施', action_updated: '修改措施',
+  action_started: '转执行中', action_completed: '转完成',
+  evidence_uploaded: '上传执行证据', evidence_removed: '移除执行证据',
+}
+
+/** 措施侧动作的中文标签（词表外的编码照原样显示，不猜） */
+export function actionEventLabel(action: string): string {
+  return ACTION_EVENT_LABELS[action] ?? action
+}
+
 /** 问题办理状态的中文标签（词表外的编码照原样显示，不猜） */
 export function issueStatusLabel(status: string): string {
   return ISSUE_STATUS_LABELS[status] ?? status

@@ -30,6 +30,7 @@ import {
 import { confirmationView, type ConfirmationView } from './confirmation-service'
 import type { ObservationDispositionFact, RootAnalysisContent, RootCauseEntryView } from './root-cause-service'
 import { getRootCauseView } from './root-cause-service'
+import { getActionView } from './action-service'
 import type { PlanActor } from './plan-service'
 import { chinaDateOf } from '#shared/utils/china-date'
 
@@ -396,8 +397,30 @@ export interface RootCauseSummary {
   disposition: ObservationDispositionFact | null
 }
 
+/** 台账详情「措施与执行」区块的摘要（工单 05 点亮：按根因分组的措施清单——类型、描述、执行状态、
+ *  执行说明、完成时刻与证据件数；办理入口在整改办理页，这里只读展示——轻量摘要不含事件轨迹，
+ *  全量视图走 action-service 的 getActionView） */
+export interface ActionSummaryRow {
+  id: number
+  actionTypeLabel: string
+  description: string
+  executionStatusLabel: string
+  executionNote: string | null
+  completedAt: string | null
+  /** 证据件数（file_link 对象类型 corrective_action、用途 evidence（证据）的关联行数） */
+  evidenceCount: number
+}
+
+export interface ActionSummaryGroup {
+  rootCauseId: number
+  sortOrder: number
+  description: string
+  basis: string | null
+  actions: ActionSummaryRow[]
+}
+
 /** 问题详情（工单 01 验收「详情抽屉」条）：事实、风险三值与矩阵快照、来源与追溯区块、办理时间线；
- *  确认单与根因区块随工单 02、04 点亮；措施/验证两个占位随工单 05、06 逐张点亮；
+ *  确认单、根因与措施区块随工单 02、04、05 点亮；验证占位随工单 06 点亮；
  *  撤销事实（已撤销时）从撤销事件读回 */
 export interface IssueDetail {
   issueId: number
@@ -466,8 +489,9 @@ export interface IssueDetail {
   confirmation: ConfirmationView | null
   /** 根因区块（工单 04 点亮：审批状态、分析概要、条目、提交/审批事实与处置事实；还没进入根因分析阶段为 null） */
   rootCauseAnalysis: RootCauseSummary | null
-  /** 两个占位区块（随工单 05、06 逐张点亮；本票一律空） */
-  actions: []
+  /** 措施区块（工单 05 点亮：按根因分组的措施摘要——还没进入根因分析阶段为空数组；办理入口在整改办理页） */
+  actions: ActionSummaryGroup[]
+  /** 验证占位（随工单 06 点亮；本票一律 null） */
   verification: null
   timeline: IssueEventRow[]
   canWithdraw: boolean
@@ -588,7 +612,28 @@ export function getIssueDetail(db: Dbx, issueId: number): IssueDetail {
           }
         })()
       : null,
-    actions: [],
+    // 措施区块（工单 05 点亮）：还没进入根因分析阶段（仍在待确认，或已撤销）没有内容——空数组；
+    // 进入后按 action-service 的视图摘概要（办理入口在整改办理页，这里只读）
+    actions: row.status !== 'awaiting_confirmation' && row.ledgerStatus === 'registered'
+      ? (() => {
+          const view = getActionView(db, row.id)
+          return view.groups.map((g) => ({
+            rootCauseId: g.rootCauseId,
+            sortOrder: g.sortOrder,
+            description: g.description,
+            basis: g.basis,
+            actions: g.actions.map((a) => ({
+              id: a.id,
+              actionTypeLabel: a.actionTypeLabel,
+              description: a.description,
+              executionStatusLabel: a.executionStatusLabel,
+              executionNote: a.executionNote,
+              completedAt: a.completedAt,
+              evidenceCount: a.evidence.length,
+            })),
+          }))
+        })()
+      : [],
     verification: null,
     timeline: events,
     canWithdraw: withdrawable(row.ledgerStatus, row.status, confirmationRow?.status ?? null),

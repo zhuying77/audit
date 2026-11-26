@@ -1,20 +1,27 @@
 <script setup lang="ts">
-// 整改办理页（M3（里程碑 3，整改闭环）工单 03；工单 04 起根因区块点亮）：问题列表＋期限区块（当前期限、
-// 初始期限、计算依据快照——对照快照里的工作日清单核对届满日）＋延期申请/审批动作与延期历史＋根因分析
-// 区块（方法指引与文本字段——5Why（五问法）/鱼骨图/自由分析，不做画板、条目列表、提交/审批/退回）＋
-// 观察项处置入口（三路径对话框，理由必填——D4 决定人持 ledger.manage）；措施区块占位（随工单 05 点亮）。
-// 只读对全体登录用户开放（4.1 节管理层/查询人员行）；根因填报与提交按 rectify.execute、整体审批按
-// rectify.approve（D1）、观察项处置按 ledger.manage 显示（服务端校验不依赖按钮显隐）。根因与处置口径的
-// 唯一全列处是规格「根因分析与观察项处置（工单 04）」节：批准后分析内容与条目锁定（domain-002 第 4 条）、
-// 观察项三路径——no_action（不整改关闭）/voluntary_action（自愿整改）/upgrade（升级为发现项）。
+// 整改办理页（M3（里程碑 3，整改闭环）工单 03；工单 04 起根因区块点亮；工单 05 起措施与执行区块点亮）：
+// 问题列表＋期限区块（当前期限、初始期限、计算依据快照——对照快照里的工作日清单核对届满日）＋延期
+// 申请/审批动作与延期历史＋根因分析区块（方法指引与文本字段——5Why（五问法）/鱼骨图/自由分析，不做画板、
+// 条目列表、提交/审批/退回）＋观察项处置入口（三路径对话框，理由必填——D4 决定人持 ledger.manage）＋
+// 措施与执行区块（按根因分组列措施、创建/编辑、执行流转、证据上传下载、提交验证前提校验的缺项提示——
+// 演示剧本第 6 步「缺证据时被拒、缺项逐条定位」落点；展示问题的当前期限——措施无独立期限）。
+// 只读对全体登录用户开放（4.1 节管理层/查询人员行）；根因填报与提交、措施制定与执行按 rectify.execute、
+// 整体审批按 rectify.approve（D1）、观察项处置按 ledger.manage、证据下载按 evidence.download 显示
+//（服务端校验不依赖按钮显隐——双闸口径）。根因与处置口径的唯一全列处是规格「根因分析与观察项处置
+//（工单 04）」节：批准后分析内容与条目锁定（domain-002 第 4 条）、观察项三路径——no_action（不整改关闭）
+// /voluntary_action（自愿整改）/upgrade（升级为发现项）。措施口径的唯一全列处是规格「措施与执行（工单 05）」节：
+// 只能挂在已批准的根因下、planned（待执行）→in_progress（执行中）→completed（已完成）不可跳级、
+// 首条执行中联动问题转整改中、全部完成后方可提交验证材料。
 import type { IssueLedgerRow } from '~~/server/utils/issue-ledger-service'
 import type { DeadlineBasisSnapshot, DeadlineView } from '~~/server/utils/deadline-service'
 import type { ExtensionIssueView, ExtensionView } from '~~/server/utils/extension-service'
 import type { RootCauseView } from '~~/server/utils/root-cause-service'
+import type { ActionIssueView, ActionRowView, VerifyReadiness } from '~~/server/utils/action-service'
 import {
   issueCategoryLabel, issueStatusLabel, issueStatusType, ISSUE_STATUS_LABELS,
   OBSERVATION_DISPOSITION_LABELS, rootApprovalStatusLabel, rootApprovalStatusType,
-  rootCauseActionLabel, rootCauseMethodLabel,
+  rootCauseActionLabel, rootCauseMethodLabel, ACTION_TYPE_LABELS, actionEventLabel,
+  actionExecutionStatusType,
 } from '~~/server/utils/issue-labels'
 import { errorReason } from '~/utils/error-reason'
 import { useAuthStore } from '~/stores/auth'
@@ -22,12 +29,14 @@ import { useAuthStore } from '~/stores/auth'
 useHead({ title: '整改办理' })
 
 const auth = useAuthStore()
-/** 延期申请（rectify.execute——整改责任人） */
+/** 延期申请、根因填报、措施制定与执行（rectify.execute——整改责任人） */
 const canExecute = computed(() => auth.can('rectify.execute'))
 /** 延期审批（rectify.approve——单位领导，D1：被审计单位授权签认人员） */
 const canApprove = computed(() => auth.can('rectify.approve'))
 /** 观察项处置（ledger.manage——质量审计管理人员，D4） */
 const canDispose = computed(() => auth.can('ledger.manage'))
+/** 证据下载与预览（evidence.download——记操作日志） */
+const canDownload = computed(() => auth.can('evidence.download'))
 
 // 办理状态标签的文字与配色都从服务端 issue-labels.ts 单一来源导入（配色原先与台账页各抄一份——R10 判断题①收拢）
 const statusLabel = (s: string) => issueStatusLabel(s)
@@ -80,17 +89,22 @@ const extensionBusy = ref<string | null>(null)
 
 const issueIdOfPanel = () => extensions.value?.issueId
 
-/** 抽屉三块数据的共用装载（期限、延期、根因——根因视图同时是观察项处置入口的状态来源） */
+/** 抽屉四块数据的共用装载（期限、延期、根因、措施——根因视图同时是观察项处置入口的状态来源，
+ *  措施视图随带前提校验结果与动作口径） */
 async function fetchPanel(issueId: number) {
-  const [deadlineView, extensionView, rootView] = await Promise.all([
+  const [deadlineView, extensionView, rootView, actionView] = await Promise.all([
     $fetch<DeadlineView>(`/api/issues/${issueId}/deadline`),
     $fetch<ExtensionIssueView>(`/api/issues/${issueId}/extensions`),
     $fetch<RootCauseView>(`/api/issues/${issueId}/root-analysis`),
+    $fetch<ActionIssueView>(`/api/issues/${issueId}/actions`),
   ])
   deadline.value = deadlineView
   extensions.value = extensionView
   rootCause.value = rootView
   syncRootForm(rootView)
+  actions.value = actionView
+  readiness.value = actionView.readiness
+  syncActionForm(actionView)
 }
 
 async function openPanel(row: IssueLedgerRow) {
@@ -98,6 +112,8 @@ async function openPanel(row: IssueLedgerRow) {
   deadline.value = null
   extensions.value = null
   rootCause.value = null
+  actions.value = null
+  readiness.value = null
   panelError.value = null
   extensionForm.requestedDueOn = null
   extensionForm.reason = ''
@@ -374,6 +390,156 @@ function confirmDispose() {
   )
 }
 
+// ---------- 措施与执行区块（工单 05）：创建/编辑、执行流转、证据上传下载、前提校验缺项提示 ----------
+
+/** 措施视图（GET /api/issues/[id]/actions——按根因分组、随带前提校验结果与动作口径） */
+const actions = ref<ActionIssueView | null>(null)
+/** 措施动作的忙碌态（key 带措施标识区分各行按钮） */
+const actionBusy = ref<string | null>(null)
+/** 前提校验的展示位（初始随视图带回，预检按钮经 GET /api/issues/[id]/verify-readiness 现算刷新） */
+const readiness = ref<VerifyReadiness | null>(null)
+
+/** 制定表单（挂在已批准的根因下；类型限纠正/预防——词表 ACTION_TYPE_LABELS 单一来源） */
+const actionForm = reactive({
+  rootCauseId: null as number | null,
+  actionType: 'corrective' as string,
+  description: '',
+})
+
+/** 服务端视图回填制定表单（装载/重载后选中有效的根因——当前选择不在根因清单时回落到第一条） */
+function syncActionForm(view: ActionIssueView) {
+  if (view.groups.length === 0) {
+    actionForm.rootCauseId = null
+    return
+  }
+  if (actionForm.rootCauseId === null || !view.groups.some((g) => g.rootCauseId === actionForm.rootCauseId)) {
+    actionForm.rootCauseId = view.groups[0]!.rootCauseId
+  }
+}
+
+/** 证据上传共用一个隐藏文件输入（当前目标措施存 evidenceActionId——照台账页确认单附件的写法） */
+const evidenceInput = ref<HTMLInputElement | null>(null)
+let evidenceActionId = 0
+
+/** 措施动作的共用骨架：跑一个动作、成功提示＋重载整块、失败提示 */
+async function runActionAction(key: string, run: () => Promise<unknown>, successText: string): Promise<void> {
+  actionBusy.value = key
+  try {
+    await run()
+    ElMessage.success(successText)
+    await reloadPanel()
+    await loadIssues() // 列表的办理状态列随首条执行中的联动变化
+  } catch (err) {
+    ElMessage.error(errorReason(err, '操作失败，请稍后重试'))
+  } finally {
+    actionBusy.value = null
+  }
+}
+
+/** 制定措施（rectify.execute＋视图 can 双闸；只能挂在已批准的根因下——服务层校验） */
+function submitCreateAction() {
+  const issueId = issueIdOfPanel()
+  if (issueId === undefined) return
+  if (actionForm.rootCauseId === null || !actionForm.description.trim()) {
+    ElMessage.warning('先选根因并填写措施描述（类型限纠正/预防）')
+    return
+  }
+  void runActionAction(
+    'create',
+    () => $fetch<unknown>(`/api/issues/${issueId}/actions`, {
+      method: 'POST',
+      body: { rootCauseId: actionForm.rootCauseId, actionType: actionForm.actionType, description: actionForm.description.trim() },
+    }),
+    '措施已制定（执行状态从待执行起步；每次流转记业务事件）',
+  ).then(() => { actionForm.description = '' })
+}
+
+/** 转执行中（rectify.execute；首条转执行中的措施把问题切到整改中——服务层联动） */
+function startAction(row: ActionRowView) {
+  void runActionAction(
+    `transition-${row.id}`,
+    () => $fetch<unknown>(`/api/actions/${row.id}/transition`, { method: 'POST', body: { to: 'in_progress' } }),
+    '措施已转执行中（首条执行中的措施会把问题切到整改中）',
+  )
+}
+
+/** 转完成（rectify.execute；顺带记执行说明——可空，提交验证材料前每条都须有） */
+async function completeAction(row: ActionRowView) {
+  let note = ''
+  try {
+    const boxed = await ElMessageBox.prompt(
+      '完成时顺带记录执行说明（可空——之后也可单独维护；提交验证材料前每条措施都须有执行说明与证据）。', '转完成确认',
+      { type: 'warning', confirmButtonText: '完成', cancelButtonText: '取消', inputType: 'textarea', inputPlaceholder: '执行说明（可空）' },
+    )
+    note = String(boxed.value ?? '').trim()
+  } catch {
+    return
+  }
+  void runActionAction(
+    `transition-${row.id}`,
+    () => $fetch<unknown>(`/api/actions/${row.id}/transition`, { method: 'POST', body: note ? { to: 'completed', executionNote: note } : { to: 'completed' } }),
+    '措施已完成（完成时刻已按实际完成事实记录）',
+  )
+}
+
+/** 维护执行说明（rectify.execute；执行说明随执行维护——提交验证材料的前提之一） */
+async function editActionNote(row: ActionRowView) {
+  let note: string
+  try {
+    const boxed = await ElMessageBox.prompt('执行说明随执行维护（提交验证材料前每条措施都须有执行说明）。', '执行说明',
+      { confirmButtonText: '保存', cancelButtonText: '取消', inputType: 'textarea', inputValue: row.executionNote ?? '', inputPlaceholder: '执行说明' },
+    )
+    note = String(boxed.value ?? '').trim()
+  } catch {
+    return
+  }
+  void runActionAction(
+    `note-${row.id}`,
+    () => $fetch<unknown>(`/api/actions/${row.id}`, { method: 'PUT', body: { executionNote: note } }),
+    '执行说明已保存',
+  )
+}
+
+/** 选证据文件（措施名下上传——问题关闭前可传） */
+function pickEvidence(row: ActionRowView) {
+  evidenceActionId = row.id
+  evidenceInput.value?.click()
+}
+
+/** 上传执行证据（multipart 字段名 file；类型白名单与 20MB（兆字节）上限沿评估证据同一份） */
+async function onEvidenceFile(e: Event) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  const form = new FormData()
+  form.append('file', file)
+  await runActionAction(
+    `evidence-${evidenceActionId}`,
+    () => $fetch<unknown>(`/api/actions/${evidenceActionId}/evidence`, { method: 'POST', body: form }),
+    '执行证据已上传（下载与预览记操作日志）',
+  )
+}
+
+/** 证据下载/预览的地址（预览用 inline——浏览器原生预览） */
+function evidenceUrl(actionId: number, fileId: number, disposition: 'attachment' | 'inline' = 'attachment'): string {
+  return `/api/actions/${actionId}/evidence/${fileId}?disposition=${disposition}`
+}
+
+/** 预检提交验证条件（rectify.execute——GET verify-readiness 现算；缺项逐条定位） */
+async function precheckReadiness() {
+  const issueId = issueIdOfPanel()
+  if (issueId === undefined) return
+  actionBusy.value = 'precheck'
+  try {
+    readiness.value = await $fetch<VerifyReadiness>(`/api/issues/${issueId}/verify-readiness`)
+  } catch (err) {
+    ElMessage.error(errorReason(err, '预检失败，请稍后重试'))
+  } finally {
+    actionBusy.value = null
+  }
+}
+
 // ---------- 期限区块的展示辅助 ----------
 
 /** 已延期过（当前期限晚于初始期限——延期批准的痕迹；初始期限不改写） */
@@ -393,7 +559,7 @@ const canRequest = computed(() => {
   <div class="rectify-page">
     <h2>整改办理</h2>
     <el-alert type="info" :closable="false" class="head-note"
-      title="期限在确认单生效的同一事务按工作日历计算（初始期限此后不改写；日历或规则变化不静默重算历史）。延期由整改责任人申请、单位领导逐次审批：批准前当前期限不变，批准后旧值与新值都留在延期历史（延期不删除历史逾期事实）。根因分析在确认生效后填报、单位领导整体审批（批准后锁定）；观察项在根因批准后由质量审计管理人员三选一处置（不整改关闭／自愿整改／升级为发现项）。措施与执行随后续工单点亮。" />
+      title="期限在确认单生效的同一事务按工作日历计算（初始期限此后不改写；日历或规则变化不静默重算历史）。延期由整改责任人申请、单位领导逐次审批：批准前当前期限不变，批准后旧值与新值都留在延期历史（延期不删除历史逾期事实）。根因分析在确认生效后填报、单位领导整体审批（批准后锁定）；观察项在根因批准后由质量审计管理人员三选一处置（不整改关闭／自愿整改／升级为发现项）。措施在已批准的根因下制定并执行（责任部门与完成日期继承问题，状态逐级流转不可跳级），全部措施完成后方可提交验证材料。" />
 
     <!-- 紧凑筛选条（办理相关的两项） -->
     <div class="filter-bar">
@@ -665,12 +831,96 @@ const canRequest = computed(() => {
           <p v-else class="muted">根因分析信息加载失败或问题不存在。</p>
         </div>
 
-        <!-- 措施占位（随工单 05 点亮） -->
+        <!-- 措施与执行区块（工单 05 点亮）：按根因分组列措施、创建/编辑、执行流转、证据上传下载、前提校验缺项提示 -->
         <div class="block">
-          <h4>措施 / 执行（占位）</h4>
-          <el-space wrap>
-            <el-tag type="info">措施与执行：随工单 05 点亮</el-tag>
-          </el-space>
+          <h4>措施与执行</h4>
+          <template v-if="actions">
+            <p class="muted">
+              责任部门与完成日期继承问题（措施不设独立期限）——当前期限：<b>{{ actions.dueOn ?? '—（确认单未生效）' }}</b>；
+              措施只能挂在已批准的根因下，根因批准不锁措施的增改；问题关闭后措施只读。
+            </p>
+
+            <!-- 制定表单（rectify.execute＋视图 can 双闸——服务端口径与页面权限码两道闸） -->
+            <div v-if="canExecute && actions.can.edit" class="subform">
+              <p class="form-title">制定措施（挂在已批准的根因下；纠正针对已发生的不符合、预防针对潜在的不符合）</p>
+              <div class="form-row">
+                <el-select v-model="actionForm.rootCauseId" placeholder="选择根因" style="width: 260px">
+                  <el-option v-for="g in actions.groups" :key="g.rootCauseId" :value="g.rootCauseId"
+                    :label="`根因 ${g.sortOrder}：${g.description}`" />
+                </el-select>
+                <el-select v-model="actionForm.actionType" style="width: 130px">
+                  <el-option v-for="(label, code) in ACTION_TYPE_LABELS" :key="code" :value="code" :label="label" />
+                </el-select>
+                <el-button size="small" type="primary" :loading="actionBusy === 'create'" @click="submitCreateAction">制定</el-button>
+              </div>
+              <el-input v-model="actionForm.description" type="textarea" :rows="2" class="reason-input"
+                placeholder="措施描述（必填）" />
+            </div>
+            <p v-else-if="actions.rootApprovalStatus !== 'approved'" class="muted">
+              根因批准后在这里制定措施（当前整体审批：{{ rootApprovalStatusLabel(actions.rootApprovalStatus) }}）。
+            </p>
+            <p v-else-if="actions.status === 'closed'" class="muted">问题已关闭，措施只读。</p>
+
+            <!-- 按根因分组列措施（执行状态、执行说明、证据与事件轨迹） -->
+            <div v-for="g in actions.groups" :key="g.rootCauseId" class="subform">
+              <p class="form-title">根因 {{ g.sortOrder }}：{{ g.description }}</p>
+              <div v-for="row in g.actions" :key="row.id" class="action-row">
+                <div class="detail-head">
+                  <el-tag size="small" :type="row.actionType === 'corrective' ? 'warning' : 'primary'">{{ row.actionTypeLabel }}</el-tag>
+                  <el-tag size="small" :type="actionExecutionStatusType(row.executionStatus)">{{ row.executionStatusLabel }}</el-tag>
+                  <span class="action-desc">{{ row.description }}</span>
+                  <span v-if="row.completedAt" class="muted">完成于 {{ row.completedAt }}</span>
+                </div>
+                <p class="muted">执行说明：{{ row.executionNote ?? '—（未填写）' }}</p>
+                <!-- 执行动作（rectify.execute＋视图 can 双闸；流转不可跳级——服务层校验） -->
+                <div v-if="canExecute && actions.can.edit" class="form-row">
+                  <el-button v-if="row.executionStatus === 'planned'" size="small" type="primary"
+                    :loading="actionBusy === `transition-${row.id}`" @click="startAction(row)">转执行中</el-button>
+                  <el-button v-if="row.executionStatus === 'in_progress'" size="small" type="success"
+                    :loading="actionBusy === `transition-${row.id}`" @click="completeAction(row)">转完成</el-button>
+                  <el-button size="small" :loading="actionBusy === `note-${row.id}`" @click="editActionNote(row)">维护执行说明</el-button>
+                  <el-button size="small" :loading="actionBusy === `evidence-${row.id}`" @click="pickEvidence(row)">上传执行证据</el-button>
+                </div>
+                <!-- 证据清单（下载与预览需下载权限；成功记操作日志） -->
+                <div v-if="row.evidence.length" class="evidence-list">
+                  <span v-for="file in row.evidence" :key="file.fileId" class="evidence-item">
+                    {{ file.fileName }}（{{ file.mediaTypeLabel }}）
+                    <template v-if="canDownload">
+                      <a class="link" :href="evidenceUrl(row.id, file.fileId)" download>下载</a>
+                      <a class="link" :href="evidenceUrl(row.id, file.fileId, 'inline')" target="_blank" rel="noopener">预览</a>
+                    </template>
+                    <span v-else class="muted">（需下载权限）</span>
+                  </span>
+                </div>
+                <!-- 措施事件轨迹（制定/修改/流转/证据——历次留业务事件） -->
+                <el-timeline v-if="row.events.length" class="action-timeline">
+                  <el-timeline-item v-for="e in row.events" :key="e.id" :timestamp="`${e.occurredAt} · ${e.actorName || '—'}`">
+                    <b>{{ actionEventLabel(e.action) }}</b>
+                    <span v-if="e.comment" class="muted">（{{ e.comment }}）</span>
+                  </el-timeline-item>
+                </el-timeline>
+              </div>
+              <p v-if="g.actions.length === 0" class="muted">这条根因下还没有措施。</p>
+            </div>
+            <p v-if="actions.groups.length === 0" class="muted">还没有根因条目（先在上方根因区块填报并批准）。</p>
+
+            <!-- 提交验证的前提校验（缺项逐条定位——补齐前不能提交验证材料；预检现算不写库） -->
+            <div class="subform">
+              <p class="form-title">提交验证材料的前提</p>
+              <div v-if="canExecute" class="form-row">
+                <el-button size="small" :loading="actionBusy === 'precheck'" @click="precheckReadiness">预检提交条件</el-button>
+                <span class="muted">全部措施完成、每条有执行说明、每条至少一条证据附件，且确认单已生效——缺项逐条报出。</span>
+              </div>
+              <el-alert v-if="readiness" :type="readiness.ready ? 'success' : 'warning'" :closable="false" class="readiness-alert"
+                :title="readiness.ready ? '条件齐备：可在整改验证页提交验证材料' : `还有 ${readiness.missing.length} 项缺件——逐条补齐后才能提交验证材料`" />
+              <ul v-if="readiness && !readiness.ready" class="missing-list">
+                <li v-for="(item, index) in readiness.missing" :key="index">{{ item }}</li>
+              </ul>
+            </div>
+          </template>
+          <p v-else class="muted">措施信息加载失败或问题不存在。</p>
+          <!-- 证据上传共用一个隐藏文件输入（当前目标措施存 evidenceActionId——照台账页附件上传的写法） -->
+          <input ref="evidenceInput" type="file" class="file-input" @change="onEvidenceFile">
         </div>
       </div>
       <div v-else-if="panelLoading" class="muted">正在加载…</div>
@@ -707,4 +957,14 @@ const canRequest = computed(() => {
 .cause-row { flex-wrap: nowrap; }
 .root-timeline { margin-top: 10px; padding-left: 4px; }
 .root-timeline :deep(.el-timeline-item__timestamp) { font-size: 12px; }
+.action-row { margin-top: 8px; padding: 6px 8px; border: 1px dashed #e4e7ed; border-radius: 4px; }
+.action-desc { font-size: 13px; }
+.evidence-list { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
+.evidence-item { font-size: 12px; color: #606266; }
+.link { color: var(--el-color-primary); text-decoration: none; margin-left: 4px; }
+.action-timeline { margin-top: 6px; padding-left: 4px; }
+.action-timeline :deep(.el-timeline-item__timestamp) { font-size: 12px; }
+.readiness-alert { margin-top: 6px; }
+.missing-list { margin: 6px 0 0; padding-left: 18px; font-size: 12px; color: #606266; line-height: 1.8; }
+.file-input { display: none; }
 </style>

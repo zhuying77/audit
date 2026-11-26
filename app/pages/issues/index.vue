@@ -1,14 +1,14 @@
 <script setup lang="ts">
 // 不符合项台账页（M3（里程碑 3，整改闭环）工单 01，ISSUE-01—05；工单 02 起详情抽屉的「确认单」区块点亮、
-// 工单 04 起「根因分析」区块点亮——只读摘要，办理入口在整改办理页）：列表＋八项筛选＋详情抽屉（事实、
-// 风险三值与矩阵快照、来源追溯、办理时间线）；措施/验证两个占位随工单 05、06 逐张点亮。
+// 工单 04 起「根因分析」区块点亮、工单 05 起「措施与执行」区块点亮——都是只读摘要，办理入口在整改办理页）：
+// 列表＋八项筛选＋详情抽屉（事实、风险三值与矩阵快照、来源追溯、办理时间线）；验证占位随工单 06 点亮。
 // 只读对全体登录用户开放（需求 4.1 节管理层/查询人员行：
 // 读接口登录即可且全量）；撤销按钮按 ledger.manage 显示、确认单各动作按 confirmation.write /
 // confirmation.sign / evidence.download 显示（服务端校验不依赖按钮显隐——签认的同树校验（D2）在服务端，
 // 按钮照权限码显示）；来源差异「源评估已变化」由服务端现算（推导不写库——M2（里程碑 2，计划与执行）
 // D21 移交的问题侧）。
 import type { ConfirmationContentSnapshot, ConfirmationView } from '~~/server/utils/confirmation-service'
-import type { IssueDetail, IssueLedgerRow } from '~~/server/utils/issue-ledger-service'
+import type { ActionSummaryGroup, IssueDetail, IssueLedgerRow } from '~~/server/utils/issue-ledger-service'
 import type { RootCauseSummary } from '~~/server/utils/issue-ledger-service'
 import type { OrgNode } from '~~/server/utils/user-service'
 import type { TrackingView } from '~~/server/utils/tracking-service'
@@ -760,9 +760,41 @@ async function withdraw(row: IssueLedgerRow) {
           </template>
           <p v-else class="muted">还没进入根因分析阶段（确认单生效后点亮）。</p>
           <el-space wrap class="placeholder-row">
-            <el-tag type="info">措施执行：随工单 05 点亮</el-tag>
             <el-tag type="info">整改验证：随工单 06 点亮</el-tag>
           </el-space>
+        </div>
+
+        <!-- 措施与执行区块（工单 05 点亮：只读摘要——按根因分组的措施清单、类型/执行状态/执行说明/完成时刻/
+             证据件数；办理入口在整改办理页） -->
+        <div class="block">
+          <h4>措施与执行</h4>
+          <template v-if="detail.actions.length">
+            <div v-for="group in detail.actions" :key="group.rootCauseId" class="subform">
+              <p class="form-title">根因 {{ group.sortOrder }}：{{ group.description }}</p>
+              <el-table v-if="group.actions.length" :data="group.actions" border size="small" class="history-table">
+                <el-table-column label="类型" width="90">
+                  <template #default="{ row }">{{ (row as ActionSummaryGroup['actions'][number]).actionTypeLabel }}</template>
+                </el-table-column>
+                <el-table-column label="措施描述" min-width="170" show-overflow-tooltip>
+                  <template #default="{ row }">{{ (row as ActionSummaryGroup['actions'][number]).description }}</template>
+                </el-table-column>
+                <el-table-column label="执行状态" width="80">
+                  <template #default="{ row }">{{ (row as ActionSummaryGroup['actions'][number]).executionStatusLabel }}</template>
+                </el-table-column>
+                <el-table-column label="执行说明" min-width="140" show-overflow-tooltip>
+                  <template #default="{ row }">{{ (row as ActionSummaryGroup['actions'][number]).executionNote ?? '—（未填写）' }}</template>
+                </el-table-column>
+                <el-table-column label="完成时刻" width="165">
+                  <template #default="{ row }">{{ (row as ActionSummaryGroup['actions'][number]).completedAt ?? '—' }}</template>
+                </el-table-column>
+                <el-table-column label="证据" width="58">
+                  <template #default="{ row }">{{ (row as ActionSummaryGroup['actions'][number]).evidenceCount }} 件</template>
+                </el-table-column>
+              </el-table>
+              <p v-else class="muted">这条根因下还没有措施。</p>
+            </div>
+          </template>
+          <p v-else class="muted">还没有措施（根因批准后由整改责任人在整改办理页制定并执行）。</p>
         </div>
 
         <div v-if="detail.withdrawal" class="block">

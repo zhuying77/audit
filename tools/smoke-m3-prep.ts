@@ -1,5 +1,5 @@
 // 冒烟前置数据脚本（M3（里程碑 3，整改闭环）工单 01「不符合项台账」、工单 02「现场问题确认单」、
-// 工单 03「期限计算与延期」与工单 04「根因分析与观察项处置」无头冒烟专用；不进测试基线）：
+// 工单 03「期限计算与延期」、工单 04「根因分析与观察项处置」与工单 05「措施与执行」无头冒烟专用；不进测试基线）：
 // 向专属隔离库写入「发布分册→标准检查单→批次审批发布→任务/成员/负责人→下发→填写→提交入账」的链条数据，
 // 产出两条已入账问题（第一条的源评估结论已翻转——台账差异标记用；第二条保持待确认——受控撤销用）。
 // 工单 02 起加参数 --with-confirmation：再产出第三条已入账问题，并把它的确认单在脚本里走到签认生效
@@ -11,7 +11,10 @@
 // 第三条（发现项）走「保存根因分析→提交审批→单位领导批准」（根因已批准的发现项——整改办理页根因区块展示用）；
 // 另产出两条观察项问题（第四、五条）各走完确认单生效与根因批准，供观察项处置探针（voluntary_action 与
 // no_action 两路——处置动作本身留给冒烟探针经接口打）。
-// 运行：npx tsx tools/smoke-m3-prep.ts [--with-confirmation] [--with-extension] [--with-root-cause]
+// 工单 05 起加参数 --with-actions（隐含 --with-root-cause）：第三条（根因已批准的发现项）挂纠正＋预防措施各一，
+// 纠正措施走到 completed（已完成）带执行说明与一条证据（问题联动转 rectifying（整改中）——首条执行中的联动），
+// 预防措施留在 planned（待执行），供整改办理页措施区块与前提校验缺项提示（缺未完成项）展示用。
+// 运行：npx tsx tools/smoke-m3-prep.ts [--with-confirmation] [--with-extension] [--with-root-cause] [--with-actions]
 //（连库经 DATABASE_URL 显式指向专属库 data/test-m3-smoke.db；存档目录同查 UPLOAD_DIR——两个环境变量都显式
 // 指向 data/test- 前缀，写法照 tools/smoke-m2-prep.ts）
 import { readFileSync } from 'node:fs'
@@ -21,7 +24,7 @@ import { migrate } from 'drizzle-orm/better-sqlite3/migrator'
 import { useDb } from '../server/db'
 import { seed } from '../server/db/seed'
 import {
-  appUser, assessment, auditPlanEntry, checklist, checklistExecution, issue, organization, planChecklist,
+  appUser, assessment, auditPlanEntry, checklist, checklistExecution, correctiveAction, issue, organization, planChecklist, rootCause,
 } from '../server/db/schema'
 import { importDocx } from '../server/utils/import-service'
 import { confirmMany } from '../server/utils/review-service'
@@ -39,8 +42,12 @@ import { approve, request } from '../server/utils/extension-service'
 import {
   approveRootCause, saveAnalysis, submitRootCause,
 } from '../server/utils/root-cause-service'
+import {
+  createAction, transitionAction, uploadActionEvidence,
+} from '../server/utils/action-service'
 
-const WITH_ROOT_CAUSE = process.argv.includes('--with-root-cause')
+const WITH_ACTIONS = process.argv.includes('--with-actions')
+const WITH_ROOT_CAUSE = process.argv.includes('--with-root-cause') || WITH_ACTIONS
 const WITH_CONFIRMATION = process.argv.includes('--with-confirmation') || process.argv.includes('--with-extension') || WITH_ROOT_CAUSE
 
 const dbUrl = process.env.DATABASE_URL
@@ -221,6 +228,37 @@ async function main() {
               throw new Error(`观察项草稿态不对：${obsDraft!.number}`)
             console.log(`  观察项全链探针用（根因草稿——探针经接口走保存→提交→退回→重提→批准＋voluntary_action 处置）：${obs.number}`)
           }
+        }
+
+        // --with-actions（工单 05 冒烟）：第三条（根因已批准的发现项）挂纠正＋预防措施各一；
+        // 纠正措施走到 completed（已完成）带执行说明与一条证据（首条执行中的联动把问题转 rectifying（整改中）），
+        // 预防措施留在 planned（待执行）——前提校验的缺项提示（缺未完成项）探针直接用
+        if (WITH_ACTIONS) {
+          const causes = db.select().from(rootCause).where(eq(rootCause.issueId, third.id)).orderBy(asc(rootCause.sortOrder)).all()
+          if (causes.length < 1) throw new Error('第三条问题没有根因条目')
+          createAction(db, ACTOR, third.id, {
+            rootCauseId: causes[0]!.id, actionType: 'corrective',
+            description: '冒烟纠正措施：更新现场作业指导书并逐项核对签署。',
+          }, NOW)
+          createAction(db, ACTOR, third.id, {
+            rootCauseId: causes[0]!.id, actionType: 'preventive',
+            description: '冒烟预防措施：发布流程加入现场核对检查点。',
+          }, NOW)
+          const actions = db.select().from(correctiveAction).where(eq(correctiveAction.rootCauseId, causes[0]!.id))
+            .orderBy(asc(correctiveAction.sortOrder)).all()
+          if (actions.length !== 2) throw new Error(`措施数量不对：${actions.length}（期望 2）`)
+          transitionAction(db, ACTOR, actions[0]!.id, { to: 'in_progress' }, NOW)
+          transitionAction(db, ACTOR, actions[0]!.id, {
+            to: 'completed',
+            executionNote: '冒烟执行说明：两处指导书已换版，签署补齐，附核对照片。',
+          }, NOW)
+          uploadActionEvidence(db, ACTOR, actions[0]!.id, {
+            originalName: '冒烟执行证据.txt', mediaType: 'text/plain',
+            data: Buffer.from('冒烟用执行证据：核对照片清单与换版记录。', 'utf8'),
+          }, NOW)
+          const [after] = db.select().from(issue).where(eq(issue.id, third.id)).limit(1).all()
+          if (after!.status !== 'rectifying') throw new Error(`首条执行中的联动状态不对：status=${after!.status}`)
+          console.log(`  措施链用（纠正已完成带说明与证据、预防待执行、问题已转整改中）：${third.number}`)
         }
       }
   }
