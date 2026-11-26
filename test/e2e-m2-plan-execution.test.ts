@@ -1,4 +1,4 @@
-// 计划与执行切片（M2（里程碑 2，计划与执行））工单 01＋02 组票、工单 04 与工单 05＋07 组票的接口层端到端测试：
+// 计划与执行切片（M2（里程碑 2，计划与执行））工单 01＋02 组票、工单 04 与工单 05＋07 组票、工单 09 的接口层端到端测试：
 // 真实构建、装种子、真实登录（演示管理员持 plan.write 与 plan.approve）；从发布真实 ORG（组织）分册、
 // 生成标准检查单与发布一张模板起步，覆盖各工单的接口主链：
 // - 工单 01：建批次、录条目（可一并预挂）、批次详情、覆盖预演、复制与删除条目、批次删除；
@@ -14,22 +14,26 @@
 //   锁版与版本清单消费、临时项追加、改派；
 // - 工单 07：草稿问题派生（编号在派生时分配）→ 提交预检缺项 → 提交（正式入账、快照、first_submitted_at）→
 //   复核退回（意见必填）→ D21 翻转重提（不重复入账）→ 通过锁定 → 提交历史快照 → 完成率数字（与工单 01 的
-//   completionRate 同一份）→ 403/401/400 形态。
+//   completionRate 同一份）→ 403/401/400 形态；
+// - 工单 09：跟踪查询（筛选与 400 形态、实例明细、总体与按条目完成率、频次到期预警区）与催办
+//   （临期任务建通知与事件、同日去重、无权 403、未登录 401、不临期 400、对象不存在 404）。
 // 隔离约定同既有端到端文件：只用 data/test-m2-plan-e2e 前缀的专属库与存档目录，结束时比对真实存档与开发库快照。
 import { readFileSync } from 'node:fs'
 import { afterAll, describe, expect, it } from 'vitest'
 import { FetchError } from 'ofetch'
 import { and, eq } from 'drizzle-orm'
-import { assessment, auditItem, businessEvent, checklist, checklistExecution, checklistItem, checklistVersion, issue } from '../server/db/schema'
+import { assessment, auditItem, businessEvent, checklist, checklistExecution, checklistItem, checklistVersion, issue, notification } from '../server/db/schema'
 import type { PlanBatchDetail, BatchListRow, PlanEntryView } from '../server/utils/plan-service'
 import type { CoveragePreview, CompletionRate } from '../server/utils/plan-derivation'
-import { completionRate } from '../server/utils/plan-derivation'
+import { addMonths, completionRate } from '../server/utils/plan-derivation'
 import type { ChecklistListRow, ChecklistDetail, ChecklistVersionSummary } from '../server/utils/checklist-query-service'
 import type { PublishedTemplateRow } from '../server/utils/checklist-template-service'
 import type { MonthlyEntryRow, TaskDetailView } from '../server/utils/task-dispatch-service'
 import type { ExecutionDetailView, ExecutionQueueRow, AssessmentItemView } from '../server/utils/execution-service'
 import type { SubmissionCheck, SubmissionRow } from '../server/utils/submission-service'
+import type { TrackingView, TrackingTaskRow, RemindOutcome } from '../server/utils/tracking-service'
 import type { OrgNode, UserProfile } from '../server/utils/user-service'
+import { todayInChina } from '../shared/utils/china-date'
 import { apiFetch, clearSession, loginAs, setupSeededServer } from './helpers/api-session'
 import { createTestIsolation } from './helpers/test-isolation'
 
@@ -911,5 +915,134 @@ describe('工单 07：草稿→提交→入账→退回→重提→通过全链�
     await loginAs('admin')
     const done = await apiFetch<{ items: ExecutionQueueRow[] }>('/api/executions?view=done')
     expect(done.items.map((r) => r.executionId).sort()).toEqual([execOrg, execTpl].sort())
+  })
+})
+
+// ———————————————— 工单 09：计划执行跟踪与催办 ————————————————
+
+describe('工单 09：计划执行跟踪与催办', () => {
+  /** 日期平移 n 天（基于服务端回传的「今天」，避免测试机时区影响） */
+  const shiftDays = (date: string, n: number) => todayInChina(new Date(Date.parse(`${date}T00:00:00Z`) + n * 86400000))
+
+  it('跟踪查询：任务明细（实例带首次提交）、总体与按条目完成率、频次到期预警区；完成率与 completionRate 同一份', async () => {
+    await loginAs('admin')
+    const view = await apiFetch<TrackingView>('/api/plans/tracking?year=2027')
+    // 任务明细：主链条目（AP-2026-001，两张实例都已提交）；专项条目还没有任务（不出现在任务行里）
+    const task = view.tasks.find((t) => t.taskCode === 'AP-2026-001')!
+    expect(task).toBeDefined()
+    expect(task.entryCode).toBe('PE-2027-0001')
+    expect(task.instances).toHaveLength(2)
+    expect(task.instances.every((i) => i.firstSubmittedOn !== null && i.statusLabel === '已复核')).toBe(true)
+    expect(task.instances.map((i) => i.checklistCode).sort()).toEqual([expect.any(String), 'ORG 1.1']) // 一张标准单＋一张转单（转单编号在前）
+    expect(task.deadline).toBeNull() // 结束日期 2027-03-31，不临期
+    // 完成率：总体（年度切片）与 completionRate 同一份；按条目 2/2
+    expect(view.completion).toEqual({ numerator: 2, denominator: 2, rate: 1 })
+    expect(view.completion).toEqual(completionRate(db, { planYear: 2027 }, new Date().toISOString()))
+    expect(task.completion).toEqual({ numerator: 2, denominator: 2, rate: 1 })
+    // 频次到期预警区：南京×组织一条（首次提交事实在今天、条目 FA（全面审计）→ 注册期档 24 个月）
+    expect(view.frequencyBoard).toHaveLength(1)
+    expect(view.frequencyBoard[0]).toMatchObject({
+      unitName: '南京分公司', discipline: 'ORG', lastAuditOn: view.today, hint: 'ok',
+    })
+    expect(view.frequencyBoard[0]!.nextDueOn).toBe(addMonths(view.today, 24))
+  })
+
+  it('月份筛选与筛选值不合法 400：命中按任务起止区间；年度/月份/类型各一个坏值用例', async () => {
+    await loginAs('admin')
+    const march = await apiFetch<TrackingView>('/api/plans/tracking?month=2027-03')
+    expect(march.tasks.map((t) => t.taskCode)).toEqual(['AP-2026-001'])
+    const thisMonth = await apiFetch<TrackingView>(`/api/plans/tracking?month=${todayInChina().slice(0, 7)}`)
+    expect(thisMonth.tasks).toHaveLength(0) // AP-2026-001 在 2027-03；当前月还没有任务
+    for (const [name, bad] of [['年度', 'year=abc'], ['月份', 'month=2027-13'], ['类型', 'auditType=XX']] as const) {
+      const res = await apiFetch(`/api/plans/tracking?${bad}`).catch((e: unknown) => e)
+      expect((res as FetchError<any>).statusCode).toBe(400)
+      expect(rejectReason(res)).toContain(name === '年度' ? '年度' : name === '月份' ? '年-月' : '审计类型不合法')
+    }
+    // 读接口只要登录：审计员可看；未登录 401
+    await loginAs('zhangzhiming')
+    expect((await apiFetch<TrackingView>('/api/plans/tracking')).tasks.length).toBeGreaterThan(0)
+    clearSession()
+    const unauth = await apiFetch('/api/plans/tracking').catch((e: unknown) => e)
+    expect((unauth as FetchError<any>).statusCode).toBe(401)
+  })
+
+  it('催办主链：给专项条目建任务并排期到临期（今天±2 天）→ 跟踪页看到临期标记与按条目 0/1 → 催办建通知与事件', async () => {
+    await loginAs('admin')
+    // 专项条目（PE-2027-0002，已批准）首次排期建任务
+    const specials = await apiFetch<{ items: PlanEntryView[] }>('/api/plans/specials')
+    const specialEntry = specials.items.find((e) => e.code === 'PE-2027-0002')!
+    expect(specialEntry.status).toBe('active')
+    const created = await apiFetch<{ taskId: number; code: string }>('/api/tasks', {
+      method: 'POST', body: { planEntryId: specialEntry.id },
+    })
+    const taskId09 = created.taskId
+    expect(created.code).toMatch(/^AP-\d{4}-\d{3}$/)
+    // 排期到临期：起＝今天−1、止＝今天＋2（3 日内临期档）；组长、成员、负责人、下发
+    const base = await apiFetch<TrackingView>('/api/plans/tracking')
+    const startDate = shiftDays(base.today, -1)
+    const endDate = shiftDays(base.today, 2)
+    await apiFetch(`/api/tasks/${taskId09}`, {
+      method: 'PATCH',
+      body: { schedule: { startDate, endDate, leaderId } },
+    })
+    await apiFetch(`/api/tasks/${taskId09}`, { method: 'PATCH', body: { members: [leaderId] } })
+    const detail = await apiFetch<TaskDetailView>(`/api/tasks/${taskId09}`)
+    const rowId = detail.rows[0]!.id
+    await apiFetch(`/api/tasks/${taskId09}`, { method: 'PATCH', body: { owner: { planChecklistId: rowId, userId: leaderId } } })
+    await apiFetch(`/api/tasks/${taskId09}/dispatch`, { method: 'POST', body: { planChecklistIds: [rowId] } })
+
+    // 跟踪页（当月）：新任务带 3 日内临期标记、实例未提交、按条目完成率 0/1；总体分母含专项行
+    const view = await apiFetch<TrackingView>(`/api/plans/tracking?month=${endDate.slice(0, 7)}`)
+    const marked = view.tasks.find((t) => t.taskId === taskId09)!
+    expect(marked).toBeDefined()
+    expect(marked.deadline).toMatchObject({ hint: 'due_soon', windowDays: 3, daysLeft: 2, endDate })
+    expect(marked.completion).toEqual({ numerator: 0, denominator: 1, rate: 0 })
+    expect(marked.instances[0]).toMatchObject({ statusLabel: '未开始', firstSubmittedOn: null })
+    const unfiltered = await apiFetch<TrackingView>('/api/plans/tracking')
+    expect(unfiltered.completion).toEqual({ numerator: 2, denominator: 3, rate: 2 / 3 }) // 年度 2＋专项 1 行
+
+    // 催办：组长（同时是唯一未完成实例的负责人，去重后一人）建一条通知＋一条事件
+    const outcome = await apiFetch<RemindOutcome>(`/api/tasks/${taskId09}/remind`, { method: 'POST' })
+    expect(outcome).toMatchObject({ notifiedCount: 1, skippedCount: 0, hint: 'due_soon' })
+    expect(outcome.recipients.map((r) => [r.displayName, r.role])).toEqual([['史国向', 'leader']])
+    const rows = db.select().from(notification).where(eq(notification.objectId, taskId09)).all()
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({
+      eventKey: `task.remind.${taskId09}.${base.today}`,
+      category: '临期', urgency: 'normal', objectType: 'audit_task',
+    })
+    expect(rows[0]!.content).toContain(endDate)
+    const [event] = db.select().from(businessEvent)
+      .where(and(eq(businessEvent.objectType, 'audit_task'), eq(businessEvent.objectId, taskId09), eq(businessEvent.action, 'reminded'))).all()
+    expect(event).toBeDefined()
+
+    // 同日重复催办：不重复建通知（uq_notification_event 兜底），调用成功、事件再记
+    const again = await apiFetch<RemindOutcome>(`/api/tasks/${taskId09}/remind`, { method: 'POST' })
+    expect(again).toMatchObject({ notifiedCount: 0, skippedCount: 1 })
+    expect(db.select().from(notification).where(eq(notification.objectId, taskId09)).all()).toHaveLength(1)
+    expect(db.select().from(businessEvent)
+      .where(and(eq(businessEvent.objectType, 'audit_task'), eq(businessEvent.objectId, taskId09), eq(businessEvent.action, 'reminded'))).all()).toHaveLength(2)
+  })
+
+  it('催办权限与存在性：未登录 401、审计员（无 plan.write）403、不临期 400、对象不存在 404', async () => {
+    // 主链任务（AP-2026-001，结束日期 2027-03——不临期）的标识从跟踪接口按编号定位
+    await loginAs('admin')
+    const view = await apiFetch<TrackingView>('/api/plans/tracking')
+    const mainTask = view.tasks.find((t) => t.taskCode === 'AP-2026-001')!
+    expect(mainTask).toBeDefined()
+    clearSession()
+    const unauth = await apiFetch(`/api/tasks/${mainTask.taskId}/remind`, { method: 'POST' }).catch((e: unknown) => e)
+    expect((unauth as FetchError<any>).statusCode).toBe(401)
+    await loginAs('zhangzhiming')
+    const forbidden = await apiFetch(`/api/tasks/${mainTask.taskId}/remind`, { method: 'POST' }).catch((e: unknown) => e)
+    expect((forbidden as FetchError<any>).statusCode).toBe(403)
+    expect(rejectReason(forbidden)).toContain('催办')
+    await loginAs('admin')
+    // 不临期的任务催办被拒（结束日期在 2027-03）
+    const notDue = await apiFetch(`/api/tasks/${mainTask.taskId}/remind`, { method: 'POST' }).catch((e: unknown) => e)
+    expect((notDue as FetchError<any>).statusCode).toBe(400)
+    expect(rejectReason(notDue)).toContain('尚未临期')
+    const absent = await apiFetch('/api/tasks/999999/remind', { method: 'POST' }).catch((e: unknown) => e)
+    expect((absent as FetchError<any>).statusCode).toBe(404)
   })
 })

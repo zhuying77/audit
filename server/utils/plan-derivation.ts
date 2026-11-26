@@ -11,6 +11,8 @@
 // - 完成率（completionRate）：口径唯一全列处见 .scratch/plan-m2/spec.md「提交复核与完成口径」节——
 //   分子＝有效计划范围内 first_submitted_at 非空的实例数；分母＝当前有效 plan_checklist（挂已发布年度批次或
 //   已批准专项的 active 条目、行状态 active，调减转 reduced 的退出）；各检查单等权；本票先建函数与测试，页面消费在工单 09。
+//   工单 09 追加：completionRateByEntry（同一份分母行按条目聚合——跟踪页「按条目」口径）与
+//   lastAuditFacts 的 auditType 字段（最近一次事实的条目审计类型，频次预警区的档位映射用）——口径不变，只加薄查询层。
 // 「今天」全部可传参（shared/utils/china-date.ts 的偏移换算），测试里可给定日期。
 import { and, eq, isNotNull } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
@@ -121,6 +123,8 @@ export interface LastAuditFact {
   lastAt: string
   /** 同上的中国时区日期（「年-月-日」） */
   lastOn: string
+  /** 最近一次事实所在条目的审计类型（频次档位映射 D13 用——工单 09 预警区消费） */
+  auditType: string
   /** 聚合的实例数（同一单位×专业多次提交取最近，计数供核对） */
   samples: number
 }
@@ -147,6 +151,7 @@ export function lastAuditFacts(db: Dbx): LastAuditFact[] {
   const rows = db.select({
     unitId: auditPlanEntry.auditedUnitId,
     unitName: organization.name,
+    auditType: auditPlanEntry.auditType,
     submittedAt: checklistExecution.firstSubmittedAt,
     scopeJson: checklistVersion.applicableScopeJson,
   }).from(checklistExecution)
@@ -156,19 +161,22 @@ export function lastAuditFacts(db: Dbx): LastAuditFact[] {
     .innerJoin(checklistVersion, eq(checklistExecution.checklistVersionId, checklistVersion.id))
     .where(and(isNotNull(checklistExecution.firstSubmittedAt), eq(auditPlanEntry.sourceType, 'annual')))
     .all()
-  // 聚合：单位×专业 → 最近一次
-  const best = new Map<string, { unitId: number; unitName: string; discipline: string; lastAt: string; samples: number }>()
+  // 聚合：单位×专业 → 最近一次（时间串字典序即时间序；审计类型随最近一次事实走——它决定下次到期日的档位）
+  const best = new Map<string, { unitId: number; unitName: string; discipline: string; lastAt: string; auditType: string; samples: number }>()
   for (const row of rows) {
     if (!row.submittedAt) continue
     for (const discipline of new Set(parseScopeDisciplines(row.scopeJson))) {
       const key = `${row.unitId}|${discipline}`
       const current = best.get(key)
       if (!current) {
-        best.set(key, { unitId: row.unitId, unitName: row.unitName, discipline, lastAt: row.submittedAt, samples: 1 })
+        best.set(key, { unitId: row.unitId, unitName: row.unitName, discipline, lastAt: row.submittedAt, auditType: row.auditType, samples: 1 })
         continue
       }
       current.samples += 1
-      if (row.submittedAt > current.lastAt) current.lastAt = row.submittedAt
+      if (row.submittedAt > current.lastAt) {
+        current.lastAt = row.submittedAt
+        current.auditType = row.auditType
+      }
     }
   }
   return [...best.values()].map((f) => ({ ...f, lastOn: chinaDateOf(f.lastAt) }))
@@ -362,20 +370,35 @@ export interface CompletionRate {
   rate: number | null
 }
 
+/** 完成率分母的一行事实（completionRate 与按条目聚合共用同一份查询——工单 09 加的薄查询层，口径不变） */
+export interface CompletionRowFact {
+  planChecklistId: number
+  planChecklistStatus: string
+  planEntryId: number
+  entryCode: string
+  entryName: string
+  entryStatus: string
+  unitId: number
+  sourceType: string
+  batchId: number | null
+  batchStatus: string | null
+  batchYear: number | null
+  submittedAt: string | null
+}
+
 /**
- * 检查完成率（口径唯一全列处见 .scratch/plan-m2/spec.md「提交复核与完成口径」节，工单与页面引用不复述）：
- * 分母＝当前有效 plan_checklist——挂在 active 条目（年度条目随整批发布转 active、专项条目批准转 active）、
+ * 完成率口径的分母行（口径唯一全列处见 .scratch/plan-m2/spec.md「提交复核与完成口径」节）：
+ * 当前有效 plan_checklist——挂在 active 条目（年度条目随整批发布转 active、专项条目批准转 active）、
  * 行状态 active（调减转 reduced 的退出）的预挂检查单行（检查单引用行与模板行都算——模板行在月度工作区
- * 转单后行 id 不变、仍是同一条有效计划行）；分子＝其中已有实例且 first_submitted_at 非空的行数。
- * 各检查单等权、退回不扣减、重提不重复（首次提交事实只记一次）。推导只读、不回写库。
- * 「今天」参数为签名预留（当前口径不依赖时间），带下划线以免未使用告警。
+ * 转单后行 id 不变、仍是同一条有效计划行），带出实例的首次提交事实（分子依据）。只读。
  */
-export function completionRate(db: Dbx, filter: CompletionFilter, _now: string): CompletionRate {
-  // 分母：有效条目的有效预挂行（年度条目经批次对年度筛选）
-  const denominatorRows = db.select({
+function completionRowFacts(db: Dbx): CompletionRowFact[] {
+  const rows = db.select({
     planChecklistId: planChecklist.id,
     planChecklistStatus: planChecklist.status,
     planEntryId: planChecklist.planEntryId,
+    entryCode: auditPlanEntry.code,
+    entryName: auditPlanEntry.name,
     entryStatus: auditPlanEntry.status,
     unitId: auditPlanEntry.auditedUnitId,
     sourceType: auditPlanEntry.sourceType,
@@ -388,16 +411,60 @@ export function completionRate(db: Dbx, filter: CompletionFilter, _now: string):
     .leftJoin(auditPlanBatch, eq(auditPlanEntry.batchId, auditPlanBatch.id))
     .leftJoin(checklistExecution, eq(checklistExecution.planChecklistId, planChecklist.id))
     .all()
-
-  const inDenominator = denominatorRows.filter((row) => {
+  return rows.filter((row) => {
     if (row.planChecklistStatus !== 'active') return false // 调减转 reduced 的退出分母
     if (row.entryStatus !== 'active') return false
     if (row.sourceType === 'annual' && row.batchStatus !== 'published') return false
-    if (filter.planYear !== undefined && row.batchYear !== filter.planYear) return false
-    if (filter.unitId !== undefined && row.unitId !== filter.unitId) return false
     return true
   })
-  const numerator = inDenominator.filter((row) => row.submittedAt !== null).length
-  const denominator = inDenominator.length
+}
+
+/** 行是否落入完成率切片：年度切片经批次（专项条目不挂批次、不进年度切片）；单位切片按条目单位 */
+const inCompletionSlice = (row: CompletionRowFact, filter: CompletionFilter): boolean =>
+  (filter.planYear === undefined || row.batchYear === filter.planYear)
+  && (filter.unitId === undefined || row.unitId === filter.unitId)
+
+/**
+ * 检查完成率（口径唯一全列处见 .scratch/plan-m2/spec.md「提交复核与完成口径」节，工单与页面引用不复述）：
+ * 分母＝当前有效 plan_checklist（completionRowFacts 的口径）；分子＝其中已有实例且 first_submitted_at 非空的行数。
+ * 各检查单等权、退回不扣减、重提不重复（首次提交事实只记一次）。推导只读、不回写库。
+ * 「今天」参数为签名预留（当前口径不依赖时间），带下划线以免未使用告警。
+ */
+export function completionRate(db: Dbx, filter: CompletionFilter, _now: string): CompletionRate {
+  const rows = completionRowFacts(db).filter((row) => inCompletionSlice(row, filter))
+  const numerator = rows.filter((row) => row.submittedAt !== null).length
+  const denominator = rows.length
   return { numerator, denominator, rate: denominator === 0 ? null : numerator / denominator }
+}
+
+/** 按条目的完成率（工单 09 跟踪页「按条目」口径）：同一份分母行集合按条目聚合，切片规则与总体同一套 */
+export interface EntryCompletionRow {
+  entryId: number
+  entryCode: string
+  entryName: string
+  numerator: number
+  denominator: number
+  rate: number | null
+}
+
+/**
+ * 按条目的完成率（工单 09）：completionRowFacts 的同一份行集合按条目分组——分子＝该条目下
+ * first_submitted_at 非空的有效行数、分母＝该条目下的有效行数；空分母 rate 为 null（「—」）。
+ * 推导只读、不回写库。「今天」参数为签名预留（口径不依赖时间）。
+ */
+export function completionRateByEntry(db: Dbx, filter: CompletionFilter, _now: string): EntryCompletionRow[] {
+  const byEntry = new Map<number, EntryCompletionRow>()
+  for (const row of completionRowFacts(db)) {
+    if (!inCompletionSlice(row, filter)) continue
+    const entry = byEntry.get(row.planEntryId) ?? {
+      entryId: row.planEntryId, entryCode: row.entryCode, entryName: row.entryName,
+      numerator: 0, denominator: 0, rate: null as number | null,
+    }
+    entry.denominator += 1
+    if (row.submittedAt !== null) entry.numerator += 1
+    byEntry.set(row.planEntryId, entry)
+  }
+  return [...byEntry.values()]
+    .map((entry) => ({ ...entry, rate: entry.denominator === 0 ? null : entry.numerator / entry.denominator }))
+    .sort((a, z) => a.entryCode.localeCompare(z.entryCode, undefined, { numeric: true }))
 }
