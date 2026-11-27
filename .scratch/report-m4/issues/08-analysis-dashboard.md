@@ -28,7 +28,7 @@ Status: ready-for-agent
 
 - `AGENTS.md`、`docs/agents/project-context.md`、`docs/agents/multi-agent.md`、`docs/adr/`（两份架构决策记录，连同文末的修订记录）——开工前必读，是入口文件的硬性要求。
 - 规格的「数据分析看板（工单 08）」节（四页口径唯一全列处，逐句对齐）、义务①②、待用户裁定 D10、「每张票的共同约定」。
-- 需求说明书 6.3 节与 6.3.1—6.3.4 四小节、2.5 节统计概念；`.scratch/rect-m3/spec.md` 的 M3/M4 边界（关闭归档事实是本票取数基础）。
+- 需求说明书 6.3 节与 6.3.1—6.3.4 四小节、2.5 节统计概念；`.scratch/rect-m3/spec.md` 的 M3（里程碑 3，整改闭环）/M4（里程碑 4，报告）边界（关闭归档事实是本票取数基础）。
 - `server/db/schema.ts` 的 `issue`（`discovered_on`/`closed_at`/`ledger_status`/`category`/来源快照）、`assessment`/`checklist_execution`/`audit_task`（追溯链）；工单 02 的引擎模块与工单 06 的导出服务。
 
 ### 做法

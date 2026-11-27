@@ -16,7 +16,8 @@ Status: ready-for-agent
 - [ ] 注册期管理（CR-01）：新建（编码唯一、名称、起止、目标标准版本限已发布、专业范围默认全部适用专业可收窄、公司信息）、编辑（未被报告引用时可改，已被引用只读——纠错另建新期）、active/historical；**期间重叠校验**（与既有各期含 historical 不重叠，服务层校验可读原因；`ck_period_range` 库层兜底）；创建/变更记业务事件（对象类型 `registration_period`）（证据：服务层测试——重叠被拒可读、起止倒挂被拒、引用后编辑被拒）
 - [ ] 报告模板管理（REPORT-01—03）：两类模板的创建、复制（新编码草稿）、编辑（仅草稿）、修订（对已发布模板编辑生成新修订号草稿）、发布（同编码旧发布版自动转 historical——`uq_report_template_published` 单活跃兜底）、停用；章节配置存 `content_json`（必选章节八项沿规格，可调排序与显示）；`validation_note` 校核说明（界面文案明确「内部校核，非 IATA（国际航协）格式认证」）；模板动作记业务事件（对象类型 `report_template`）；JSON（JavaScript 对象表示法）导入导出带格式标记 `audit-report-template`、结构版本 1（导入校验结构、拒绝未知字段——EXPORT-06），导出另记操作日志（证据：服务层测试——修订成新版本、旧版自动 historical、重复发布被唯一索引挡、坏 JSON（JavaScript 对象表示法）导入 400 可读）
 - [ ] 输出参数配置页（D8）：编辑 `report_output` 写新修订号（旧版自动转 historical（历史）——照 `app_setting` 版本化惯例）、修改记操作日志动作 `config.update`（对象＝配置编码 `report_output`）；页面只读登录即可、修改需 `report.template.manage`（证据：服务层测试——写入产生新修订、旧版 historical、日志行落库）
-- [ ] 编号接入：取号函数对 AR（审计报告）种类可用（模式与分组键照规格「数据约定」编号条——TYPE＝任务条目审计类型、SITE＝单位编码；本票只做函数与测试，建单消费在工单 05）（证据：服务层测试——分组递增、宽度取 sequenceWidth（序号宽度））
+- [ ] 编号接入：取号函数对 AR（审计报告）种类可用（模式与分组键照规格「数据约定」编号条——唯一全列处、票面不复述；本票只做函数与测试，建单消费在工单 05）（证据：服务层测试——分组递增、宽度取 sequenceWidth（序号宽度））
+- [ ] 模板适用版本（REPORT-01「记录来源和适用版本」）：创建/修订可记适用标准版本（`applicable_standard_version_id`，空＝不限）；CR（符合性报告）汇编时模板适用版本与注册期目标版本不一致给出提示、不拦截（提示落在工单 03 的汇编向导，取数判定归本票模板服务）（证据：服务层测试——不一致提示出现、一致时无提示、空视为不限）
 - [ ] 登记：业务事件对象类型白名单十七→二十（`registration_period`、`report_template`、`audit_report`）；`file_link` 新增 `audit_report`（declaration（声明图片）/scan（扫描件）/attachment（材料附件）三用途）；`notification` 新增 `audit_report`；操作日志对象类型新增三类与动作 `config.update`；侧栏新增「符合性报告」「质量审计门户」两个一级菜单（门户菜单项本票只占位登记，页面 07/08 落地）（证据：登记处清单测试或类型检查通过）
 - [ ] `npm run typecheck`（类型检查）退出码 0；`npm run test` 全过，只增不减（基线＝M3（里程碑 3，整改闭环）合并 main（主分支）后的通过数）（证据：两条命令的输出）
 - [ ] 测试与冒烟没有触碰 `data/audit.db` 一族文件与 `data/uploads`（专属库 `data/test-m4-*` 前缀）（证据：测试内的真实数据守卫通过）
