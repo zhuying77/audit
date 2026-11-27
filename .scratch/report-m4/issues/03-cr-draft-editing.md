@@ -11,7 +11,7 @@ Spec: `.scratch/report-m4/spec.md`（「CR（符合性报告）生成与编辑�
 Category: enhancement
 Status: ready-for-agent
 
-- [ ] 创建草稿（CR-01）：注册期限 active（有效）、模板限 conformance（符合性报告）且 published（已发布）、语言 zh/en（中文/英文，默认 en〔英文〕——D4）、截止日默认今天可改；`selection_parameters_json` 快照当时参数；同注册期已有 final（有效）时新建＝修订号递增的新草稿、原草稿保留为已废弃历史不覆盖（`uq_report_period_revision` 与 `ck_report_conformance_no_review` 库层兜底）（证据：服务层测试——重复创建递增、CR〔符合性报告〕提交审批态被库约束拒绝）
+- [ ] 创建草稿（CR-01）：注册期限 active（有效）、模板限 conformance（符合性报告）且 published（已发布）、语言 zh/en（中文/英文，默认 en〔英文〕——D4）、截止日默认今天可改；**汇编向导对模板适用版本与注册期目标版本不一致给出提示、不拦截**（REPORT-01「记录来源和适用版本」的提示落点——判定函数在工单 01 的模板服务）；`selection_parameters_json` 快照当时参数；同注册期已有 final（有效）时新建＝修订号递增的新草稿、原草稿保留为已废弃历史不覆盖（`uq_report_period_revision` 与 `ck_report_conformance_no_review` 库层兜底）（证据：服务层测试——重复创建递增、CR〔符合性报告〕提交审批态被库约束拒绝、模板版本不一致时提示出现）
 - [ ] 采用行写入：`entry_key`＝目标条款编号、`target_item_id`、`assessment_id`＋`submission_id` 成对或三空（缺口条款——`ck_report_assessment_pair`）、`mapping_id`、`source_snapshot_json`（条款正文、结论、实际日期、审计员、参考文件、成熟度）、`related_issues_snapshot_json`、`supplemental_note`（证据：服务层测试——缺口条款三空行落库、被采用行四键齐）
 - [ ] 章节预览（CR-09）：八章节按模板快照渲染；审计员名册取 `app_user` 审计员档案＋`auditor_authorization` 有效授权（专业、等级、有效期——等级仅档案展示，确认记录第 30 项）；机队列表可增删（body_json（正文））；参考文件汇聚去重（证据：服务层测试——名册只含有效授权者、参考文件去重计数）
 - [ ] 候选下钻（CR-03/07）：逐条款候选清单（采用/排除原因）、可跳转来源评估与问题页（有权限时）；轨迹取自 `selection_trace_json`（证据：冒烟清单——候选弹窗与跳转可用）
