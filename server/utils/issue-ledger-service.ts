@@ -32,6 +32,7 @@ import type { ObservationDispositionFact, RootAnalysisContent, RootCauseEntryVie
 import { getRootCauseView } from './root-cause-service'
 import { getActionView } from './action-service'
 import { getVerificationSummary, type VerificationSummary } from './verification-service'
+import { getSmsRecord, type SmsRecordView } from './sms-integration-service'
 import type { PlanActor } from './plan-service'
 import { chinaDateOf } from '#shared/utils/china-date'
 
@@ -494,6 +495,9 @@ export interface IssueDetail {
   actions: ActionSummaryGroup[]
   /** 验证区块（工单 06 点亮：验证单事实、默认验证人与历次记录摘要——只读，办理入口在整改验证页；还没有验证单为 null） */
   verification: VerificationSummary | null
+  /** SMS（安全管理体系）推送区块（工单 08 点亮：集成行状态、请求/响应快照、外部编号、重试次数与最近尝试时间——
+   *  推送/重试动作在区块内手动触发（D8）；还没有推送记录为 null） */
+  smsIntegration: SmsRecordView | null
   timeline: IssueEventRow[]
   canWithdraw: boolean
 }
@@ -638,6 +642,8 @@ export function getIssueDetail(db: Dbx, issueId: number): IssueDetail {
     // 验证区块（工单 06 点亮）：还没有验证单为 null（页面显示空态提示）；有则摘验证单事实与历次记录
     // （材料快照全文不进摘要——办理入口在整改验证页，这里只读）
     verification: getVerificationSummary(db, row.id),
+    // SMS（安全管理体系）推送区块（工单 08 点亮）：还没有推送记录为 null（页面显示空态与推送入口）
+    smsIntegration: getSmsRecord(db, row.id),
     timeline: events,
     canWithdraw: withdrawable(row.ledgerStatus, row.status, confirmationRow?.status ?? null),
   }

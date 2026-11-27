@@ -10,14 +10,17 @@
 import type { ConfirmationContentSnapshot, ConfirmationView } from '~~/server/utils/confirmation-service'
 import type { ActionSummaryGroup, IssueDetail, IssueLedgerRow } from '~~/server/utils/issue-ledger-service'
 import type { RootCauseSummary } from '~~/server/utils/issue-ledger-service'
+import type { SmsRecordView } from '~~/server/utils/sms-integration-service'
 import type { VerificationSummary } from '~~/server/utils/verification-service'
 import type { OrgNode } from '~~/server/utils/user-service'
 import type { TrackingView } from '~~/server/utils/tracking-service'
-// 状态/类别/台账状态/确认单状态/验证单状态的中文词表从服务端单一来源导入（R04（第 4 轮）处置：原先页面手抄副本、
-// 口径易走样——照 execution-labels.ts／monthly.vue 先例收拢；该模块零依赖，页面打包无服务端代码）
+// 状态/类别/台账状态/确认单状态/验证单状态/SMS（安全管理体系）推送状态的中文词表从服务端单一来源导入
+//（R04（第 4 轮）处置：原先页面手抄副本、口径易走样——照 execution-labels.ts／monthly.vue 先例收拢；
+// 该模块零依赖，页面打包无服务端代码）
 import {
   ALERT_ACTION_LABELS, issueCategoryLabel, issueStatusLabel, issueStatusType, ISSUE_STATUS_LABELS,
-  ROOT_CAUSE_ACTION_LABELS, rootApprovalStatusType, rootCauseMethodLabel,
+  ROOT_CAUSE_ACTION_LABELS, rootApprovalStatusType, rootCauseMethodLabel, SMS_ACTION_LABELS,
+  smsIntegrationStatusLabel, smsIntegrationStatusType,
   verificationStatusLabel, verificationStatusType,
 } from '~~/server/utils/issue-labels'
 import { flattenOrgs } from '~/utils/org-tree'
@@ -46,6 +49,7 @@ const ACTION_LABELS: Record<string, string> = {
   registered: '正式入账', withdrawn: '受控撤销', draft_discarded: '草稿废弃',
   ...ROOT_CAUSE_ACTION_LABELS,
   ...ALERT_ACTION_LABELS, // 预警侧三条（逾期首次出现/逾期升级/整改催办）——工单 07 起挂在问题名下
+  ...SMS_ACTION_LABELS, // SMS（安全管理体系）推送两条（首推/重试）——工单 08 起挂在问题名下
 }
 const actionLabel = (a: string) => ACTION_LABELS[a] ?? a
 
@@ -421,6 +425,29 @@ async function withdraw(row: IssueLedgerRow) {
     ElMessage.error(errorReason(err, '撤销失败'))
   } finally {
     withdrawingId.value = null
+  }
+}
+
+// ---------- SMS（安全管理体系）推送区块（工单 08：推送/重试按钮按 ledger.manage 显示——D8 手动逐问题，
+// 不自动推送、不做批量推送；集成行状态与请求/响应快照展示。服务端校验不依赖按钮显隐——前提不满足给可读拒绝） ----------
+
+/** 推送/重试的忙碌态（同一时间只跑一个动作） */
+const smsBusy = ref(false)
+
+/** 推送（首推）与重试共用骨架：跑动作、成功提示＋重载详情（区块随详情刷新）、失败提示可读原因 */
+async function runSmsAction(kind: 'push' | 'retry') {
+  const issueId = detail.value?.issueId
+  if (issueId === undefined || smsBusy.value) return
+  smsBusy.value = true
+  const url: string = `/api/issues/${issueId}/${kind === 'push' ? 'sms-push' : 'sms-retry'}`
+  try {
+    await $fetch<{ record: SmsRecordView }>(url, { method: 'POST', body: {} })
+    ElMessage.success(kind === 'push' ? '已推送 SMS（安全管理体系），回执见集成行状态' : '已重试推送 SMS（安全管理体系），回执见集成行状态')
+    await reloadDetail()
+  } catch (err) {
+    ElMessage.error(errorReason(err, kind === 'push' ? '推送失败' : '重试失败'))
+  } finally {
+    smsBusy.value = false
   }
 }
 </script>
@@ -845,6 +872,51 @@ async function withdraw(row: IssueLedgerRow) {
             </div>
           </template>
           <p v-else class="muted">还没有措施（根因批准后由整改责任人在整改办理页制定并执行）。</p>
+        </div>
+
+        <!-- SMS（安全管理体系）推送区块（工单 08 点亮：集成行状态与请求/响应快照展示——外部编号、重试次数、
+             最近尝试时间；推送/重试按钮按 ledger.manage 显示（D8 手动逐问题，不自动、不批量）；
+             本系统主控——外部回执不改写问题任何字段，只落集成行与业务事件） -->
+        <div class="block">
+          <h4>SMS（安全管理体系）推送</h4>
+          <template v-if="detail.smsIntegration">
+            <div class="detail-head">
+              <el-tag size="small" :type="smsIntegrationStatusType(detail.smsIntegration.status)">
+                {{ smsIntegrationStatusLabel(detail.smsIntegration.status) }}
+              </el-tag>
+              <span class="muted">推送方式：{{ detail.smsIntegration.modeLabel }}</span>
+              <span class="muted">外部编号：{{ detail.smsIntegration.externalId ?? '—' }}</span>
+              <span class="muted">重试次数：{{ detail.smsIntegration.retryCount }}</span>
+              <span class="muted">最近尝试：{{ detail.smsIntegration.attemptedAt ?? '—' }}</span>
+            </div>
+            <p v-if="detail.smsIntegration.requestSnapshot" class="muted">
+              请求快照：办理状态 {{ detail.smsIntegration.requestSnapshot.issue.statusLabel }}；
+              来源标识 任务 {{ detail.smsIntegration.requestSnapshot.source.taskCode ?? '—' }} ·
+              检查单 {{ detail.smsIntegration.requestSnapshot.source.checklistCode ?? '—' }} ·
+              条款 {{ detail.smsIntegration.requestSnapshot.source.displayNo ?? '—' }}；
+              附件关联 {{ detail.smsIntegration.requestSnapshot.attachments.total }} 件
+             （确认单依据 {{ detail.smsIntegration.requestSnapshot.attachments.confirmationAttachments }}、
+              措施证据 {{ detail.smsIntegration.requestSnapshot.attachments.actionEvidence }}、
+              验证材料 {{ detail.smsIntegration.requestSnapshot.attachments.verificationMaterials }}）。
+            </p>
+            <p v-if="detail.smsIntegration.responseSnapshot" class="muted">
+              响应快照：{{ detail.smsIntegration.responseSnapshot.accepted ? '模拟接收端点已受理' : '模拟接收端点未受理' }}<template v-if="!detail.smsIntegration.responseSnapshot.accepted && detail.smsIntegration.responseSnapshot.reason">——{{ detail.smsIntegration.responseSnapshot.reason }}</template>。
+            </p>
+          </template>
+          <p v-else class="muted">还没有推送记录（确认单生效后可手动推送给安全管理体系，回执为演示模拟）。</p>
+          <div v-if="canManage && (!detail.smsIntegration || detail.smsIntegration.status === 'failure')" class="actions">
+            <el-button v-if="!detail.smsIntegration" type="primary" size="small" :loading="smsBusy" @click="runSmsAction('push')">
+              推送 SMS（安全管理体系）
+            </el-button>
+            <el-button v-else type="warning" size="small" :loading="smsBusy" @click="runSmsAction('retry')">
+              重试推送
+            </el-button>
+            <span class="muted">
+              {{ !detail.smsIntegration
+                ? '手动逐问题推送（不自动、不批量）；确认单签认生效后才能推送，失败可重试。'
+                : '失败后可重试（沿用同一集成行与同一幂等键，重试次数递增）；成功后不再提供重试。' }}
+            </span>
+          </div>
         </div>
 
         <div v-if="detail.withdrawal" class="block">

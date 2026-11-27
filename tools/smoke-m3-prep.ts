@@ -24,7 +24,12 @@
 // 供预警页分级渲染、档位色、催办全链与通知行落库核对。直改 due_on 是冒烟数据准备：期限落值链路
 // （确认生效事务）在工单 03 已测，真实链路算出的期限都在未来十来天、够不到预警窗；「今天」取运行当日，
 // 档位随种子演示阈值（临期 [2,5]、升级 [3,7]）。
-// 运行：npx tsx tools/smoke-m3-prep.ts [--with-confirmation] [--with-extension] [--with-root-cause] [--with-actions] [--with-verification] [--with-alerts]
+// 工单 08 起加参数 --with-sms（隐含 --with-root-cause）：对第三条问题（已生效确认单）首推 SMS（安全管理体系）
+// 模拟推送一次（成功回执、外部编号落集成行——台账详情抽屉「SMS（安全管理体系）推送」区块渲染用）；对第四条
+// 问题（观察项、确认单已生效）用演示失败开关推一次（集成行失败态——「失败后重试」留给冒烟探针经接口打，
+// 探针需在关闭开关的服务上打重试）；第五条问题（观察项、确认单已生效）不推——「首推」留给冒烟探针经接口打。
+// 演示失败开关只影响模拟端点回执，不改问题任何字段（本系统主控）。
+// 运行：npx tsx tools/smoke-m3-prep.ts [--with-confirmation] [--with-extension] [--with-root-cause] [--with-actions] [--with-verification] [--with-alerts] [--with-sms]
 //（连库经 DATABASE_URL 显式指向专属库 data/test-m3-smoke.db；存档目录同查 UPLOAD_DIR——两个环境变量都显式
 // 指向 data/test- 前缀，写法照 tools/smoke-m2-prep.ts）
 import { readFileSync } from 'node:fs'
@@ -58,11 +63,13 @@ import {
 import {
   conclude, submitMaterials, uploadMaterial,
 } from '../server/utils/verification-service'
+import { pushSms } from '../server/utils/sms-integration-service'
 import { chinaDateOf } from '../shared/utils/china-date'
 
+const WITH_SMS = process.argv.includes('--with-sms')
 const WITH_VERIFICATION = process.argv.includes('--with-verification')
 const WITH_ACTIONS = process.argv.includes('--with-actions') || WITH_VERIFICATION
-const WITH_ROOT_CAUSE = process.argv.includes('--with-root-cause') || WITH_ACTIONS
+const WITH_ROOT_CAUSE = process.argv.includes('--with-root-cause') || WITH_ACTIONS || WITH_SMS
 const WITH_ALERTS = process.argv.includes('--with-alerts')
 const WITH_CONFIRMATION = process.argv.includes('--with-confirmation') || process.argv.includes('--with-extension') || WITH_ROOT_CAUSE || WITH_ALERTS
 
@@ -258,6 +265,24 @@ async function main() {
               throw new Error(`观察项草稿态不对：${obsDraft!.number}`)
             console.log(`  观察项全链探针用（根因草稿——探针经接口走保存→提交→退回→重提→批准＋voluntary_action 处置）：${obs.number}`)
           }
+        }
+
+        // --with-sms（工单 08 冒烟）：第三条（已生效确认单）首推成功一次（外部编号落集成行——区块渲染用）；
+        // 第四条（观察项、确认单已生效）用演示失败开关推一次（集成行失败态——「失败后重试」留给冒烟探针
+        // 经接口打，探针须在未开开关的服务上打）；第五条不推（「首推」留给冒烟探针经接口打）。
+        // 开关只影响模拟端点回执——问题整行任何字段都不写（本系统主控）
+        if (WITH_SMS) {
+          const pushed = pushSms(db, ACTOR, third.id, NOW)
+          if (pushed.record.status !== 'success' || !pushed.record.externalId)
+            throw new Error(`SMS（安全管理体系）首推后状态不对：status=${pushed.record.status} externalId=${pushed.record.externalId}`)
+          console.log(`  SMS（安全管理体系）推送用（已成功回执，外部编号 ${pushed.record.externalId}）：${third.number}`)
+          const fourthNumber = observationRows[0]!.number
+          const [fourthRow] = db.select().from(issue).where(eq(issue.number, fourthNumber)).limit(1).all()
+          const failed = pushSms(db, ACTOR, fourthRow!.id, NOW, { simulateFailure: true })
+          if (failed.record.status !== 'failure' || failed.record.externalId !== null || failed.record.retryCount !== 0)
+            throw new Error(`SMS（安全管理体系）失败推送后状态不对：status=${failed.record.status}`)
+          console.log(`  SMS（安全管理体系）失败重试用（已失败、重试次数 0——重试留给冒烟探针经接口打）：${fourthNumber}`)
+          console.log(`  SMS（安全管理体系）首推探针用（未推送——推送留给冒烟探针经接口打）：${observationRows[1]!.number}`)
         }
 
         // --with-actions（工单 05 冒烟）：第三条（根因已批准的发现项）挂纠正＋预防措施各一；

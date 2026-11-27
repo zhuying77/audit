@@ -350,3 +350,55 @@ export function ledgerStatusLabel(status: string): string {
 export function issueCategoryLabel(category: string): string {
   return ISSUE_CATEGORY_LABELS[category] ?? category
 }
+
+/** SMS（安全管理体系）推送集成行的状态（integration_record.status 词表，M3（里程碑 3，整改闭环）工单 08——
+ *  推送与回执在进程内模拟端点同步完成：pending（待回执）只是落行前的瞬态，行上只见 success（已成功）/
+ *  failure（已失败））的中文标签：集成服务视图与台账详情 SMS（安全管理体系）推送区块共用 */
+export const SMS_INTEGRATION_STATUS_LABELS: Record<string, string> = {
+  pending: '待回执',
+  success: '已成功',
+  failure: '已失败',
+}
+
+/** SMS（安全管理体系）推送集成行状态的中文标签（词表外的编码照原样显示，不猜） */
+export function smsIntegrationStatusLabel(status: string): string {
+  return SMS_INTEGRATION_STATUS_LABELS[status] ?? status
+}
+
+/** SMS（安全管理体系）推送集成行状态的配色（已成功 success（成功绿）、已失败 danger（危险红）、
+ *  待回执 info（信息）——台账详情推送区块的状态标签用；词表外的编码用 info（信息）不猜） */
+export const SMS_INTEGRATION_STATUS_TYPE: Record<string, 'success' | 'info' | 'warning' | 'danger' | 'primary'> = {
+  pending: 'info',
+  success: 'success',
+  failure: 'danger',
+}
+
+/** SMS（安全管理体系）推送集成行状态标签的配色（词表外的编码用 info（信息）——不猜） */
+export function smsIntegrationStatusType(status: string): 'success' | 'info' | 'warning' | 'danger' | 'primary' {
+  return SMS_INTEGRATION_STATUS_TYPE[status] ?? 'info'
+}
+
+/** SMS（安全管理体系）推送集成行的推送方式（integration_record.mode 词表，M3（里程碑 3，整改闭环）工单 08——
+ *  本切片 mode 恒 simulated（模拟）；约束允许 live（真实），不提供切换）的中文标签 */
+export const SMS_INTEGRATION_MODE_LABELS: Record<string, string> = {
+  simulated: '模拟',
+  live: '真实',
+}
+
+/** SMS（安全管理体系）推送集成行推送方式的中文标签（词表外的编码照原样显示，不猜） */
+export function smsIntegrationModeLabel(mode: string): string {
+  return SMS_INTEGRATION_MODE_LABELS[mode] ?? mode
+}
+
+/** SMS（安全管理体系）推送侧业务事件动作中文（M3（里程碑 3，整改闭环）工单 08——对象类型 issue 名下两条：
+ *  首推、重试；推送与回执在进程内模拟端点是同一原子动作，回执结果并入事件快照。台账页办理时间线与
+ *  推送区块共用这份单一来源，词表外照原样显示不猜） */
+export const SMS_ACTION_LABELS: Record<string, string> = {
+  sms_pushed: 'SMS（安全管理体系）推送',
+  sms_retried: 'SMS（安全管理体系）重试',
+}
+
+/** SMS（安全管理体系）推送侧动作的中文标签（词表外的编码照原样显示，不猜） */
+export function smsActionLabel(action: string): string {
+  return SMS_ACTION_LABELS[action] ?? action
+}
