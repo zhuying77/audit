@@ -32,6 +32,11 @@ import {
 import { INTEGRATION_ISSUE_OBJECT_TYPE, INTEGRATION_SYSTEM_CODES } from './rectification-object-types'
 import { confirmationStatusLabel, issueStatusLabel, smsIntegrationModeLabel, smsIntegrationStatusLabel } from './issue-labels'
 import type { PlanActor } from './plan-service'
+import type { IssueSourceSnapshot } from './submission-service'
+
+/** 「已有推送记录」的可读拒因（事务外先查与并发回落两处共用——R20（第 20 轮）规范轴判断题②处置） */
+const duplicateRecordReason = (number: string): string =>
+  `问题 ${number} 已有推送记录（一问题一行）：失败请用重试入口，成功无需再推`
 
 type Dbx = BetterSQLite3Database<typeof import('../db/schema')>
 const asDb = (db: unknown): Dbx => db as Dbx
@@ -123,20 +128,9 @@ export function simulateSmsReceive(request: SmsRequestSnapshot, opts: { fail?: b
 
 // ---------- 快照组装（来源标识与附件归集计数） ----------
 
-/** 来源快照的宽松形状（M2（里程碑 2，计划与执行）写入的 IssueSourceSnapshot——取推送来源标识要用的定位字段） */
-interface SourceSnapshotLoose {
-  executionId?: number
-  taskId?: number
-  taskCode?: string
-  checklistId?: number
-  checklistCode?: string
-  checklistVersionRevisionNo?: number
-  itemKey?: string
-  displayNo?: string
-  sourceType?: string
-  nature?: string
-  discipline?: string
-}
+/** 来源快照的宽松形状（M2（里程碑 2，计划与执行）写入的 IssueSourceSnapshot——单一来源导入式 Partial，
+ *  照 confirmation-service 同款先例〔R20（第 20 轮）规范轴判断题①处置〕，不手抄字段防源型漂移） */
+type SourceSnapshotLoose = Partial<IssueSourceSnapshot>
 
 function parseSourceSnapshot(json: string): SourceSnapshotLoose | null {
   try {
@@ -400,7 +394,7 @@ export function pushSms(db: Dbx, actor: PlanActor, issueId: number, now: string,
   const issueRow = loadPushableIssue(db, issueId)
   const confirmation = requireEffectiveConfirmation(db, issueRow)
   if (findRecord(db, issueRow.id))
-    reject(`问题 ${issueRow.number} 已有推送记录（一问题一行）：失败请用重试入口，成功无需再推`)
+    reject(duplicateRecordReason(issueRow.number))
 
   return db.transaction((tx) => {
     const d = asDb(tx)
@@ -418,7 +412,7 @@ export function pushSms(db: Dbx, actor: PlanActor, issueId: number, now: string,
       attemptedAt: null,
       retryCount: 0,
     }).onConflictDoNothing().returning().all()
-    if (!record) reject(`问题 ${issueRow.number} 已有推送记录（一问题一行）：失败请用重试入口，成功无需再推`)
+    if (!record) reject(duplicateRecordReason(issueRow.number))
 
     const request = buildRequestSnapshot(d, issueRow, confirmation.id, now)
     const receipt = simulateSmsReceive(request, { fail: opts.simulateFailure })
