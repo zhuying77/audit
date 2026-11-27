@@ -9,7 +9,11 @@
 Spec: `.scratch/rect-m3/spec.md`（「SMS（安全管理体系）模拟集成（工单 08）」节、「权限与菜单」、必列义务⑥⑩、待用户裁定 D8；每张票的共同约定在 Further Notes）
 
 Category: enhancement
-Status: ready-for-agent
+Status: done
+
+## 关票记录（2026-11-27）
+
+实施 2bfa335（实施子代理；窗口四步前三步记录见工单 Comments 与 state.md 日志 2026-11-27 11:0x）→ R20（第 20 轮）有条件通过（两轴零缺失零越界、无 Out of Scope 渗漏；一处缩写补注＋两判断题＋规格轴三存疑〔含取舍③失实〕；报告 `reviews/R20-review.md`）→ 处置 026bece（窗口直改四项：DOM（文档对象模型）补注、取舍③陈述更正、来源快照类型改导入式 Partial 单一来源、拒因提取常量）→ R21（第 21 轮）有条件通过（同句第二处裸 DOM——「只改点名处」同型教训；报告 `reviews/R21-review.md`）→ 处置 b8c76a0（补注＋全票复扫净）→ R22（第 22 轮）两轴通过（报告 `reviews/R22-review.md`）——低风险票按 process-001（v0.4）达成，关票。关票口径：typecheck（类型检查）退出码 0（警告 0）、35 个文件 771 项全过（基线 762→771）、真实库一族文件与真实存档全程未触碰。留档（不阻塞后续票）：取舍五条登延后账本待汇总（取舍③按更正后口径）；retrySms 无并发守卫留痕登延后账本；loadPushableIssue 装载闸同构登记里程碑末清理；失败态页面视觉留人工抽查。
 
 - [ ] 推送范围与内容（INT-03、INT-06、确认记录第 2 节第 19 项）：确认单生效后的已入账问题可推送，携带来源标识、问题编号、办理状态与附件关联引用；未生效或未入账的问题推送被拒；**本系统主控整改状态——外部响应不静默改写问题状态**（INT-05/INT-06 的写入方与主状态口径按确认记录第 19 项）（证据：服务层测试——推送前后 issue 行不变断言、未生效被拒）
 - [ ] 集成行（INT-04）：`integration_record` 一问题一行（`uq_integration_object`：systemCode=SMS（安全管理体系）、objectType=issue）——首推建行，重试沿用同一行与 `idempotency_key`（幂等键，防重复创建）；`mode` 恒 simulated（模拟——约束允许 live（真实）但本切片不提供切换）；请求/响应快照（`request_snapshot_json`/`response_snapshot_json`）、`attempted_at`、`retry_count` 落行；成功回执外部编号（`external_id`）（证据：服务层测试——重试不新建行、`retry_count` 递增、快照落行）
