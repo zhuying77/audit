@@ -61,7 +61,7 @@ Status: ready-for-agent
 
 **M2（里程碑 2，计划与执行）落点消费核对汇总（义务①的汇总侧）的钉住点**：编号/来源快照/assessmentId/discoveredBy/discoveredOn/originalCategory/registeredAt 整链结束与入账基线整列比对不变；风险三值仅在签认前受控调整路径变化（3×3＝9、矩阵快照随调整更新、旧值留事件）；due_on/original_due_on/deadline_basis_snapshot_json 由签认生效事务落值（对照快照工作日清单独立重算一致、届满日＝第 10 个工作日）；root_*/observation_disposition/closed_at/archived_at/retention_until/archive_snapshot_json 各空位由对应工单落值（发现项 A 的 observation_disposition 恒空）；编号沿用不重排；权限判定（403 文案逐权限码中文）、操作日志（evidence.download 三类新对象＋permission.denied）、业务事件（白名单十七核验＋本切片六个类型中五个实际写出）、「今天」（期限快照生效日与预警页今天同为中国时区日历日）、报错映射（400/404 原因在响应体）复用既有服务并以断言钉住。
 
-**登记核对（规格「登记的新增与补登记」逐项）——全部对上，无一处需要修代码或修登记**：配置编码十一类（端到端断言排序清单）；权限码十八（permission-service 的 PERMISSIONS 恰十八项，403 文案逐码核六个整改侧码；evidence.download 持码五角色在种子 qa_manager/auditor/unit_signer/rectifier/verifier 五行齐）；操作日志动作十（本链产生的动作全部落在十个登记动作内）；操作日志对象类型新增三类齐（OperationObjectType 联合类型含 problem_confirmation/corrective_action/problem_verification）；业务事件白名单十七（rectification-object-types 常量恰十七，本链实际产生的对象类型全在清单内）；file_link 三对象（problem_confirmation=attachment、corrective_action/problem_verification=evidence，端到端断言存在与用途）；notification 对象类型 issue（预警与催办通知行≥4 行）；integration_record 取值 systemCode=SMS/objectType=issue/mode=simulated（端到端断言）；numbering kinds 含 CF（现场问题确认单）/VR（整改验证单）（端到端断言种类表恰 AR/CF/FO/VR 四键）且延期单不编号（extension_request 行无 number 列，端到端断言列名集）；页面路由四页齐（app/pages/issues/{index,rectify,verification,alerts}.vue）、侧栏「整改闭环」一级菜单四项齐（app/layouts/default.vue，DOM（文档对象模型）取证见走查）；服务端模块登记齐全（台账与撤销＝issue-ledger-service、确认单＝confirmation-service、工作日推算与期限＝deadline-service（纯函数 computeDeadline）、延期＝extension-service、根因＝root-cause-service、观察项处置与关闭归档＝closure-service、措施＝action-service、验证＝verification-service、预警推导＝alert-derivation（档位判定 tierOf 纯函数）、SMS（安全管理体系）＝sms-integration-service；shared/utils/ 本切片无新增——仍只有 china-date.ts）；检查项键规则不变（S:/C:/T: 前缀，端到端断言 S:ORG 前缀）。
+**登记核对（规格「登记的新增与补登记」逐项）——全部对上，无一处需要修代码或修登记**：配置编码十一类（端到端断言排序清单）；权限码十八（permission-service 的 PERMISSIONS 恰十八项，403 文案逐码核六个整改侧码；evidence.download 持码五角色在种子 qa_manager/auditor/unit_signer/rectifier/verifier 五行齐）；操作日志动作十（本链产生的动作全部落在十个登记动作内）；操作日志对象类型新增三类齐（OperationObjectType 联合类型含 problem_confirmation/corrective_action/problem_verification）；业务事件白名单十七（rectification-object-types 常量恰十七，本链实际产生的对象类型全在清单内）；file_link 三对象（problem_confirmation=attachment、corrective_action/problem_verification=evidence，端到端断言存在与用途）；notification 对象类型 issue（预警与催办通知行≥4 行）；integration_record 取值 systemCode=SMS（安全管理体系）/objectType=issue/mode=simulated（端到端断言）；numbering kinds 含 CF（现场问题确认单）/VR（整改验证单）（端到端断言种类表恰 AR（审计报告）/CF（现场问题确认单）/FO（问题编号）/VR（整改验证单）四键）且延期单不编号（extension_request 行无 number 列，端到端断言列名集）；页面路由四页齐（app/pages/issues/{index,rectify,verification,alerts}.vue）、侧栏「整改闭环」一级菜单四项齐（app/layouts/default.vue，DOM（文档对象模型）取证见走查）；服务端模块登记齐全（台账与撤销＝issue-ledger-service、确认单＝confirmation-service、工作日推算与期限＝deadline-service（纯函数 computeDeadline）、延期＝extension-service、根因＝root-cause-service、观察项处置与关闭归档＝closure-service、措施＝action-service、验证＝verification-service、预警推导＝alert-derivation（档位判定 tierOf 纯函数）、SMS（安全管理体系）＝sms-integration-service；shared/utils/ 本切片无新增——仍只有 china-date.ts）；检查项键规则不变（S:/C:/T: 前缀，端到端断言 S:ORG 前缀）。
 
 **登记核对的一处口径说明（非差异）**：业务事件对象类型白名单登记了 root_cause，而根因侧事件按服务设计记在 issue 名下、动作前缀 root_（root-cause-service 头注即此口径）——登记是「允许的取值清单」，白名单登记 root_cause 与实际记账在 issue 不矛盾；端到端按「五个类型实际写出＋root_cause 在登记清单内＋issue 名下 root_ 动作四条齐」断言。
 
@@ -75,7 +75,7 @@ Status: ready-for-agent
 7. 验证：提交材料得 VR（整改验证单）编号＋第 1 条记录＋转待验证；默认带出原发现审计员（史国向）；原发现审计员办验证（文件审核）失败——回整改、验证单退回；失败历史冻结（当次记录不可改写）；补证据再提交追加第 2 条记录；第二次通过（现场验证）→问题关闭；归档快照（问题/确认单/根因/措施/验证/事件齐）；文件保留期取最晚（链上全部文件同一保留期）；关闭不改评估（结论与评估日期不动——prep 已翻转的一条带差异办完闭环、关闭不回写）。
 8. 延期：预警页（前）003 逾期升级 3 日档、通知行写入（责任人＝发现人＝史国向，同一人一条）；申请延期旧值（今天−3）保留、待审批唯一；单位领导批准——期限更新为今天＋2、旧值与新值在延期单行、updated_revision 递增；延期单不编号（行无编号列）。
 9. 预警页（后）：档位变化——003 转临期 2 日档、无逾期升级项；催办站内通知行写入（整改责任人史国向收到）；同日重复催办幂等跳过、事件仍记；批量催办逐项落库。
-10. SMS（安全管理体系）：003 已推送成功回执外部编号（SMSR-年月日-问题标识补零）；004 失败→重试成功（同一行同一幂等键、重试次数递增）；外部状态不回写问题（重试前后 issue 整行不变）；integration_record 取值 SMS/issue/simulated、一问题一行。
+10. SMS（安全管理体系）：003 已推送成功回执外部编号（SMSR-年月日-问题标识补零）；004 失败→重试成功（同一行同一幂等键、重试次数递增）；外部状态不回写问题（重试前后 issue 整行不变）；integration_record 取值 SMS（安全管理体系）/issue/simulated、一问题一行。
 11. 来源差异：台账「源评估已变化」标记——001（已签认）与 002（未签认）都展示两边结论（已文件化且已实施 vs 不符合（入账时））；已签认的一条撤销被拒（不能撤销——只保持并展示差异）；未签认的一条受控撤销（状态转已撤销、原因与操作者可查）。
 - 附（四个页面路由）：未登录在服务端 302 重定向登录页（登录门）；登录态 200 可达。DOM（文档对象模型）取证（浏览器无头走查，登录态）：四页侧栏「整改闭环」一级菜单四项齐（不符合项台账/整改办理/整改验证/整改预警）；台账页 5 行渲染——001 已关闭＋「源评估已变化」＋风险「三级（调整）」＋期限列、002 已撤销＋「源评估已变化」、003 整改中（期限今天＋2）、004 「发现项（原观察项）」升级留痕；整改办理页 002 期限「—（未生效）」空态口径；整改验证页默认筛「待验证」0 条＋空态提示「没有命中的问题（提交验证材料的问题会出现在这里）」；整改预警页档位计数（逾期升级 0/普通逾期 0/临期 1）＋「今天＝2026-11-27」＋003 行「临期·2 日档 剩 2 天」＋催办按钮。
 
@@ -89,3 +89,14 @@ Status: ready-for-agent
 **留给窗口核实的点**：
 1. 全量自测已在隔离环境独立验证（子代理本机）：`npm run typecheck` 退出码 0（警告 0）；`npx vitest run --no-file-parallelism` 全量 36 个文件 781 项全过（基线 35 文件 771 项，＋1 文件＋10 项——端到端文件计入；串行总时长约 11 分钟）；测试内真实数据守卫通过（`data/audit.db` 一族与 `data/uploads` 前后不变）。窗口按惯例复核即可。
 2. 人工页面走查（沿规格「Testing Decisions」口径留给用户抽查；本票 DOM（文档对象模型）取证只覆盖四页的结构性断言，不含视觉效果）。
+
+### R23（第 23 轮）必改处置（2026-11-27，实施子代理）
+
+R23 有条件通过（报告 `reviews/R23-review.md`）。工单侧两处缩写括注窗口已直改；测试侧四项由本子代理处置，全部落在 `test/e2e-m3-rectification.test.ts`（无新用例、无生产代码改动，＋17 条断言全部并入既有 describe/test）：
+
+1. **延期驳回接口补位（规格轴缺失①）**：`POST /api/extensions/[id]/reject` 原全文零调用。补在延期支线块末尾（不影响既有批准路径断言——在「批量催办」与「未临期催办被拒」之后追加）：对 B（当前期限＝今天＋2）再申请一项 → 缺意见 400（「驳回意见必填」）、未登录 401、审计员（何佳，无 rectify.approve〔根因整体审批与延期审批〕）403（权限闸在取 body 之前）、单位领导驳回通路径（状态转「已驳回」、意见入延期单行 approvalComment 并留 rejected 业务事件、不改当前期限、待审批项清空且已批准数不变）→ 驳回后可再申请（无次数硬上限——待审批唯一约束随办结解除，第三次申请转待审批；旧值口径随新申请取当前期限）。共 11 条断言。
+2. **`GET /api/issues/[id]/actions` 登录态通路径（缺失②）**：主链措施段（两条措施建齐后）加 5 条断言——按根因分组（A 有两条根因→两组，第二组空）、第一组挂纠正＋预防两措施、readiness（前提校验）字段在场。
+3. **「再提→待验证」状态断言（存疑①）**：验证失败后补证据再提交材料处加 1 条——`issueStatus: 'awaiting_verification'`／`issueStatusLabel: '待验证'`（办理状态映射表「验证材料首提/再提」行补上再提侧）。
+4. **测试侧缩写补注**：数据准备注释「两项 S＋两项 RP」→「两项 S（强制标准）＋两项 RP（建议措施）」；「——S 派生发现项、RP 派生观察项」→ 两处各补注；首推成功注释的 SMSR 补注为「SMSR（模拟回执编号前缀）-年月日-问题标识补零」。
+
+处置后独立验证：`npm run typecheck` 退出码 0（警告 0）；`npx vitest run test/e2e-m3-rectification.test.ts` 10 用例全过；`npx vitest run --no-file-parallelism` 串行全量 36 个文件 781 项全过（用例数与 R23 交付基线持平——17 条新断言并入既有用例；时长约 10.7 分钟，退出码 0）；测试内真实数据守卫通过。R23 判断题「测试辅助函数增殖」按报告 Comments 登记里程碑末专项清理，本票不动。

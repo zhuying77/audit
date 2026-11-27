@@ -135,7 +135,7 @@ describe('数据准备：发布真实 ORG（组织）分册并从 M2（里程碑
       .toMatchObject({ status: 'published' })
     expect(await apiFetch('/api/checklists/standard/sync', { method: 'POST' })).toMatchObject({ created: 22 })
 
-    // 计划批次与条目：预挂 ORG（组织）1.1（四项全 S（强制标准））与 ORG（组织）2.2（两项 S＋两项 RP（建议措施））
+    // 计划批次与条目：预挂 ORG（组织）1.1（四项全 S（强制标准））与 ORG（组织）2.2（两项 S（强制标准）＋两项 RP（建议措施））
     const orgs = await apiFetch<{ items: OrgNode[] }>('/api/roster/organizations')
     const flat: OrgNode[] = []
     const walk = (nodes: OrgNode[]) => { for (const n of nodes) { flat.push(n); walk(n.children) } }
@@ -207,7 +207,7 @@ describe('数据准备：发布真实 ORG（组织）分册并从 M2（里程碑
       `/api/executions/${exec11}/submit`, { method: 'POST' })
     expect(submitted11.registeredIssues).toHaveLength(4)
 
-    // 填写 ORG（组织）2.2（史国向）：S（强制标准）项与 RP（建议措施）项全部定为不符合——S 派生发现项、RP 派生观察项
+    // 填写 ORG（组织）2.2（史国向）：S（强制标准）项与 RP（建议措施）项全部定为不符合——S（强制标准）派生发现项、RP（建议措施）派生观察项
     await loginAs('shiguoxiang')
     const detail22 = await apiFetch<ExecutionDetailView>(`/api/executions/${exec22}`)
     const isRp = (it: AssessmentItemView) => {
@@ -494,6 +494,13 @@ describe('主链：台账查看→确认单→根因→措施→验证→关闭�
     expect(corrective.actionTypeLabel).toBe('纠正措施')
     expect(preventive.actionTypeLabel).toBe('预防措施')
     expect(actionsCreated2.dueOn).toBe(deadlineView.dueOn) // 措施不设独立期限——页面展示问题的当前期限
+    // 读接口登录态通路径（工单 05 的 GET /api/issues/[id]/actions）：按根因分组（两条根因各一组、措施挂在第一组）与前提校验字段在场
+    const actionsRead = await apiFetch<ActionIssueView>(`/api/issues/${issueA}/actions`)
+    expect(actionsRead.groups).toHaveLength(2)
+    expect(actionsRead.groups[0]!.rootCauseId).toBe(rootApproved.causes[0]!.id)
+    expect(actionsRead.groups[0]!.actions.map((a) => a.actionType).sort()).toEqual(['corrective', 'preventive'])
+    expect(actionsRead.groups[1]!.actions).toEqual([]) // 第二条根因下暂无措施
+    expect(actionsRead.readiness).toMatchObject({ ready: expect.any(Boolean), missing: expect.any(Array) })
 
     const started = await apiFetch<ActionIssueView>(`/api/actions/${corrective.id}/transition`, {
       method: 'POST', body: { to: 'in_progress' },
@@ -575,6 +582,7 @@ describe('主链：台账查看→确认单→根因→措施→验证→关闭�
     await apiFetch<ActionIssueView>(`/api/actions/${corrective.id}`, { method: 'PUT', body: { executionNote: 'e2e 执行说明（补充）：旧版指导书已全部回收，附回收记录。' } })
     await apiFetch(`/api/actions/${corrective.id}/evidence`, { method: 'POST', body: supplementaryFd })
     const resubmittedMaterials = await apiFetch<VerificationIssueView>(`/api/issues/${issueA}/verification/materials`, { method: 'POST' })
+    expect(resubmittedMaterials).toMatchObject({ issueStatus: 'awaiting_verification', issueStatusLabel: '待验证' }) // 再提：验证单与问题同事务回待验证（办理状态映射表）
     expect(resubmittedMaterials.verification!.number).toBe(verificationNumberOfA) // 再提沿用同一验证单
     expect(resubmittedMaterials.records.map((r) => r.attemptNo)).toEqual([1, 2])
     expect(resubmittedMaterials.records[0]!.conclusion).toBe('fail') // 历次结论保留
@@ -747,6 +755,48 @@ describe('支线：延期申请与批准、预警页分级列表与催办', () =
     const notDue = await apiFetch(`/api/issues/${issueO1}/remind`, { method: 'POST' }).catch((e: unknown) => e)
     expect((notDue as FetchError<any>).statusCode).toBe(400)
     expect(rejectReason(notDue)).toContain('还没有期限')
+
+    // —— 延期驳回接口（工单 03，四形态——R23（第 23 轮）必改补位）：对 B（当前期限＝今天＋2）再申请一项，
+    //    缺意见 400、未登录 401、审计员（无 rectify.approve）403，单位领导驳回（意见必填入延期单行与业务事件、
+    //    不改当前期限），驳回不阻止按当前期限重新申请（无次数硬上限——待审批唯一约束随办结解除）
+    const secondRequest = await apiFetch<ExtensionView>(`/api/issues/${issueB}/extensions`, {
+      method: 'POST', body: { requestedDueOn: shiftDays(today, 9), reason: 'e2e 第二次延期：备件仍在途，需再顺延。' },
+    })
+    expect(secondRequest).toMatchObject({ status: 'submitted', statusLabel: '待审批', oldDueOn: shiftDays(today, 2) })
+    const noRejectComment = await apiFetch(`/api/extensions/${secondRequest.extensionId}/reject`, {
+      method: 'POST', body: {},
+    }).catch((e: unknown) => e)
+    expect((noRejectComment as FetchError<any>).statusCode).toBe(400)
+    expect(rejectReason(noRejectComment)).toContain('驳回意见必填')
+    clearSession()
+    const unauthReject = await apiFetch(`/api/extensions/${secondRequest.extensionId}/reject`, {
+      method: 'POST', body: { comment: 'x' },
+    }).catch((e: unknown) => e)
+    expect((unauthReject as FetchError<any>).statusCode).toBe(401)
+    await loginAs('hejia') // 审计员：没有 rectify.approve（权限闸在取 body 之前）
+    const forbiddenReject = await apiFetch(`/api/extensions/${secondRequest.extensionId}/reject`, {
+      method: 'POST', body: { comment: 'x' },
+    }).catch((e: unknown) => e)
+    expect((forbiddenReject as FetchError<any>).statusCode).toBe(403)
+    expect(rejectReason(forbiddenReject)).toContain('根因整体审批与延期审批')
+    await loginAs('admin')
+    const rejectedExtension = await apiFetch<ExtensionView>(`/api/extensions/${secondRequest.extensionId}/reject`, {
+      method: 'POST', body: { comment: 'e2e 驳回：第二次顺延理由不充分，先按当前期限完成整改。' },
+    })
+    expect(rejectedExtension).toMatchObject({
+      status: 'rejected', statusLabel: '已驳回',
+      approvalComment: 'e2e 驳回：第二次顺延理由不充分，先按当前期限完成整改。',
+    })
+    expect(db.select().from(issue).where(eq(issue.id, issueB)).all()[0]!.dueOn).toBe(shiftDays(today, 2)) // 驳回不改当前期限
+    const [rejectedEvent] = db.select().from(businessEvent)
+      .where(and(eq(businessEvent.objectType, 'extension_request'), eq(businessEvent.objectId, secondRequest.extensionId), eq(businessEvent.action, 'rejected'))).all()
+    expect(rejectedEvent!.comment).toContain('e2e 驳回') // 驳回意见同时留业务事件
+    const afterRejectList = await apiFetch<ExtensionIssueView>(`/api/issues/${issueB}/extensions`)
+    expect(afterRejectList).toMatchObject({ pending: null, approvedCount: 1 }) // 驳回后无待审批项、已批准数不变
+    const thirdRequest = await apiFetch<ExtensionView>(`/api/issues/${issueB}/extensions`, {
+      method: 'POST', body: { requestedDueOn: shiftDays(today, 9), reason: 'e2e 驳回后再申请：补充备件到货证明后重新申请。' },
+    })
+    expect(thirdRequest).toMatchObject({ status: 'submitted', oldDueOn: shiftDays(today, 2) }) // 驳回后可再申请
   })
 })
 
@@ -764,7 +814,7 @@ describe('支线：SMS（安全管理体系）推送（成功回执、失败重�
       await apiFetch(`/api/issues/${issueId}/confirmation/sign`, { method: 'POST', body: {} })
     }
 
-    // 首推成功：外部编号确定性（SMSR-年月日-问题标识补零）、请求快照带来源标识与办理状态（INT-03）
+    // 首推成功：外部编号确定性（SMSR（模拟回执编号前缀）-年月日-问题标识补零）、请求快照带来源标识与办理状态（INT-03）
     const [fBefore] = db.select().from(issue).where(eq(issue.id, issueF)).all()
     const pushed = await apiFetch<{ record: SmsRecordView }>(`/api/issues/${issueF}/sms-push`, { method: 'POST' })
     const today = todayInChina().replaceAll('-', '')
