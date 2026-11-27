@@ -454,7 +454,7 @@ describe('工单 06：验证办理形态（conclude——方式/结论词表、f
     expect(() => conclude(db, ACTOR, row.id, 0, { method: 'document', conclusion: 'pass' }, NOW)).toThrow(/正整数/)
   })
 
-  it('各形态被拒不落数据：当次记录仍未办结（逐字节不变——反向断言）', () => {
+  it('拒绝形态不落数据——终局状态复查（前例被拒后当次记录逐字节不变——反向断言）', () => {
     const [record] = recordRowsOf(verificationRowOf(findingIssues[0]!.id).id)
     const before = { ...record }
     expect(record.conclusion).toBeNull()

@@ -28,6 +28,7 @@ import {
   actionExecutionStatusType, actionTypeType, verificationStatusLabel, verificationStatusType,
 } from '~~/server/utils/issue-labels'
 import { errorReason } from '~/utils/error-reason'
+import { formatBytes } from '~/utils/format'
 import { useAuthStore } from '~/stores/auth'
 
 useHead({ title: '整改办理' })
@@ -553,7 +554,6 @@ async function precheckReadiness() {
 const verification = ref<VerificationIssueView | null>(null)
 /** 另附验证材料共用一个隐藏文件输入（照措施证据上传的写法） */
 const materialInput = ref<HTMLInputElement | null>(null)
-const materialBytes = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)}MB` : `${Math.ceil(n / 1024)}KB`)
 
 /** 提交验证材料（rectify.execute＋服务端 can 双闸；前提缺项服务端逐条报出——有预检结果时先按它提前拦） */
 function submitVerificationMaterials() {
@@ -986,7 +986,7 @@ const canRequest = computed(() => {
                 </div>
                 <div v-if="verification.materials.length" class="evidence-list">
                   <span v-for="file in verification.materials" :key="file.fileId" class="evidence-item">
-                    {{ file.fileName }}（{{ file.mediaTypeLabel }} · {{ materialBytes(file.byteSize) }}）
+                    {{ file.fileName }}（{{ file.mediaTypeLabel }} · {{ formatBytes(file.byteSize) }}）
                     <template v-if="canDownload">
                       <a class="link" :href="materialUrl(file.fileId)" download>下载</a>
                       <a class="link" :href="materialUrl(file.fileId, 'inline')" target="_blank" rel="noopener">预览</a>

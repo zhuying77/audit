@@ -14,6 +14,7 @@ import {
   VERIFICATION_CONCLUSION_LABELS, VERIFICATION_METHOD_LABELS,
 } from '~~/server/utils/issue-labels'
 import { errorReason } from '~/utils/error-reason'
+import { formatBytes } from '~/utils/format'
 import { useAuthStore } from '~/stores/auth'
 
 useHead({ title: '整改验证' })
@@ -25,7 +26,6 @@ const canVerify = computed(() => auth.can('rectify.verify'))
 const canDownload = computed(() => auth.can('evidence.download'))
 
 const statusLabel = (s: string) => issueStatusLabel(s)
-const bytes = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)}MB` : `${Math.ceil(n / 1024)}KB`)
 
 // ---------- 待验证列表（默认筛待验证；清空可回溯已办理的验证单） ----------
 
@@ -254,7 +254,7 @@ function materialUrl(fileId: number, disposition: 'attachment' | 'inline' = 'att
               </el-table-column>
             </el-table>
             <p v-else class="muted">还没有验证记录。</p>
-            <p class="muted">历次结论、意见与人员只读保留（不能清空失败历史——VERIFY-03 的业务口径：失败历史是整改追溯的一部分）。</p>
+            <p class="muted">历次结论、意见与人员只读保留（不能清空失败历史——失败历史是整改追溯的一部分）。</p>
           </div>
 
           <!-- 验证材料（提交时的快照逐次定格在记录里；另附材料随验证单——下载与预览记操作日志） -->
@@ -262,7 +262,7 @@ function materialUrl(fileId: number, disposition: 'attachment' | 'inline' = 'att
             <h4>验证材料</h4>
             <div v-if="view.materials.length" class="evidence-list">
               <span v-for="file in view.materials" :key="file.fileId" class="evidence-item">
-                {{ file.fileName }}（{{ file.mediaTypeLabel }} · {{ bytes(file.byteSize) }} · {{ file.uploadedByName ?? '—' }} 于 {{ file.uploadedAt }}）
+                {{ file.fileName }}（{{ file.mediaTypeLabel }} · {{ formatBytes(file.byteSize) }} · {{ file.uploadedByName ?? '—' }} 于 {{ file.uploadedAt }}）
                 <template v-if="canDownload">
                   <a class="link" :href="materialUrl(file.fileId)" download>下载</a>
                   <a class="link" :href="materialUrl(file.fileId, 'inline')" target="_blank" rel="noopener">预览</a>

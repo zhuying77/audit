@@ -42,11 +42,11 @@ export interface ArchiveFileInput {
 export interface SaveArchiveFileSpec {
   /** 操作被业务规则拒绝的异常类（各服务自己的 Rejected——接口层转 400，原因放消息） */
   rejected: new (message: string) => Error
-  /** 存档「对象＋日期」子目录的对象段：assessments／confirmations／actions */
+  /** 存档「对象＋日期」子目录的对象段：assessments／confirmations／actions／verifications */
   dirKind: string
-  /** 存档「对象＋日期」子目录的对象标识（执行实例/确认单/措施标识） */
+  /** 存档「对象＋日期」子目录的对象标识（执行实例/确认单/措施/验证单标识） */
   dirObjectId: number | string
-  /** file_link 的对象类型（assessment／problem_confirmation／corrective_action） */
+  /** file_link 的对象类型（assessment／problem_confirmation／corrective_action／problem_verification） */
   linkObjectType: string
   /** file_link 的对象标识 */
   linkObjectId: number
