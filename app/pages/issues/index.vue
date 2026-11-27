@@ -10,13 +10,15 @@
 import type { ConfirmationContentSnapshot, ConfirmationView } from '~~/server/utils/confirmation-service'
 import type { ActionSummaryGroup, IssueDetail, IssueLedgerRow } from '~~/server/utils/issue-ledger-service'
 import type { RootCauseSummary } from '~~/server/utils/issue-ledger-service'
+import type { VerificationSummary } from '~~/server/utils/verification-service'
 import type { OrgNode } from '~~/server/utils/user-service'
 import type { TrackingView } from '~~/server/utils/tracking-service'
-// 状态/类别/台账状态/确认单状态的中文词表从服务端单一来源导入（R04（第 4 轮）处置：原先页面手抄副本、
+// 状态/类别/台账状态/确认单状态/验证单状态的中文词表从服务端单一来源导入（R04（第 4 轮）处置：原先页面手抄副本、
 // 口径易走样——照 execution-labels.ts／monthly.vue 先例收拢；该模块零依赖，页面打包无服务端代码）
 import {
   issueCategoryLabel, issueStatusLabel, issueStatusType, ISSUE_STATUS_LABELS,
   ROOT_CAUSE_ACTION_LABELS, rootApprovalStatusType, rootCauseMethodLabel,
+  verificationStatusLabel, verificationStatusType,
 } from '~~/server/utils/issue-labels'
 import { flattenOrgs } from '~/utils/org-tree'
 import { useAuthStore } from '~/stores/auth'
@@ -759,9 +761,56 @@ async function withdraw(row: IssueLedgerRow) {
             </p>
           </template>
           <p v-else class="muted">还没进入根因分析阶段（确认单生效后点亮）。</p>
-          <el-space wrap class="placeholder-row">
-            <el-tag type="info">整改验证：随工单 06 点亮</el-tag>
-          </el-space>
+        </div>
+
+        <!-- 整改验证区块（工单 06 点亮：只读摘要——验证单事实、默认验证人＝原发现审计员、历次记录与材料件数；
+             办理入口在整改验证页） -->
+        <div class="block">
+          <h4>整改验证</h4>
+          <template v-if="detail.verification">
+            <div class="detail-head">
+              <el-tag size="small" :type="verificationStatusType(detail.verification.status)">
+                验证单：{{ verificationStatusLabel(detail.verification.status) }}
+              </el-tag>
+              <span class="issue-code">{{ detail.verification.number }}</span>
+              <span class="muted">
+                默认验证人（原发现审计员）：{{ detail.verification.defaultVerifierName ?? '—' }}
+              </span>
+            </div>
+            <el-table v-if="detail.verification.records.length" :data="detail.verification.records" border size="small" class="history-table">
+              <el-table-column label="次" width="46">
+                <template #default="{ row }">{{ (row as VerificationSummary['records'][number]).attemptNo }}</template>
+              </el-table-column>
+              <el-table-column label="提交" width="165">
+                <template #default="{ row }">
+                  {{ (row as VerificationSummary['records'][number]).submittedAt }}
+                  （{{ (row as VerificationSummary['records'][number]).submittedByName ?? '—' }}）
+                </template>
+              </el-table-column>
+              <el-table-column label="方式" width="90">
+                <template #default="{ row }">{{ (row as VerificationSummary['records'][number]).methodLabel }}</template>
+              </el-table-column>
+              <el-table-column label="结论" width="80">
+                <template #default="{ row }">{{ (row as VerificationSummary['records'][number]).conclusionLabel }}</template>
+              </el-table-column>
+              <el-table-column label="办理" width="165">
+                <template #default="{ row }">
+                  {{ (row as VerificationSummary['records'][number]).verifiedAt ?? '—' }}
+                  {{ (row as VerificationSummary['records'][number]).verifiedByName ? `（${(row as VerificationSummary['records'][number]).verifiedByName}）` : '' }}
+                </template>
+              </el-table-column>
+              <el-table-column label="意见" min-width="160" show-overflow-tooltip>
+                <template #default="{ row }">{{ (row as VerificationSummary['records'][number]).comment ?? '—' }}</template>
+              </el-table-column>
+            </el-table>
+            <p v-else class="muted">还没有验证记录（提交材料后生成第 1 条）。</p>
+            <p class="muted">
+              验证材料 {{ detail.verification.materialCount }} 件；历次结论与意见只读保留（不能清空失败历史——失败退回后重新整改再提追加记录）。
+            </p>
+          </template>
+          <p v-else class="muted">
+            还没有整改验证单（确认单生效、措施全部完成后由整改责任人在整改办理页提交验证材料生成）。
+          </p>
         </div>
 
         <!-- 措施与执行区块（工单 05 点亮：只读摘要——按根因分组的措施清单、类型/执行状态/执行说明/完成时刻/

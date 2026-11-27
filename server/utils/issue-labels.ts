@@ -178,6 +178,85 @@ export function actionExecutionStatusType(status: string): 'success' | 'info' | 
   return ACTION_EXECUTION_STATUS_TYPE[status] ?? 'info'
 }
 
+/** 整改验证单状态（problem_verification.status 词表，M3（里程碑 3，整改闭环）工单 06——domain-001 第 5 条：
+ *  建单即待验证（awaiting_verification（待验证））→ 验证通过 passed（已通过、问题关闭归档）／失败 returned
+ *  （已退回、问题回整改中，可重新提交材料追加记录）；draft（草稿）为约束词表保留值，服务不产生）的中文标签：
+ *  验证服务视图、整改验证页与台账详情验证区块共用 */
+export const VERIFICATION_STATUS_LABELS: Record<string, string> = {
+  draft: '草稿',
+  awaiting_verification: '待验证',
+  returned: '已退回',
+  passed: '已通过',
+}
+
+/** 整改验证单状态的中文标签（词表外的编码照原样显示，不猜） */
+export function verificationStatusLabel(status: string): string {
+  return VERIFICATION_STATUS_LABELS[status] ?? status
+}
+
+/** 整改验证单状态的配色（词表外的编码用 info（信息）不猜——与措施执行状态配色同模式） */
+export const VERIFICATION_STATUS_TYPE: Record<string, 'success' | 'info' | 'warning' | 'danger' | 'primary'> = {
+  draft: 'info',
+  awaiting_verification: 'primary',
+  returned: 'danger',
+  passed: 'success',
+}
+
+/** 整改验证单状态标签的配色（词表外的编码用 info（信息）——不猜） */
+export function verificationStatusType(status: string): 'success' | 'info' | 'warning' | 'danger' | 'primary' {
+  return VERIFICATION_STATUS_TYPE[status] ?? 'info'
+}
+
+/** 验证方式（verification_record.method 词表，M3（里程碑 3，整改闭环）工单 06——VERIFY-01 两态：
+ *  onsite（现场验证）/document（文件审核）；ck_verification_method 约束限枚举）的中文标签 */
+export const VERIFICATION_METHOD_LABELS: Record<string, string> = {
+  onsite: '现场验证',
+  document: '文件审核',
+}
+
+/** 验证方式的中文标签（未验证（空）返回「—」由调用方定；词表外的编码照原样显示，不猜） */
+export function verificationMethodLabel(method: string | null): string {
+  return method === null ? '—' : VERIFICATION_METHOD_LABELS[method] ?? method
+}
+
+/** 验证结论（verification_record.conclusion 词表，M3（里程碑 3，整改闭环）工单 06——VERIFY-01：
+ *  针对问题整体 pass（通过）/fail（不通过），空＝待验证；ck_verification_conclusion 限枚举、
+ *  ck_verification_result_pair 钉住结论与处理结果配对）的中文标签 */
+export const VERIFICATION_CONCLUSION_LABELS: Record<string, string> = {
+  pass: '通过',
+  fail: '不通过',
+}
+
+/** 验证结论的中文标签（待验证（空）返回「—」由调用方定；词表外的编码照原样显示，不猜） */
+export function verificationConclusionLabel(conclusion: string | null): string {
+  return conclusion === null ? '—' : VERIFICATION_CONCLUSION_LABELS[conclusion] ?? conclusion
+}
+
+/** 验证结论的配色（待验证（空）info（信息）；词表外的编码用 info（信息）不猜） */
+export const VERIFICATION_CONCLUSION_TYPE: Record<string, 'success' | 'info' | 'warning' | 'danger' | 'primary'> = {
+  pass: 'success',
+  fail: 'danger',
+}
+
+/** 验证结论标签的配色（空与词表外用 info（信息）——不猜） */
+export function verificationConclusionType(conclusion: string | null): 'success' | 'info' | 'warning' | 'danger' | 'primary' {
+  if (conclusion === null) return 'info'
+  return VERIFICATION_CONCLUSION_TYPE[conclusion] ?? 'info'
+}
+
+/** 验证侧业务事件动作中文（M3（里程碑 3，整改闭环）工单 06——对象类型 problem_verification 与
+ *  verification_record 名下四条：建验证单/提交验证材料/上传验证材料/验证结论；整改验证页与台账详情
+ *  验证区块的事件展示共用这份单一来源，词表外照原样显示不猜） */
+export const VERIFICATION_ACTION_LABELS: Record<string, string> = {
+  created: '建验证单', materials_submitted: '提交验证材料',
+  material_uploaded: '上传验证材料', verification_concluded: '验证结论',
+}
+
+/** 验证侧动作的中文标签（词表外的编码照原样显示，不猜） */
+export function verificationActionLabel(action: string): string {
+  return VERIFICATION_ACTION_LABELS[action] ?? action
+}
+
 /** 措施侧业务事件动作中文（M3（里程碑 3，整改闭环）工单 05——对象类型 corrective_action 名下六条：
  *  制定/修改/转执行中/转完成四条＋证据上传/移除两条〔沿 evidence-service（评估证据服务）的既有动作名〕；
  *  整改办理页措施区块的事件轨迹用这份单一来源，词表外照原样显示不猜） */

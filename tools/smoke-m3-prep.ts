@@ -14,7 +14,12 @@
 // 工单 05 起加参数 --with-actions（隐含 --with-root-cause）：第三条（根因已批准的发现项）挂纠正＋预防措施各一，
 // 纠正措施走到 completed（已完成）带执行说明与一条证据（问题联动转 rectifying（整改中）——首条执行中的联动），
 // 预防措施留在 planned（待执行），供整改办理页措施区块与前提校验缺项提示（缺未完成项）展示用。
-// 运行：npx tsx tools/smoke-m3-prep.ts [--with-confirmation] [--with-extension] [--with-root-cause] [--with-actions]
+// 工单 06 起加参数 --with-verification（隐含 --with-actions）：第三条问题的全部措施补齐（预防措施也走到
+// completed（已完成）带执行说明与证据）→ 提交验证材料（首提建验证单与第 1 条记录、VR（整改验证单）编号、
+// 验证单与问题转 awaiting_verification（待验证））→ 上传一件另附材料 → 原发现审计员（史国向）办第一次验证
+// 不通过（文件审核、意见必填）——问题回 rectifying（整改中）、验证单退回、当次记录与材料冻结（只读）。
+// 再提→通过→关闭归档的链路留给冒烟探针经接口打（冻结展示、再提、通过、关闭归档四步走真实 HTTP（超文本传输协议））。
+// 运行：npx tsx tools/smoke-m3-prep.ts [--with-confirmation] [--with-extension] [--with-root-cause] [--with-actions] [--with-verification]
 //（连库经 DATABASE_URL 显式指向专属库 data/test-m3-smoke.db；存档目录同查 UPLOAD_DIR——两个环境变量都显式
 // 指向 data/test- 前缀，写法照 tools/smoke-m2-prep.ts）
 import { readFileSync } from 'node:fs'
@@ -45,8 +50,12 @@ import {
 import {
   createAction, transitionAction, uploadActionEvidence,
 } from '../server/utils/action-service'
+import {
+  conclude, submitMaterials, uploadMaterial,
+} from '../server/utils/verification-service'
 
-const WITH_ACTIONS = process.argv.includes('--with-actions')
+const WITH_VERIFICATION = process.argv.includes('--with-verification')
+const WITH_ACTIONS = process.argv.includes('--with-actions') || WITH_VERIFICATION
 const WITH_ROOT_CAUSE = process.argv.includes('--with-root-cause') || WITH_ACTIONS
 const WITH_CONFIRMATION = process.argv.includes('--with-confirmation') || process.argv.includes('--with-extension') || WITH_ROOT_CAUSE
 
@@ -259,6 +268,35 @@ async function main() {
           const [after] = db.select().from(issue).where(eq(issue.id, third.id)).limit(1).all()
           if (after!.status !== 'rectifying') throw new Error(`首条执行中的联动状态不对：status=${after!.status}`)
           console.log(`  措施链用（纠正已完成带说明与证据、预防待执行、问题已转整改中）：${third.number}`)
+
+          // --with-verification（工单 06 冒烟）：全部措施补齐 → 首提验证材料（建验证单与第 1 条记录、
+          // 验证单与问题转待验证）→ 上传一件另附材料 → 原发现审计员办第一次验证不通过——
+          // 问题回整改中、验证单退回、当次记录与材料冻结；再提/通过/关闭归档留给冒烟探针经接口打
+          if (WITH_VERIFICATION) {
+            const preventive = actions[1]!
+            transitionAction(db, ACTOR, preventive.id, { to: 'in_progress' }, NOW)
+            transitionAction(db, ACTOR, preventive.id, {
+              to: 'completed',
+              executionNote: '冒烟执行说明（预防）：检查点已纳入发布清单第 4 项并宣贯。',
+            }, NOW)
+            uploadActionEvidence(db, ACTOR, preventive.id, {
+              originalName: '冒烟预防证据.txt', mediaType: 'text/plain',
+              data: Buffer.from('冒烟用预防措施执行证据：修订后的发布清单截图。', 'utf8'),
+            }, NOW)
+            const view = submitMaterials(db, ACTOR, third.id, NOW)
+            if (!view.verification || view.records.length !== 1 || view.issueStatus !== 'awaiting_verification')
+              throw new Error(`首提验证材料后状态不对：issueStatus=${view.issueStatus} records=${view.records.length}`)
+            uploadMaterial(db, ACTOR, view.verification.id, {
+              originalName: '冒烟验证材料.txt', mediaType: 'text/plain',
+              data: Buffer.from('冒烟用另附验证材料：整改前后现场照片对比清单。', 'utf8'),
+            }, NOW)
+            const concluded = conclude(db, SHI, view.verification.id, 1, {
+              method: 'document', conclusion: 'fail', comment: '冒烟验证不通过：作业指导书旧版仍在流转，退回补充整改。',
+            }, NOW)
+            if (concluded.issueStatus !== 'rectifying' || concluded.verification!.status !== 'returned')
+              throw new Error(`第一次验证不通过后状态不对：issueStatus=${concluded.issueStatus} verification=${concluded.verification!.status}`)
+            console.log(`  验证链用（措施已齐、验证单 ${view.verification.number} 第 1 次已不通过退回、另附材料 1 件、问题回整改中——再提/通过/关闭归档留给探针）：${third.number}`)
+          }
         }
       }
   }

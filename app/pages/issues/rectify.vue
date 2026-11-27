@@ -1,27 +1,31 @@
 <script setup lang="ts">
-// 整改办理页（M3（里程碑 3，整改闭环）工单 03；工单 04 起根因区块点亮；工单 05 起措施与执行区块点亮）：
+// 整改办理页（M3（里程碑 3，整改闭环）工单 03；工单 04 起根因区块点亮；工单 05 起措施与执行区块点亮；
+// 工单 06 起「提交验证材料」区块点亮——前提预检、提交动作、验证单状态与另附材料）：
 // 问题列表＋期限区块（当前期限、初始期限、计算依据快照——对照快照里的工作日清单核对届满日）＋延期
 // 申请/审批动作与延期历史＋根因分析区块（方法指引与文本字段——5Why（五问法）/鱼骨图/自由分析，不做画板、
 // 条目列表、提交/审批/退回）＋观察项处置入口（三路径对话框，理由必填——D4 决定人持 ledger.manage）＋
 // 措施与执行区块（按根因分组列措施、创建/编辑、执行流转、证据上传下载、提交验证前提校验的缺项提示——
-// 演示剧本第 6 步「缺证据时被拒、缺项逐条定位」落点；展示问题的当前期限——措施无独立期限）。
-// 只读对全体登录用户开放（4.1 节管理层/查询人员行）；根因填报与提交、措施制定与执行按 rectify.execute、
-// 整体审批按 rectify.approve（D1）、观察项处置按 ledger.manage、证据下载按 evidence.download 显示
-//（服务端校验不依赖按钮显隐——双闸口径）。根因与处置口径的唯一全列处是规格「根因分析与观察项处置
+// 演示剧本第 6 步「缺证据时被拒、缺项逐条定位」落点；展示问题的当前期限——措施无独立期限）＋
+// 提交验证材料区块（前提缺项逐条报出、首提/再提、另附材料——验证办理在整改验证页）。
+// 只读对全体登录用户开放（4.1 节管理层/查询人员行）；根因填报与提交、措施制定与执行、验证材料提交按
+// rectify.execute、整体审批按 rectify.approve（D1）、观察项处置按 ledger.manage、证据下载按 evidence.download
+// 显示（服务端校验不依赖按钮显隐——双闸口径）。根因与处置口径的唯一全列处是规格「根因分析与观察项处置
 //（工单 04）」节：批准后分析内容与条目锁定（domain-002 第 4 条）、观察项三路径——no_action（不整改关闭）
 // /voluntary_action（自愿整改）/upgrade（升级为发现项）。措施口径的唯一全列处是规格「措施与执行（工单 05）」节：
 // 只能挂在已批准的根因下、planned（待执行）→in_progress（执行中）→completed（已完成）不可跳级、
-// 首条执行中联动问题转整改中、全部完成后方可提交验证材料。
+// 首条执行中联动问题转整改中、全部完成后方可提交验证材料。验证口径的唯一全列处是规格
+// 「整改验证与关闭（工单 06）」节：同一验证单同时只有一条待验证记录、失败退回后重新整改再提追加记录。
 import type { IssueLedgerRow } from '~~/server/utils/issue-ledger-service'
 import type { DeadlineBasisSnapshot, DeadlineView } from '~~/server/utils/deadline-service'
 import type { ExtensionIssueView, ExtensionView } from '~~/server/utils/extension-service'
 import type { RootCauseView } from '~~/server/utils/root-cause-service'
 import type { ActionIssueView, ActionRowView, VerifyReadiness } from '~~/server/utils/action-service'
+import type { VerificationIssueView } from '~~/server/utils/verification-service'
 import {
   issueCategoryLabel, issueStatusLabel, issueStatusType, ISSUE_STATUS_LABELS,
   OBSERVATION_DISPOSITION_LABELS, rootApprovalStatusLabel, rootApprovalStatusType,
   rootCauseActionLabel, rootCauseMethodLabel, ACTION_TYPE_LABELS, actionEventLabel,
-  actionExecutionStatusType, actionTypeType,
+  actionExecutionStatusType, actionTypeType, verificationStatusLabel, verificationStatusType,
 } from '~~/server/utils/issue-labels'
 import { errorReason } from '~/utils/error-reason'
 import { useAuthStore } from '~/stores/auth'
@@ -89,14 +93,15 @@ const extensionBusy = ref<string | null>(null)
 
 const issueIdOfPanel = () => extensions.value?.issueId
 
-/** 抽屉四块数据的共用装载（期限、延期、根因、措施——根因视图同时是观察项处置入口的状态来源，
- *  措施视图随带前提校验结果与动作口径） */
+/** 抽屉五块数据的共用装载（期限、延期、根因、措施、验证——根因视图同时是观察项处置入口的状态来源，
+ *  措施视图随带前提校验结果与动作口径，验证视图随带提交/另附材料与验证单状态口径） */
 async function fetchPanel(issueId: number) {
-  const [deadlineView, extensionView, rootView, actionView] = await Promise.all([
+  const [deadlineView, extensionView, rootView, actionView, verificationView] = await Promise.all([
     $fetch<DeadlineView>(`/api/issues/${issueId}/deadline`),
     $fetch<ExtensionIssueView>(`/api/issues/${issueId}/extensions`),
     $fetch<RootCauseView>(`/api/issues/${issueId}/root-analysis`),
     $fetch<ActionIssueView>(`/api/issues/${issueId}/actions`),
+    $fetch<VerificationIssueView>(`/api/issues/${issueId}/verification`),
   ])
   deadline.value = deadlineView
   extensions.value = extensionView
@@ -105,6 +110,7 @@ async function fetchPanel(issueId: number) {
   actions.value = actionView
   readiness.value = actionView.readiness
   syncActionForm(actionView)
+  verification.value = verificationView
 }
 
 async function openPanel(row: IssueLedgerRow) {
@@ -114,6 +120,7 @@ async function openPanel(row: IssueLedgerRow) {
   rootCause.value = null
   actions.value = null
   readiness.value = null
+  verification.value = null
   panelError.value = null
   extensionForm.requestedDueOn = null
   extensionForm.reason = ''
@@ -540,6 +547,57 @@ async function precheckReadiness() {
   }
 }
 
+// ---------- 提交验证材料区块（工单 06）：提交动作、另附材料、验证单状态与材料展示 ----------
+
+/** 验证视图（GET /api/issues/[id]/verification——验证单事实、历次记录、材料与动作口径） */
+const verification = ref<VerificationIssueView | null>(null)
+/** 另附验证材料共用一个隐藏文件输入（照措施证据上传的写法） */
+const materialInput = ref<HTMLInputElement | null>(null)
+const materialBytes = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)}MB` : `${Math.ceil(n / 1024)}KB`)
+
+/** 提交验证材料（rectify.execute＋服务端 can 双闸；前提缺项服务端逐条报出——有预检结果时先按它提前拦） */
+function submitVerificationMaterials() {
+  const issueId = issueIdOfPanel()
+  if (issueId === undefined) return
+  if (readiness.value && !readiness.value.ready) {
+    ElMessage.warning(`还有 ${readiness.value.missing.length} 项缺件，补齐后才能提交验证材料（见下方缺项清单）`)
+    return
+  }
+  void runActionAction(
+    'submit-materials',
+    () => $fetch<unknown>(`/api/issues/${issueId}/verification/materials`, { method: 'POST' }),
+    '验证材料已提交（验证单与第 1 条验证记录已生成，问题转待验证——验证办理在整改验证页）',
+  )
+}
+
+/** 另附验证材料（rectify.execute＋服务端 can 双闸；验证单已存在且问题未关闭可传） */
+function pickMaterial() {
+  materialInput.value?.click()
+}
+
+/** 上传另附验证材料（multipart 字段名 file；类型白名单与 20MB（兆字节）上限沿评估证据同一份） */
+async function onMaterialFile(e: Event) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  const verificationId = verification.value?.verification?.id
+  if (verificationId === undefined) return
+  const form = new FormData()
+  form.append('file', file)
+  await runActionAction(
+    'material-upload',
+    () => $fetch<unknown>(`/api/verifications/${verificationId}/materials`, { method: 'POST', body: form }),
+    '验证材料已上传（下载与预览记操作日志）',
+  )
+}
+
+/** 验证材料下载/预览的地址（预览用 inline——浏览器原生预览；下载与预览记操作日志） */
+function materialUrl(fileId: number, disposition: 'attachment' | 'inline' = 'attachment'): string {
+  const verificationId = verification.value?.verification?.id ?? 0
+  return `/api/verifications/${verificationId}/materials/${fileId}?disposition=${disposition}`
+}
+
 // ---------- 期限区块的展示辅助 ----------
 
 /** 已延期过（当前期限晚于初始期限——延期批准的痕迹；初始期限不改写） */
@@ -904,23 +962,59 @@ const canRequest = computed(() => {
             </div>
             <p v-if="actions.groups.length === 0" class="muted">还没有根因条目（先在上方根因区块填报并批准）。</p>
 
-            <!-- 提交验证的前提校验（缺项逐条定位——补齐前不能提交验证材料；预检现算不写库） -->
+            <!-- 提交验证材料区块（工单 06 点亮）：前提预检缺项逐条定位（工单 05 建的预检）＋提交动作＋
+                 验证单状态与历次材料展示＋另附材料上传（rectify.execute——服务端 can 双闸） -->
             <div class="subform">
-              <p class="form-title">提交验证材料的前提</p>
+              <p class="form-title">提交验证材料</p>
               <div v-if="canExecute" class="form-row">
                 <el-button size="small" :loading="actionBusy === 'precheck'" @click="precheckReadiness">预检提交条件</el-button>
                 <span class="muted">全部措施完成、每条有执行说明、每条至少一条证据附件，且确认单已生效——缺项逐条报出。</span>
               </div>
               <el-alert v-if="readiness" :type="readiness.ready ? 'success' : 'warning'" :closable="false" class="readiness-alert"
-                :title="readiness.ready ? '条件齐备：可在整改验证页提交验证材料' : `还有 ${readiness.missing.length} 项缺件——逐条补齐后才能提交验证材料`" />
+                :title="readiness.ready ? '条件齐备：可提交验证材料' : `还有 ${readiness.missing.length} 项缺件——逐条补齐后才能提交验证材料`" />
               <ul v-if="readiness && !readiness.ready" class="missing-list">
                 <li v-for="(item, index) in readiness.missing" :key="index">{{ item }}</li>
               </ul>
+
+              <!-- 验证单事实（已提交过）：状态、历次与另附材料 -->
+              <template v-if="verification?.verification">
+                <div class="form-row">
+                  <el-tag size="small" :type="verificationStatusType(verification.verification.status)">
+                    验证单 {{ verification.verification.number }}：{{ verificationStatusLabel(verification.verification.status) }}
+                  </el-tag>
+                  <span class="muted">历次验证记录 {{ verification.records.length }} 条（失败退回后重新整改可在此再提，追加记录）。</span>
+                </div>
+                <div v-if="verification.materials.length" class="evidence-list">
+                  <span v-for="file in verification.materials" :key="file.fileId" class="evidence-item">
+                    {{ file.fileName }}（{{ file.mediaTypeLabel }} · {{ materialBytes(file.byteSize) }}）
+                    <template v-if="canDownload">
+                      <a class="link" :href="materialUrl(file.fileId)" download>下载</a>
+                      <a class="link" :href="materialUrl(file.fileId, 'inline')" target="_blank" rel="noopener">预览</a>
+                    </template>
+                    <span v-else class="muted">（需下载权限）</span>
+                  </span>
+                </div>
+                <div v-if="canExecute && verification.can.upload" class="form-row">
+                  <el-button size="small" :loading="actionBusy === 'material-upload'" @click="pickMaterial">另附验证材料</el-button>
+                  <span class="muted">另附材料随验证单（下载与预览记操作日志）；提交时已把根因/措施/证据/期限快照随当次记录定格。</span>
+                </div>
+              </template>
+
+              <!-- 提交动作（rectify.execute＋服务端 can 双闸；缺项先按预检结果提前拦，服务端仍逐条把关） -->
+              <div v-if="canExecute && verification?.can.submit" class="form-row">
+                <el-button size="small" type="primary" :loading="actionBusy === 'submit-materials'" @click="submitVerificationMaterials">提交验证材料</el-button>
+                <span class="muted">首提生成验证单与第 1 条验证记录（一问题一份验证单），问题转待验证；验证办理在整改验证页。</span>
+              </div>
+              <p v-else-if="verification?.verification?.status === 'awaiting_verification'" class="muted">
+                已提交、待验证（同一验证单同时只有一条待验证记录——上一次有结论才能再提）；验证办理在整改验证页。
+              </p>
             </div>
           </template>
           <p v-else class="muted">措施信息加载失败或问题不存在。</p>
           <!-- 证据上传共用一个隐藏文件输入（当前目标措施存 evidenceActionId——照台账页附件上传的写法） -->
           <input ref="evidenceInput" type="file" class="file-input" @change="onEvidenceFile">
+          <!-- 另附验证材料的隐藏文件输入（工单 06——随验证单上传） -->
+          <input ref="materialInput" type="file" class="file-input" @change="onMaterialFile">
         </div>
       </div>
       <div v-else-if="panelLoading" class="muted">正在加载…</div>

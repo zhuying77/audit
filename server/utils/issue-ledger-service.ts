@@ -31,6 +31,7 @@ import { confirmationView, type ConfirmationView } from './confirmation-service'
 import type { ObservationDispositionFact, RootAnalysisContent, RootCauseEntryView } from './root-cause-service'
 import { getRootCauseView } from './root-cause-service'
 import { getActionView } from './action-service'
+import { getVerificationSummary, type VerificationSummary } from './verification-service'
 import type { PlanActor } from './plan-service'
 import { chinaDateOf } from '#shared/utils/china-date'
 
@@ -420,7 +421,7 @@ export interface ActionSummaryGroup {
 }
 
 /** 问题详情（工单 01 验收「详情抽屉」条）：事实、风险三值与矩阵快照、来源与追溯区块、办理时间线；
- *  确认单、根因与措施区块随工单 02、04、05 点亮；验证占位随工单 06 点亮；
+ *  确认单、根因、措施与验证区块随工单 02—06 点亮；
  *  撤销事实（已撤销时）从撤销事件读回 */
 export interface IssueDetail {
   issueId: number
@@ -491,8 +492,8 @@ export interface IssueDetail {
   rootCauseAnalysis: RootCauseSummary | null
   /** 措施区块（工单 05 点亮：按根因分组的措施摘要——还没进入根因分析阶段为空数组；办理入口在整改办理页） */
   actions: ActionSummaryGroup[]
-  /** 验证占位（随工单 06 点亮；本票一律 null） */
-  verification: null
+  /** 验证区块（工单 06 点亮：验证单事实、默认验证人与历次记录摘要——只读，办理入口在整改验证页；还没有验证单为 null） */
+  verification: VerificationSummary | null
   timeline: IssueEventRow[]
   canWithdraw: boolean
 }
@@ -634,7 +635,9 @@ export function getIssueDetail(db: Dbx, issueId: number): IssueDetail {
           }))
         })()
       : [],
-    verification: null,
+    // 验证区块（工单 06 点亮）：还没有验证单为 null（页面显示空态提示）；有则摘验证单事实与历次记录
+    // （材料快照全文不进摘要——办理入口在整改验证页，这里只读）
+    verification: getVerificationSummary(db, row.id),
     timeline: events,
     canWithdraw: withdrawable(row.ledgerStatus, row.status, confirmationRow?.status ?? null),
   }
