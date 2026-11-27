@@ -9,7 +9,11 @@
 Spec: `.scratch/rect-m3/spec.md`（「整改验证与关闭（工单 06）」节、「办理状态映射」表、「权限与菜单」、「操作日志」、必列义务②③⑥⑦⑨⑩、待用户裁定 D5、D9；每张票的共同约定在 Further Notes）
 
 Category: enhancement
-Status: ready-for-agent
+Status: done
+
+## 关票记录（2026-11-27）
+
+实施 e6a23fd（实施子代理；窗口四步前三步记录见工单 Comments 与 state.md 日志 2026-11-27 08:0x）→ R16（第 16 轮）有条件通过（两轴零缺失、越界与存疑均判可接受；规范轴一条界面文案硬违规＋三判断题；报告 `reviews/R16-review.md`）→ 处置 d588e15（界面文案删条目号、共用件注释补第四类、formatBytes 收 app/utils 两页改引、用例改名）→ R17（第 17 轮）两轴通过（报告 `reviews/R17-review.md`）——按 process-001（v0.4 分级计数）达成高风险两轮，关票。关票口径：typecheck（类型检查）退出码 0（警告 0）、33 个文件 743 项全过（基线 721→743）、真实库一族文件与真实存档全程未触碰。留档（不阻塞后续票）：取舍十条登延后账本待汇总；closed_archived 事件挂 issue（复用关闭归档服务的必然——票面二选一按此修读）；并发重复提交的兜底原生错误可读性妥协；403 HTTP（超文本传输协议）形态留工单 09 端到端对号。
 
 - [ ] 验证单一对一（domain-001 第 5 条、义务②）：`problem_verification.issue_id` 唯一，一问题一份；编号创建时按 VR（整改验证单）分配——规则以规格「数据约定（跨工单）」编号条为准（唯一全列处，票面不复述，义务⑨）；`confirmation_id` 走复合外键——验证单引用的确认单必须属于同一问题（`uq_confirmation_id_pair`＋复合外键生效用例钉住）；确认单生效是建验证单的前提（证据：服务层测试——重复建单被拒、跨问题确认单被外键拒绝）
 - [ ] 材料提交：整改责任人持 `rectify.execute` 提交——复用工单 05 的 `validateReadyForVerification`（缺项逐条报出，D9）；`materials_snapshot_json` 存本次采用的根因/措施/证据/期限快照；可另附材料（`file_link` 对象类型 `problem_verification`、用途 evidence（证据）——义务⑩使用侧）；首提建验证单与第 1 条验证记录（`attempt_no`=1）、验证单转 `awaiting_verification`（待验证）、`issue.status` 转 `awaiting_verification`（办理状态以规格「办理状态映射」表为准——唯一全列处，票面不复述）；**同一验证单同时只有一条待验证记录**（`uq_verification_pending` 兜底——上一次有结论才能再提）（证据：服务层测试——前提缺项被拒、重复提交被兜底）
