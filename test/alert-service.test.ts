@@ -282,6 +282,15 @@ describe('工单 07：推导档位判定（deriveAlerts——「今天」固定 
     expect(view.summary).toEqual({ dueSoon: 0, overdueNormal: 0, overdueEscalated: 0, total: 0 })
   })
 
+  it('中间边界（R18（第 18 轮）存疑③补测）：逾期 6 天越过 3 日档未到 7 日档——恒挂 3 日升级档', () => {
+    setDue(ISSUE_IDS.i1, '2026-11-21') // 逾期 6 天
+    const view = deriveAlerts(db, NOW)
+    const row = view.rows.find((r) => r.issueId === ISSUE_IDS.i1)
+    expect(row?.kind).toBe('overdue_escalated')
+    expect(row?.escalationDays).toBe(3)
+    expect(row?.daysLate).toBe(6)
+  })
+
   it('推导不回写：deriveAlerts＋syncNotifications 跑前后六条问题整行逐字节不变（domain-003 同款）', () => {
     assignSixTiers()
     db.update(issue).set({ responsiblePersonId: zhang.id }).where(eq(issue.id, ISSUE_IDS.i5)).run() // 升级档双收件人也开着

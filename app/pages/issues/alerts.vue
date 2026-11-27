@@ -10,6 +10,7 @@ import {
   ALERT_KIND_LABELS, alertKindType, issueStatusLabel, issueStatusType, ISSUE_STATUS_LABELS,
 } from '~~/server/utils/issue-labels'
 import { errorReason } from '~/utils/error-reason'
+import { formatChinaTime } from '~/utils/china-time'
 import { useAuthStore } from '~/stores/auth'
 
 useHead({ title: '整改预警' })
@@ -151,9 +152,9 @@ async function remindSelected() {
   <div class="alerts-page">
     <h2>整改预警</h2>
     <el-alert type="info" :closable="false" class="head-note"
-      :title="`打开本页时按「今天」现算临期与逾期分级（不回写问题数据）：剩余天数命中临期提醒档（演示值 ${
+      :title="`打开本页时按「今天」现算临期与逾期分级（不回写问题数据）：剩余天数命中临期提醒档（当前配置 ${
         view ? view.remindDays.join('、') : '—'
-      } 日）标临期档位；逾期天数命中升级阈值（演示值 ${view ? view.escalationDays.join('、') : '—'} 日）为逾期升级档、其余为普通逾期。命中档位的问题自动写站内通知：临期通知整改责任人，逾期升级同时通知整改责任人与原发现审计员（重复打开不重复写）。「今天」＝ ${
+      } 日）标临期档位；逾期天数命中升级阈值（当前配置 ${view ? view.escalationDays.join('、') : '—'} 日）为逾期升级档、其余为普通逾期。命中档位的问题自动写站内通知：临期通知整改责任人，逾期升级同时通知整改责任人与原发现审计员（重复打开不重复写）。「今天」＝ ${
         view?.today ?? '—'
       }。`" />
 
@@ -174,7 +175,7 @@ async function remindSelected() {
         </span>
       </button>
       <div class="stat-meta">
-        <p v-if="view">共 {{ view.summary.total }} 条预警 · 生成于 {{ view.generatedAt.replace('T', ' ').slice(0, 19) }}</p>
+        <p v-if="view">共 {{ view.summary.total }} 条预警 · 生成于 {{ formatChinaTime(view.generatedAt) }}</p>
         <p v-if="view" class="muted">本次打开新建通知行 {{ view.sync.notificationsCreated }} 条、新记逾期事件 {{ view.sync.eventsCreated }} 条</p>
         <el-button size="small" :loading="loading" @click="load()">刷新（按今天重算）</el-button>
       </div>
@@ -248,7 +249,7 @@ async function remindSelected() {
 
     <p class="muted foot-note">
       催办只对临期或逾期的问题办理（需台账管理权限）：向整改责任人发出站内催办通知并记入办理时间线，同日重复催办不重复建通知行；
-      逾期升级的问题在打开本页时已自动通知整改责任人与原发现审计员。通知只写站内数据（无通知中心页面与邮件渠道——既定裁剪）。
+      逾期升级的问题在打开本页时已自动通知整改责任人与原发现审计员。通知只写站内数据（无通知中心页面与邮件渠道）。
     </p>
   </div>
 </template>
