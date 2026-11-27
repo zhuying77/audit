@@ -19,7 +19,12 @@
 // 验证单与问题转 awaiting_verification（待验证））→ 上传一件另附材料 → 原发现审计员（史国向）办第一次验证
 // 不通过（文件审核、意见必填）——问题回 rectifying（整改中）、验证单退回、当次记录与材料冻结（只读）。
 // 再提→通过→关闭归档的链路留给冒烟探针经接口打（冻结展示、再提、通过、关闭归档四步走真实 HTTP（超文本传输协议））。
-// 运行：npx tsx tools/smoke-m3-prep.ts [--with-confirmation] [--with-extension] [--with-root-cause] [--with-actions] [--with-verification]
+// 工单 07 起加参数 --with-alerts（隐含 --with-confirmation）：把第一、二条问题的期限列直改到预警档位——
+// 第一条（差异标记用）＝今天−3 天（逾期升级 3 日档）、第二条（受控撤销用）＝今天＋2 天（临期 2 日档），
+// 供预警页分级渲染、档位色、催办全链与通知行落库核对。直改 due_on 是冒烟数据准备：期限落值链路
+// （确认生效事务）在工单 03 已测，真实链路算出的期限都在未来十来天、够不到预警窗；「今天」取运行当日，
+// 档位随种子演示阈值（临期 [2,5]、升级 [3,7]）。
+// 运行：npx tsx tools/smoke-m3-prep.ts [--with-confirmation] [--with-extension] [--with-root-cause] [--with-actions] [--with-verification] [--with-alerts]
 //（连库经 DATABASE_URL 显式指向专属库 data/test-m3-smoke.db；存档目录同查 UPLOAD_DIR——两个环境变量都显式
 // 指向 data/test- 前缀，写法照 tools/smoke-m2-prep.ts）
 import { readFileSync } from 'node:fs'
@@ -53,11 +58,13 @@ import {
 import {
   conclude, submitMaterials, uploadMaterial,
 } from '../server/utils/verification-service'
+import { chinaDateOf } from '../shared/utils/china-date'
 
 const WITH_VERIFICATION = process.argv.includes('--with-verification')
 const WITH_ACTIONS = process.argv.includes('--with-actions') || WITH_VERIFICATION
 const WITH_ROOT_CAUSE = process.argv.includes('--with-root-cause') || WITH_ACTIONS
-const WITH_CONFIRMATION = process.argv.includes('--with-confirmation') || process.argv.includes('--with-extension') || WITH_ROOT_CAUSE
+const WITH_ALERTS = process.argv.includes('--with-alerts')
+const WITH_CONFIRMATION = process.argv.includes('--with-confirmation') || process.argv.includes('--with-extension') || WITH_ROOT_CAUSE || WITH_ALERTS
 
 const dbUrl = process.env.DATABASE_URL
 if (!dbUrl || !dbUrl.startsWith('data/test-')) {
@@ -153,6 +160,20 @@ async function main() {
   // 第一条的源评估结论翻转为符合（直改评估行构造 M2（里程碑 2，计划与执行）D21 场景）——台账差异标记用
   const first = db.select().from(issue).where(eq(issue.number, registeredNumbers[0]!)).limit(1).all()[0]!
   db.update(assessment).set({ conclusion: 'documented_implemented' }).where(eq(assessment.id, first.assessmentId)).run()
+
+  // --with-alerts（工单 07 冒烟）：第一、二条问题的期限列直改到预警档位（直改是冒烟数据准备——真实链路
+  // 算出的期限都在未来十来天、够不到预警窗；「今天」取运行当日，档位随种子演示阈值临期 [2,5]、升级 [3,7]）：
+  // 第一条＝今天−3 天（逾期升级 3 日档——双收件人口径可核）、第二条＝今天＋2 天（临期 2 日档）
+  if (WITH_ALERTS) {
+    const today = chinaDateOf(new Date().toISOString())
+    const shiftDays = (date: string, days: number) =>
+      new Date(Date.parse(`${date}T00:00:00Z`) + days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+    db.update(issue).set({ dueOn: shiftDays(today, -3) }).where(eq(issue.id, first.id)).run()
+    const second = db.select().from(issue).where(eq(issue.number, registeredNumbers[1]!)).limit(1).all()[0]!
+    db.update(issue).set({ dueOn: shiftDays(today, 2) }).where(eq(issue.id, second.id)).run()
+    console.log(`  预警临期用（今天＋2 天＝${shiftDays(today, 2)}，临期 2 日档）：${second.number}`)
+    console.log(`  预警逾期升级用（今天−3 天＝${shiftDays(today, -3)}，逾期升级 3 日档）：${first.number}`)
+  }
 
   // --with-confirmation：第三条的确认单在脚本里走到签认生效（工单 02 冒烟——台账页「确认单」区块与状态翻转展示用）。
   // 生效事务同刻落期限三列（工单 03 真实现）：生效日＝中国时区 2026-11-26（周四）→ 起算 11-27（周五）、

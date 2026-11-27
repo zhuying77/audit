@@ -16,7 +16,7 @@ import type { TrackingView } from '~~/server/utils/tracking-service'
 // 状态/类别/台账状态/确认单状态/验证单状态的中文词表从服务端单一来源导入（R04（第 4 轮）处置：原先页面手抄副本、
 // 口径易走样——照 execution-labels.ts／monthly.vue 先例收拢；该模块零依赖，页面打包无服务端代码）
 import {
-  issueCategoryLabel, issueStatusLabel, issueStatusType, ISSUE_STATUS_LABELS,
+  ALERT_ACTION_LABELS, issueCategoryLabel, issueStatusLabel, issueStatusType, ISSUE_STATUS_LABELS,
   ROOT_CAUSE_ACTION_LABELS, rootApprovalStatusType, rootCauseMethodLabel,
   verificationStatusLabel, verificationStatusType,
 } from '~~/server/utils/issue-labels'
@@ -45,6 +45,7 @@ const categoryLabel = (c: string | null) => (c === null ? '—' : issueCategoryL
 const ACTION_LABELS: Record<string, string> = {
   registered: '正式入账', withdrawn: '受控撤销', draft_discarded: '草稿废弃',
   ...ROOT_CAUSE_ACTION_LABELS,
+  ...ALERT_ACTION_LABELS, // 预警侧三条（逾期首次出现/逾期升级/整改催办）——工单 07 起挂在问题名下
 }
 const actionLabel = (a: string) => ACTION_LABELS[a] ?? a
 

@@ -57,6 +57,7 @@ const menus = computed<{ label: string; children: { label: string; to: string }[
       { label: '不符合项台账', to: '/issues' },
       { label: '整改办理', to: '/issues/rectify' }, // 工单 03：登录即可（只读）；延期申请按 rectify.execute、延期审批按 rectify.approve 显示（根因/措施区块随工单 04、05 点亮）
       { label: '整改验证', to: '/issues/verification' }, // 工单 06：登录即可（只读）；验证办理按 rectify.verify 显示（默认带出原发现审计员——D5）
+      { label: '整改预警', to: '/issues/alerts' }, // 工单 07：登录即可（只读——打开即现算分级并同步站内通知）；催办按 ledger.manage 显示
     ],
   },
   { label: '审计员资质管理', children: [{ label: '审计员档案', to: '/auditors' }] },

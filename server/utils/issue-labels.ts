@@ -271,6 +271,54 @@ export function actionEventLabel(action: string): string {
   return ACTION_EVENT_LABELS[action] ?? action
 }
 
+/** 整改预警档位（预警行的 kind 词表，M3（里程碑 3，整改闭环）工单 07——ARCH-01）的中文标签：
+ *  due_soon＝临期（剩余天数命中 rectificationDueRemindDays 档）、overdue_normal＝普通逾期
+ *  （未越任何升级阈值）、overdue_escalated＝逾期升级（已越过 rectificationOverdueEscalationDays 阈值）。
+ *  预警推导视图、预警页与催办结果共用 */
+export const ALERT_KIND_LABELS: Record<string, string> = {
+  due_soon: '临期',
+  overdue_normal: '普通逾期',
+  overdue_escalated: '逾期升级',
+}
+
+/** 整改预警档位的中文标签（词表外的编码照原样显示，不猜） */
+export function alertKindLabel(kind: string): string {
+  return ALERT_KIND_LABELS[kind] ?? kind
+}
+
+/** 整改预警档位标签的配色（逾期升级 danger（危险红）最醒目、普通逾期 warning（警告橙）次之、临期 primary（主题蓝）
+ *  ——预警页的档位标注用；词表外的编码用 info（信息）不猜） */
+export const ALERT_KIND_TYPE: Record<string, 'success' | 'info' | 'warning' | 'danger' | 'primary'> = {
+  due_soon: 'primary',
+  overdue_normal: 'warning',
+  overdue_escalated: 'danger',
+}
+
+/** 整改预警档位标签的配色（词表外的编码用 info（信息）——不猜） */
+export function alertKindType(kind: string): 'success' | 'info' | 'warning' | 'danger' | 'primary' {
+  return ALERT_KIND_TYPE[kind] ?? 'info'
+}
+
+/** 完整档位标注（档位＋命中的档位天数）：临期带命中的最小档（如「临期·2 日档」）、逾期升级带越过的最大阈值
+ *  （如「逾期升级·7 日档」）、普通逾期不带天数——预警推导视图与预警页共用 */
+export function alertLevelLabel(kind: string, windowDays: number | null, escalationDays: number | null): string {
+  const base = alertKindLabel(kind)
+  if (kind === 'due_soon' && windowDays !== null) return `${base}·${windowDays} 日档`
+  if (kind === 'overdue_escalated' && escalationDays !== null) return `${base}·${escalationDays} 日档`
+  return base
+}
+
+/** 预警侧业务事件动作中文（M3（里程碑 3，整改闭环）工单 07——对象类型 issue 名下三条：逾期首次出现、
+ *  逾期升级、整改催办；预警页与台账页办理时间线的事件展示共用这份单一来源，词表外照原样显示不猜） */
+export const ALERT_ACTION_LABELS: Record<string, string> = {
+  overdue_detected: '逾期首次出现', overdue_escalated: '逾期升级', reminded: '整改催办',
+}
+
+/** 预警侧动作的中文标签（词表外的编码照原样显示，不猜） */
+export function alertActionLabel(action: string): string {
+  return ALERT_ACTION_LABELS[action] ?? action
+}
+
 /** 问题办理状态的中文标签（词表外的编码照原样显示，不猜） */
 export function issueStatusLabel(status: string): string {
   return ISSUE_STATUS_LABELS[status] ?? status
