@@ -568,7 +568,7 @@ async function runSmsAction(kind: 'push' | 'retry') {
             <template v-if="detail.risk.adjustedRiskLevel !== null">；人工调整等级 <b>{{ detail.risk.adjustedRiskLevelLabel }}</b></template>
             ；当前等级 <b>{{ detail.risk.currentLevelLabel ?? '—' }}</b>
           </p>
-          <p class="muted">矩阵快照随入账定格（新矩阵不重算历史）；签认前的风险调整入口在下方确认单区块（D3）。</p>
+          <p class="muted">矩阵快照随入账定格（新矩阵不重算历史）；签认前的风险调整入口在下方确认单区块。</p>
         </div>
 
         <div class="block">
@@ -663,7 +663,7 @@ async function runSmsAction(kind: 'push' | 'retry') {
 
             <!-- 附件（义务⑦⑩：编制与重提时可上传；下载需 evidence.download） -->
             <div class="subform">
-              <p class="form-title">依据附件（file_link（文件关联）绑定内容版本）</p>
+              <p class="form-title">依据附件（绑定内容版本）</p>
               <el-table v-if="detail.confirmation.attachments.length" :data="detail.confirmation.attachments" border size="small">
                 <el-table-column label="文件名" min-width="160" show-overflow-tooltip>
                   <template #default="{ row }">{{ (row as ConfirmationView['attachments'][number]).fileName }}</template>
