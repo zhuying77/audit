@@ -22,7 +22,7 @@ import type { RootCauseView } from '~~/server/utils/root-cause-service'
 import type { ActionIssueView, ActionRowView, VerifyReadiness } from '~~/server/utils/action-service'
 import type { VerificationIssueView } from '~~/server/utils/verification-service'
 import {
-  issueCategoryLabel, issueStatusLabel, issueStatusType, ISSUE_STATUS_LABELS,
+  issueCategoryLabel, issueStatusLabel, issueStatusType, ISSUE_CATEGORY_LABELS, ISSUE_STATUS_LABELS,
   OBSERVATION_DISPOSITION_LABELS, rootApprovalStatusLabel, rootApprovalStatusType,
   rootCauseActionLabel, rootCauseMethodLabel, ACTION_TYPE_LABELS, actionEventLabel,
   actionExecutionStatusType, actionTypeType, verificationStatusLabel, verificationStatusType,
@@ -625,8 +625,7 @@ const canRequest = computed(() => {
         <el-option v-for="(label, code) in ISSUE_STATUS_LABELS" :key="code" :value="code" :label="label" />
       </el-select>
       <el-select v-model="filterForm.category" clearable placeholder="类别" style="width: 110px">
-        <el-option label="发现项" value="finding" />
-        <el-option label="观察项" value="observation" />
+        <el-option v-for="(label, code) in ISSUE_CATEGORY_LABELS" :key="code" :value="code" :label="label" />
       </el-select>
       <span class="muted push">{{ loading ? '正在加载…' : `共 ${list.total} 条` }}</span>
     </div>

@@ -42,11 +42,12 @@ import {
   appUser, businessEvent, checklistExecution, correctiveAction, fileLink, issue, problemConfirmation,
   problemVerification, rootCause, storedFile, verificationRecord,
 } from '../db/schema'
-import { openArchiveFile, saveArchiveFile } from './archive-file-service'
+import {
+  EVIDENCE_MEDIA_TYPES, checkArchiveUploadFile, mediaTypeExtension, openArchiveFile, saveArchiveFile,
+} from './archive-file-service'
 import {
   actionTypeLabel, issueStatusLabel, verificationStatusLabel, verificationMethodLabel, verificationConclusionLabel,
 } from './issue-labels'
-import { EVIDENCE_MAX_BYTES, EVIDENCE_MEDIA_TYPES, effectiveMediaType, mediaTypeExtension } from './evidence-service'
 import { recordOperation } from './operation-log-service'
 import { insertWithCodeRetry, nextDocumentNumber } from './numbering-service'
 import { issueNumberSeedOf } from './submission-service'
@@ -496,15 +497,10 @@ export function uploadMaterial(db: Dbx, actor: PlanActor, verificationId: number
   if (row.status !== 'rectifying' && row.status !== 'awaiting_verification')
     reject(`问题当前是「${row.status}」办理阶段，不能再上传验证材料（验证通过关闭后材料只读）`)
 
-  if (!file || !Buffer.isBuffer(file.data)) reject('材料文件内容缺失')
-  const name = typeof file.originalName === 'string' ? file.originalName.trim() : ''
-  if (!name) reject('材料文件的文件名必填')
-  if (file.data.length === 0) reject('不能上传空文件')
-  if (file.data.length > EVIDENCE_MAX_BYTES)
-    reject(`材料文件超过 20MB（兆字节）上限（收到 ${Math.ceil(file.data.length / 1024 / 1024)}MB）`)
-  const mediaType = effectiveMediaType(file.mediaType, name)
-  if (!(mediaType in EVIDENCE_MEDIA_TYPES))
-    reject(`不支持的证据类型「${mediaType}」：只收常见图片（PNG（便携式网络图形）、JPG（联合图像专家组格式）等）与文档（PDF（便携文档格式）、Office（办公软件格式）文档等）`)
+  // 五检（内容缺失/文件名/空文件/上限/白名单）走存档共用件（M3（里程碑 3，整改闭环）里程碑末清理——四份同构收拢，文案逐字不变）
+  const { name, mediaType } = checkArchiveUploadFile(
+    file, { contentNoun: '材料文件', fileNoun: '材料文件', typeNoun: '证据' }, VerificationRejected,
+  )
 
   const ext = mediaTypeExtension(mediaType) ?? ''
   const saved = saveArchiveFile(db, {

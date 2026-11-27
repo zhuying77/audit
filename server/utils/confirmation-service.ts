@@ -42,12 +42,13 @@ import {
   appUser, businessEvent, checklistExecution, fileLink, issue, organization,
   problemConfirmation, role, storedFile, userRole,
 } from '../db/schema'
-import { openArchiveFile, saveArchiveFile } from './archive-file-service'
+import {
+  EVIDENCE_MEDIA_TYPES, checkArchiveUploadFile, mediaTypeExtension, openArchiveFile, saveArchiveFile,
+} from './archive-file-service'
 import { insertWithCodeRetry, nextDocumentNumber } from './numbering-service'
 import { issueNumberSeedOf, loadRiskMatrix, riskTripleOf, type IssueSourceSnapshot } from './submission-service'
 import { usersWithPermission, type PlanActor } from './plan-service'
 import { activeRoleBindingConditions } from './role-binding'
-import { EVIDENCE_MAX_BYTES, EVIDENCE_MEDIA_TYPES, effectiveMediaType, mediaTypeExtension } from './evidence-service'
 import { recordOperation } from './operation-log-service'
 import { confirmationStatusLabel } from './issue-labels'
 import { applyOnEffective, DeadlineRejected } from './deadline-service'
@@ -975,15 +976,10 @@ export function uploadConfirmationAttachment(db: Dbx, actor: PlanActor, issueId:
   const row = loadConfirmationOrThrow(db, issueRow.id)
   assertStatus(row.status, ['draft', 'returned'], '上传依据附件（编制与重提时可上传；核对与签认阶段不传，生效后冻结）')
 
-  if (!file || !Buffer.isBuffer(file.data)) reject('附件文件内容缺失')
-  const name = typeof file.originalName === 'string' ? file.originalName.trim() : ''
-  if (!name) reject('附件的文件名必填')
-  if (file.data.length === 0) reject('不能上传空文件')
-  if (file.data.length > EVIDENCE_MAX_BYTES)
-    reject(`附件超过 20MB（兆字节）上限（收到 ${Math.ceil(file.data.length / 1024 / 1024)}MB）`)
-  const mediaType = effectiveMediaType(file.mediaType, name)
-  if (!(mediaType in EVIDENCE_MEDIA_TYPES))
-    reject(`不支持的附件类型「${mediaType}」：只收常见图片（PNG（便携式网络图形）、JPG（联合图像专家组格式）等）与文档（PDF（便携文档格式）、Office（办公软件格式）文档等）`)
+  // 五检（内容缺失/文件名/空文件/上限/白名单）走存档共用件（M3（里程碑 3，整改闭环）里程碑末清理——四份同构收拢，文案逐字不变）
+  const { name, mediaType } = checkArchiveUploadFile(
+    file, { contentNoun: '附件文件', fileNoun: '附件', typeNoun: '附件' }, ConfirmationRejected,
+  )
 
   // 扩展段按媒体类型反查（R07 处置：走 evidence-service 的单一来源反查，不复抄映射表）；
   // 落盘与落库走存档共用件 saveArchiveFile（R14（第 14 轮）必改 3 收拢）

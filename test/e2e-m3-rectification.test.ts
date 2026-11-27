@@ -48,10 +48,14 @@ import type { ChecklistListRow } from '../server/utils/checklist-query-service'
 import type { TaskDetailView } from '../server/utils/task-dispatch-service'
 import type { ExecutionDetailView, AssessmentItemView } from '../server/utils/execution-service'
 import type { OrgNode } from '../server/utils/user-service'
-import { addCalendarYears, chinaDateOf, nextDay, todayInChina, weekdayNameOf } from '../shared/utils/china-date'
+import { addCalendarYears, chinaDateOf, nextDay, shiftDays, todayInChina, weekdayNameOf } from '../shared/utils/china-date'
+// 组织树拍平走前端同一份工具（类型导入是纯类型、运行时不解析 ~~ 别名）
+import { flattenOrgs } from '../app/utils/org-tree'
 import { pushSms } from '../server/utils/sms-integration-service'
 import { BUSINESS_EVENT_OBJECT_TYPES } from '../server/utils/rectification-object-types'
 import { apiFetch, apiRequest, clearSession, loginAs, SEEDED_AT, setupSeededServer } from './helpers/api-session'
+// 标准导入四步骤辅助（上传、评审定位、整批推进、拒绝原因串）——里程碑末清理提取的共用件（原先本地一份）
+import { rejectReason, reviewAll, reviewUrl, uploadFile } from './helpers/import-steps'
 import { createTestIsolation } from './helpers/test-isolation'
 
 const TEST_DB = 'data/test-m3-rect-e2e.db'
@@ -69,25 +73,6 @@ const realDbBefore = fileStamp(REAL_DB)
 // 服务起来后以演示管理员真实登录；返回装好种子的专属库句柄（与服务进程同一个库文件）
 const { db } = await setupSeededServer({ dbPath: TEST_DB, uploadsPath: TEST_UPLOADS, isolationPrefix: 'data/test-m3-rect-e2e' })
 
-const uploadFile = async (name: string, data: Buffer) => {
-  const fd = new FormData()
-  fd.append('file', new Blob([data]), name)
-  return apiFetch<{ status: string; batchId?: number }>('/api/import/upload', { method: 'POST', body: fd })
-}
-const reviewUrl = (id: number) => `/api/import/batches/${id}/review`
-/** 把一个批次的全部条款推进到「已校核」：逐条处置残余（忽略+原因）并批量确认 */
-async function reviewAll(batchId: number) {
-  const ov = await apiFetch<{ items: { id: number }[] }>(reviewUrl(batchId))
-  for (const it of ov.items) {
-    const d = await apiFetch<{ residuals: { index: number; disposition: unknown }[] }>(`${reviewUrl(batchId)}/${it.id}`)
-    for (const r of d.residuals) {
-      if (!r.disposition)
-        await apiFetch(`${reviewUrl(batchId)}/${it.id}/residuals`, { method: 'POST', body: { index: r.index, action: 'ignored', note: '测试处置：已对照原件核对' } })
-    }
-  }
-  await apiFetch(`${reviewUrl(batchId)}/confirm-batch`, { method: 'POST', body: {} })
-}
-const rejectReason = (e: unknown) => JSON.stringify((e as FetchError<any>).data)
 const enc = encodeURIComponent
 
 // 共享状态：数据准备产物与各支线对象
@@ -135,11 +120,10 @@ describe('数据准备：发布真实 ORG（组织）分册并从 M2（里程碑
       .toMatchObject({ status: 'published' })
     expect(await apiFetch('/api/checklists/standard/sync', { method: 'POST' })).toMatchObject({ created: 22 })
 
-    // 计划批次与条目：预挂 ORG（组织）1.1（四项全 S（强制标准））与 ORG（组织）2.2（两项 S（强制标准）＋两项 RP（建议措施））
+    // 计划批次与条目：预挂 ORG（组织）1.1（四项全 S（强制标准））与 ORG（组织）2.2（两项 S（强制标准）＋两项 RP（建议措施））；
+    // 树拍平走 app/utils/org-tree 的 flattenOrgs（里程碑末清理删本地副本）
     const orgs = await apiFetch<{ items: OrgNode[] }>('/api/roster/organizations')
-    const flat: OrgNode[] = []
-    const walk = (nodes: OrgNode[]) => { for (const n of nodes) { flat.push(n); walk(n.children) } }
-    walk(orgs.items)
+    const flat = flattenOrgs(orgs.items)
     unitIdNJ = flat.find((n) => n.code === 'NJFGS')!.id
     const roster = await apiFetch<{ items: { id: number; account: string }[] }>('/api/roster/auditors')
     leaderId = roster.items.find((u) => u.account === 'shiguoxiang')!.id
@@ -669,8 +653,7 @@ describe('支线：延期申请与批准、预警页分级列表与催办', () =
     // 数据准备（照 tools/smoke-m3-prep.ts --with-alerts 先例直改期限列）：真实链路算出的期限都在未来十来天、
     // 够不到预警窗；把 B 的当前期限直改到今天−3 天（逾期升级 3 日档——种子演示阈值临期 [2,5]、升级 [3,7]）
     const today = todayInChina()
-    const shiftDays = (date: string, n: number) =>
-      new Date(Date.parse(`${date}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10)
+    // shiftDays 自里程碑末清理起走 shared/utils/china-date 的共用份（本地直取 ISO（国际标准）串的副本已删）
     db.update(issue).set({ dueOn: shiftDays(today, -3) }).where(eq(issue.id, issueB)).run()
 
     // 预警页（打开即现算并同步通知行——推导不回写，issue 无任何列被写）

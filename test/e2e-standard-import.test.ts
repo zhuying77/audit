@@ -23,6 +23,8 @@ import { seed } from '../server/db/seed'
 import type { ConfirmManyResult } from '../server/utils/review-service'
 import { DEMO_ADMIN, SEEDED_AT, apiFetch, apiRequest, loginAs, setupSeededServer } from './helpers/api-session'
 import { FIVE, buildDocx, drawing, headRows, main, p, subsectionHeading, tc, tr } from './helpers/docx-fixture'
+// 标准导入步骤辅助（上传含 extra 表单字段版、评审定位、拒绝原因串）——里程碑末清理提取的共用件（原先本地一份）
+import { rejectReason, reviewUrl, uploadFile } from './helpers/import-steps'
 import { createTestIsolation } from './helpers/test-isolation'
 
 const TEST_DB = 'data/test-e2e.db'
@@ -60,13 +62,6 @@ const realDbBefore = fileStamp(REAL_DB)
 // testDb：按人授权用例要在库里删除并重装角色绑定（M1（里程碑 1）工单 02）
 const { db: testDb } = await setupSeededServer({ dbPath: TEST_DB, uploadsPath: TEST_UPLOADS, isolationPrefix: 'data/test-e2e' })
 
-async function uploadFile(name: string, data: Buffer, extra: Record<string, string> = {}) {
-  const fd = new FormData()
-  fd.append('file', new Blob([data]), name)
-  for (const [k, v] of Object.entries(extra)) fd.append(k, v)
-  return apiFetch<any>('/api/import/upload', { method: 'POST', body: fd })
-}
-
 /** 保证测试库中存在真实分册的批次，返回其编号。本文件的用例只读取它，不改它的状态 */
 async function ensureGoldenBatch(): Promise<number> {
   const res = await uploadFile('ism-org-en.docx', readFileSync(GOLDEN_DOCX))
@@ -89,8 +84,6 @@ async function uploadFixture(tag: string, opts: { brokenFive?: number; annex?: b
   return res.batchId
 }
 
-const reviewUrl = (batchId: number) => `/api/import/batches/${batchId}/review`
-const rejectReason = (e: unknown) => JSON.stringify((e as FetchError<any>).data)
 const statusOf = async (batchId: number) => (await apiFetch<any>(reviewUrl(batchId))).byStatus
 
 afterAll(() => {

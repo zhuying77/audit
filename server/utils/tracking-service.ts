@@ -20,13 +20,15 @@
 import { and, eq, inArray, isNotNull } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import {
-  appSetting, appUser, auditPlanBatch, auditPlanEntry, auditTask, businessEvent, checklist,
-  checklistExecution, checklistVersion, notification, organization,
+  appUser, auditPlanBatch, auditPlanEntry, auditTask, businessEvent, checklist,
+  checklistExecution, checklistVersion, organization,
 } from '../db/schema'
 import {
   completionRate, completionRateByEntry, daysBetween, dueHint, lastAuditFacts, loadAuditFrequency,
   nextDueDate, type CompletionRate,
 } from './plan-derivation'
+import { insertReminderNotification, reminderCounts } from './reminder-notification'
+import { parseActiveSettingValue, positiveIntListOf } from './setting-service'
 import { chinaDateOf } from '#shared/utils/china-date'
 import { AUDIT_TYPES, AUDIT_TYPE_NAMES, type AuditType, type PlanActor } from './plan-service'
 // 异常类与任务侧共用同一对「被拒绝（TaskRejected→400）/找不到（TaskNotFound→404）」——数据约定的共用映射；
@@ -45,30 +47,16 @@ const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/
 
 // ---------- notification_thresholds 配置（长风格键——义务⑦） ----------
 
-/** notification_thresholds 配置取值的形状（种子默认 taskDueRemindDays: [3, 7]） */
-interface NotificationThresholdsConfig {
-  taskDueRemindDays?: number[]
-}
-
-/** 任务临期提醒的提前天数（由近及远升序）；没有生效配置或取值坏时返回空（临期两级失效，逾期仍可推导） */
+/** 任务临期提醒的提前天数（由近及远升序）；没有生效配置或取值坏时返回空（临期两级失效，逾期仍可推导）。
+ *  「查配置→解析→坏值回空」与「取键→正整数过滤→升序」自里程碑末清理起走 setting-service 的共用提取
+ *  （与整改预警、计划推导的装载同构——三份收拢，行为逐字保持） */
 function loadTaskDueRemindDays(db: Dbx): number[] {
-  const [row] = db.select({ valueJson: appSetting.valueJson }).from(appSetting)
-    .where(and(eq(appSetting.code, 'notification_thresholds'), eq(appSetting.status, 'active')))
-    .limit(1).all()
-  if (!row) return []
-  try {
-    const value = JSON.parse(row.valueJson) as NotificationThresholdsConfig
-    const days = Array.isArray(value?.taskDueRemindDays) ? value.taskDueRemindDays : []
-    return days.filter((n) => Number.isInteger(n) && n > 0).sort((a, b) => a - b)
-  } catch {
-    return []
-  }
+  return positiveIntListOf(parseActiveSettingValue(db, 'notification_thresholds')?.taskDueRemindDays)
 }
 
-/** audit_frequency 的逾期升级提醒天数（升序，用于频次预警区的升级档计数） */
+/** audit_frequency 的逾期升级提醒天数（升序，用于频次预警区的升级档计数——过滤走共用提取） */
 function escalationDaysOf(config: ReturnType<typeof loadAuditFrequency>): number[] {
-  const days = config?.auditOverdueEscalationDays ?? []
-  return days.filter((n) => Number.isInteger(n) && n > 0).sort((a, b) => a - b)
+  return positiveIntListOf(config?.auditOverdueEscalationDays)
 }
 
 // ---------- 筛选校验 ----------
@@ -512,24 +500,21 @@ export function remindTask(db: Dbx, actor: PlanActor, taskId: number, now: strin
     .from(auditPlanEntry).where(eq(auditPlanEntry.id, task.planEntryId)).limit(1).all()
   const title = `催办：任务 ${task.code} ${mark!.hint === 'overdue' ? '已逾期' : '临期'}`
   const content = `计划执行跟踪催办——任务「${task.name}」（条目 ${entry?.code ?? task.planEntryId}）结束日期 ${task.endDate}，${hintText}；未完成提交的实例 ${unfinished.length} 张，请尽快办理。`
+  // 通知行插入与收件人计数走催办/预警共用件（里程碑末清理——与整改催办、预警同步三处同构收拢，行为逐字保持）
   for (const recipient of recipients) {
-    const inserted = db.insert(notification).values({
+    recipient.notified = insertReminderNotification(db, {
       recipientId: recipient.userId,
       eventKey,
-      category: mark!.hint === 'overdue' ? '逾期' : '临期',
-      urgency: mark!.hint === 'overdue' ? 'high' : 'normal',
+      kind: mark!.hint,
       title, content,
       objectType: 'audit_task',
       objectId: task.id,
-      createdAt: now,
-      readAt: null,
-    }).onConflictDoNothing().returning({ id: notification.id }).all()
-    recipient.notified = inserted.length > 0
+    }, now)
   }
-  const notifiedCount = recipients.filter((r) => r.notified).length
+  const { notifiedCount, skippedCount } = reminderCounts(recipients)
   const outcome: RemindOutcome = {
     taskId: task.id, taskCode: task.code, hint: mark!.hint, endDate: task.endDate as string,
-    recipients, notifiedCount, skippedCount: recipients.length - notifiedCount,
+    recipients, notifiedCount, skippedCount,
   }
   db.insert(businessEvent).values({
     objectType: 'audit_task',

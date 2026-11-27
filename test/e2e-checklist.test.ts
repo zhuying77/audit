@@ -18,6 +18,8 @@ import { auditItem, role } from '../server/db/schema'
 import type { ChecklistDetail, ChecklistListRow, ChecklistVersionItemsResult } from '../server/utils/checklist-query-service'
 import type { ChecklistGroup } from '../server/utils/item-library-service'
 import { apiFetch, apiRequest, clearSession, loginAs, setupSeededServer } from './helpers/api-session'
+// 标准导入四步骤辅助（上传、评审定位、整批推进、拒绝原因串）——里程碑末清理提取的共用件（原先本地一份）
+import { rejectReason, reviewAll, reviewUrl, uploadFile } from './helpers/import-steps'
 import { createTestIsolation } from './helpers/test-isolation'
 
 const TEST_DB = 'data/test-m1-checklist.db'
@@ -45,26 +47,6 @@ const realDbBefore = fileStamp(REAL_DB)
 // 引导：清掉上一次留下的专属库与存档目录，专属库跑完整条迁移链、装入种子，起真实构建的服务，
 // 服务起来后以演示管理员真实登录；返回装好种子的专属库句柄——用例直接改测试库时用（与服务进程同一个库文件）
 const { db } = await setupSeededServer({ dbPath: TEST_DB, uploadsPath: TEST_UPLOADS, isolationPrefix: 'data/test-m1-checklist' })
-
-const uploadFile = async (name: string, data: Buffer) => {
-  const fd = new FormData()
-  fd.append('file', new Blob([data]), name)
-  return apiFetch<{ status: string; batchId?: number; existing?: { id: number } }>('/api/import/upload', { method: 'POST', body: fd })
-}
-const reviewUrl = (id: number) => `/api/import/batches/${id}/review`
-/** 把一个批次的全部条款推进到「已校核」：逐条处置残余（忽略+原因）并批量确认 */
-async function reviewAll(batchId: number) {
-  const ov = await apiFetch<{ items: { id: number }[] }>(reviewUrl(batchId))
-  for (const it of ov.items) {
-    const d = await apiFetch<{ residuals: { index: number; disposition: unknown }[] }>(`${reviewUrl(batchId)}/${it.id}`)
-    for (const r of d.residuals) {
-      if (!r.disposition)
-        await apiFetch(`${reviewUrl(batchId)}/${it.id}/residuals`, { method: 'POST', body: { index: r.index, action: 'ignored', note: '测试处置：已对照原件核对' } })
-    }
-  }
-  await apiFetch(`${reviewUrl(batchId)}/confirm-batch`, { method: 'POST', body: {} })
-}
-const rejectReason = (e: unknown) => JSON.stringify((e as FetchError<any>).data)
 
 // —————————————— 原 M1（里程碑 1，检查单）工单 10、11（按 process-001 移入 M2（里程碑 2，计划与执行）首单元）的模板用例共用状态 ——————————————
 /** 条款 ORG（组织）1.1.1 的库内标识（模板用例数据准备时查出，后面的编辑与落点查询核对用） */

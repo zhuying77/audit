@@ -1,7 +1,7 @@
 // 发布入库 + 差异报告 + PDF（便携文档格式）交叉校验的端到端测试（工单 T4 验收）。
 // 期望值来自独立真值源：Python 基准 JSON（JavaScript 对象表示法）的判据行数、真实 Ed17 两本 PDF（便携文档格式）的实测页数与编号数。
 //
-// 用例顺序敏感（发布动作改变库内容），按文件内顺序执行：首发 → 重发拒绝 → 知悉勾选拦截 → 碰撞拦截与覆盖 → 差异报告 → 事务回滚 → PDF 校验。
+// 用例顺序敏感（发布动作改变库内容），按文件内顺序执行：首发 → 重发拒绝 → 知悉勾选拦截 → 碰撞拦截与覆盖 → 差异报告 → 事务回滚 → PDF（便携文档格式）校验。
 // 隔离约定同既有端到端文件：只用 data/test-t4 前缀的专属库与存档目录，结束时比对真实存档与开发库快照。
 // M1（里程碑 1，检查单）工单 01 的登录门之后，这些接口都要求登录：专属库先装种子，服务起来后以演示管理员真实登录取得会话标识，
 // 之后的请求经 test/helpers/api-session.ts 的包装自动带上它；用例的断言不变。
@@ -18,6 +18,9 @@ import { createTestIsolation } from './helpers/test-isolation'
 import type { DiffReport, PublishOutcome, PublishPreview } from '../server/utils/publish-service'
 import type { PdfCheckReport } from '../server/utils/pdf-check-service'
 import { apiFetch, setupSeededServer } from './helpers/api-session'
+// 标准导入步骤辅助——里程碑末清理提取的共用件（原先本地一份）；reviewAll 用逐条确认版（本文件的原口径，
+// 与其余文件的批量确认版语义不同——两版在共用件里具名区分，这里按旧名引别名、调用点不动）
+import { rejectReason, reviewUrl, uploadFile, reviewAllByItem as reviewAll } from './helpers/import-steps'
 import { buildDocx, headRows, main, p, subsectionHeading, tc, tr, FIVE } from './helpers/docx-fixture'
 
 const TEST_DB = 'data/test-t4.db'
@@ -51,25 +54,6 @@ const realDbBefore = fileStamp(REAL_DB)
 // 服务起来后以演示管理员真实登录——登录门之后受保护接口都要会话标识，之后不带会话选项的调用都带着它
 await setupSeededServer({ dbPath: TEST_DB, uploadsPath: TEST_UPLOADS, isolationPrefix: 'data/test-t4' })
 
-const uploadFile = async (name: string, data: Buffer) => {
-  const fd = new FormData()
-  fd.append('file', new Blob([data]), name)
-  return apiFetch<{ status: string; batchId?: number; existing?: { id: number } }>('/api/import/upload', { method: 'POST', body: fd })
-}
-const reviewUrl = (id: number) => `/api/import/batches/${id}/review`
-const rejectReason = (e: unknown) => JSON.stringify((e as FetchError<any>).data)
-/** 把一个批次的全部条款推进到「已校核」：逐条处置残余（忽略+原因）并确认 */
-async function reviewAll(batchId: number) {
-  const ov = await apiFetch<{ items: { id: number }[] }>(reviewUrl(batchId))
-  for (const it of ov.items) {
-    const d = await apiFetch<{ residuals: { index: number; disposition: unknown }[] }>(`${reviewUrl(batchId)}/${it.id}`)
-    for (const r of d.residuals) {
-      if (!r.disposition)
-        await apiFetch(`${reviewUrl(batchId)}/${it.id}/residuals`, { method: 'POST', body: { index: r.index, action: 'ignored', note: '测试处置：已对照原件核对' } })
-    }
-    await apiFetch(`${reviewUrl(batchId)}/${it.id}/confirm`, { method: 'POST', body: {} })
-  }
-}
 /** 上传一份构造样本：若干条款（默认挂在子部分 9.1 下），可选正文残缺与自定子部分标题 */
 async function uploadFixture(tag: string, clauses: { code: string; text: string; brokenFive?: boolean }[], sub = '9.1'): Promise<number> {
   let body = subsectionHeading(sub, `Fixture ${tag}`)
@@ -266,7 +250,7 @@ describe('T4 差异报告与事务回滚', () => {
       subs: db.select().from(standardSubsection).where(eq(standardSubsection.versionCode, 'Ed18R1')).all().length,
       criteria: db.select().from(maturityCriteria).where(eq(maturityCriteria.versionCode, 'Ed18R1')).all().length,
     }
-    // 服务层直调（与上传接口同一实现），在事务中途注入失败——API 层不接受这个参数，客户端无法注入
+    // 服务层直调（与上传接口同一实现），在事务中途注入失败——API（应用程序接口）层不接受这个参数，客户端无法注入
     let caught: unknown = null
     try {
       publishBatch(id, { interruptTx: () => { throw new Error('模拟事务中途失败') } })
@@ -300,7 +284,7 @@ describe('T4 PDF（便携文档格式）交叉校验（漏条款验证器，真�
     expect(report.pdfCodeCount).toBe(ED17_UNION_CODES)
     // 库内条款数 = 77（真实分册）+ 3（ack 批次）+ 1（9.9.9 覆盖发布新增）+ 1（8.8.8 修正重发）+ 1（8.8.9 注入测试后的正常发布）= 83
     expect(report.libraryCodeCount).toBe(83)
-    // 双向清单互为完备：每个编号恰好落在「一致 / 仅 PDF / 仅库内」之一
+    // 双向清单互为完备：每个编号恰好落在「一致 / 仅 PDF（便携文档格式）/ 仅库内」之一
     expect(report.matched + report.missingInPdf.length).toBe(report.libraryCodeCount)
     expect(report.matched + report.missingInLibrary.length).toBe(report.pdfCodeCount)
     expect(report.matched).toBeGreaterThan(0)

@@ -13,6 +13,8 @@ import { afterAll, describe, expect, it } from 'vitest'
 import { FetchError } from 'ofetch'
 import type { ChecklistContent, ChecklistGroup, ItemDetail, LibraryItemRow } from '../server/utils/item-library-service'
 import { apiFetch, setupSeededServer } from './helpers/api-session'
+// 标准导入四步骤辅助（上传、评审定位、整批推进、拒绝原因串）——里程碑末清理提取的共用件（原先本地一份）
+import { rejectReason, reviewAll, reviewUrl, uploadFile } from './helpers/import-steps'
 import { createTestIsolation } from './helpers/test-isolation'
 import { buildDocx, drawing, headRows, main, p, subsectionHeading, tc, tr } from './helpers/docx-fixture'
 
@@ -44,26 +46,6 @@ const realDbBefore = fileStamp(REAL_DB)
 // 专属库跑完整条迁移链、装入种子（登录要有账号可登），起真实构建的服务，
 // 服务起来后以演示管理员真实登录——登录门之后受保护接口都要会话标识，之后不带会话选项的调用都带着它
 await setupSeededServer({ dbPath: TEST_DB, uploadsPath: TEST_UPLOADS, isolationPrefix: 'data/test-t5' })
-
-const uploadFile = async (name: string, data: Buffer) => {
-  const fd = new FormData()
-  fd.append('file', new Blob([data]), name)
-  return apiFetch<{ status: string; batchId?: number; existing?: { id: number } }>('/api/import/upload', { method: 'POST', body: fd })
-}
-const reviewUrl = (id: number) => `/api/import/batches/${id}/review`
-/** 把一个批次的全部条款推进到「已校核」：逐条处置残余（忽略+原因）并批量确认 */
-async function reviewAll(batchId: number) {
-  const ov = await apiFetch<{ items: { id: number }[] }>(reviewUrl(batchId))
-  for (const it of ov.items) {
-    const d = await apiFetch<{ residuals: { index: number; disposition: unknown }[] }>(`${reviewUrl(batchId)}/${it.id}`)
-    for (const r of d.residuals) {
-      if (!r.disposition)
-        await apiFetch(`${reviewUrl(batchId)}/${it.id}/residuals`, { method: 'POST', body: { index: r.index, action: 'ignored', note: '测试处置：已对照原件核对' } })
-    }
-  }
-  await apiFetch(`${reviewUrl(batchId)}/confirm-batch`, { method: 'POST', body: {} })
-}
-const rejectReason = (e: unknown) => JSON.stringify((e as FetchError<any>).data)
 
 /** 条款查询：参数用 URLSearchParams 拼（marker 多选 = 同名参数逐个追加，与页面的拼法一致） */
 function itemQuery(params: Record<string, string | string[]> = {}): string {
@@ -150,7 +132,7 @@ describe('T5 条款查询：多维筛选组合', () => {
     const rp = await queryItems({ nature: 'RP' })
     expect(s.items.every((i) => i.nature === 'S')).toBe(true)
     expect(rp.items.every((i) => i.nature === 'RP')).toBe(true)
-    expect(rp.total).toBe(rpInSpike + 1) // 基准 RP 数 + 构造样本的 1 条 should 条款
+    expect(rp.total).toBe(rpInSpike + 1) // 基准 RP（建议措施）数 + 构造样本的 1 条 should 条款
     expect(s.total + rp.total).toBe(81)
   })
 

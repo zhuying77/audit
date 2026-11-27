@@ -30,7 +30,7 @@ import {
 import { confirmationView, type ConfirmationView } from './confirmation-service'
 import type { ObservationDispositionFact, RootAnalysisContent, RootCauseEntryView } from './root-cause-service'
 import { getRootCauseView } from './root-cause-service'
-import { getActionView } from './action-service'
+import { getActionSummaryGroups, type ActionSummaryGroup } from './action-service'
 import { getVerificationSummary, type VerificationSummary } from './verification-service'
 import { getSmsRecord, type SmsRecordView } from './sms-integration-service'
 import type { PlanActor } from './plan-service'
@@ -399,27 +399,10 @@ export interface RootCauseSummary {
   disposition: ObservationDispositionFact | null
 }
 
-/** 台账详情「措施与执行」区块的摘要（工单 05 点亮：按根因分组的措施清单——类型、描述、执行状态、
- *  执行说明、完成时刻与证据件数；办理入口在整改办理页，这里只读展示——轻量摘要不含事件轨迹，
- *  全量视图走 action-service 的 getActionView） */
-export interface ActionSummaryRow {
-  id: number
-  actionTypeLabel: string
-  description: string
-  executionStatusLabel: string
-  executionNote: string | null
-  completedAt: string | null
-  /** 证据件数（file_link 对象类型 corrective_action、用途 evidence（证据）的关联行数） */
-  evidenceCount: number
-}
-
-export interface ActionSummaryGroup {
-  rootCauseId: number
-  sortOrder: number
-  description: string
-  basis: string | null
-  actions: ActionSummaryRow[]
-}
+// 台账详情「措施与执行」区块的摘要类型（ActionSummaryRow／ActionSummaryGroup）自 M3（里程碑 3，整改闭环）
+// 里程碑末清理起移居 action-service（轻量装载 getActionSummaryGroups 与类型同处——R14（第 14 轮）判断题⑥：
+// 台账摘要不再连带 getActionView 现算 readiness 与逐措施证据/事件清单）；不作转口再导出——server/utils
+// 目录按名字自动注册，同名导出两处会触发重复导入警告，页面与测试一律从 action-service 导入
 
 /** 问题详情（工单 01 验收「详情抽屉」条）：事实、风险三值与矩阵快照、来源与追溯区块、办理时间线；
  *  确认单、根因、措施与验证区块随工单 02—06 点亮；
@@ -618,26 +601,10 @@ export function getIssueDetail(db: Dbx, issueId: number): IssueDetail {
         })()
       : null,
     // 措施区块（工单 05 点亮）：还没进入根因分析阶段（仍在待确认，或已撤销）没有内容——空数组；
-    // 进入后按 action-service 的视图摘概要（办理入口在整改办理页，这里只读）
+    // 进入后走 action-service 的轻量摘要装载（只取分组与计数——不连带 getActionView 的 readiness 现算
+    // 与逐措施证据/事件清单；办理入口在整改办理页，这里只读）
     actions: row.status !== 'awaiting_confirmation' && row.ledgerStatus === 'registered'
-      ? (() => {
-          const view = getActionView(db, row.id)
-          return view.groups.map((g) => ({
-            rootCauseId: g.rootCauseId,
-            sortOrder: g.sortOrder,
-            description: g.description,
-            basis: g.basis,
-            actions: g.actions.map((a) => ({
-              id: a.id,
-              actionTypeLabel: a.actionTypeLabel,
-              description: a.description,
-              executionStatusLabel: a.executionStatusLabel,
-              executionNote: a.executionNote,
-              completedAt: a.completedAt,
-              evidenceCount: a.evidence.length,
-            })),
-          }))
-        })()
+      ? getActionSummaryGroups(db, row.id)
       : [],
     // 验证区块（工单 06 点亮）：还没有验证单为 null（页面显示空态提示）；有则摘验证单事实与历次记录
     // （材料快照全文不进摘要——办理入口在整改验证页，这里只读）

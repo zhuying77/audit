@@ -44,8 +44,12 @@ import type { EvidenceView } from '../server/utils/evidence-service'
 import type { SubmissionCheck, SubmissionRow } from '../server/utils/submission-service'
 import type { TrackingView, TrackingTaskRow, RemindOutcome } from '../server/utils/tracking-service'
 import type { OrgNode, UserProfile } from '../server/utils/user-service'
-import { todayInChina } from '../shared/utils/china-date'
+import { shiftDays, todayInChina } from '../shared/utils/china-date'
+// 组织树拍平走前端同一份工具（类型导入是纯类型、运行时不解析 ~~ 别名）
+import { flattenOrgs } from '../app/utils/org-tree'
 import { apiFetch, apiRequest, clearSession, loginAs, SEEDED_AT, setupSeededServer } from './helpers/api-session'
+// 标准导入四步骤辅助（上传、评审定位、整批推进、拒绝原因串）——里程碑末清理提取的共用件（原先本地一份）
+import { rejectReason, reviewAll, reviewUrl, uploadFile } from './helpers/import-steps'
 import { createTestIsolation } from './helpers/test-isolation'
 
 const TEST_DB = 'data/test-m2-plan-e2e.db'
@@ -62,26 +66,6 @@ const realDbBefore = fileStamp(REAL_DB)
 // 引导：清掉上一次留下的专属库与存档目录，专属库跑完整条迁移链、装入种子，起真实构建的服务，
 // 服务起来后以演示管理员真实登录；返回装好种子的专属库句柄——用例直接改测试库时用（与服务进程同一个库文件）
 const { db } = await setupSeededServer({ dbPath: TEST_DB, uploadsPath: TEST_UPLOADS, isolationPrefix: 'data/test-m2-plan-e2e' })
-
-const uploadFile = async (name: string, data: Buffer) => {
-  const fd = new FormData()
-  fd.append('file', new Blob([data]), name)
-  return apiFetch<{ status: string; batchId?: number }>('/api/import/upload', { method: 'POST', body: fd })
-}
-const reviewUrl = (id: number) => `/api/import/batches/${id}/review`
-/** 把一个批次的全部条款推进到「已校核」：逐条处置残余（忽略+原因）并批量确认 */
-async function reviewAll(batchId: number) {
-  const ov = await apiFetch<{ items: { id: number }[] }>(reviewUrl(batchId))
-  for (const it of ov.items) {
-    const d = await apiFetch<{ residuals: { index: number; disposition: unknown }[] }>(`${reviewUrl(batchId)}/${it.id}`)
-    for (const r of d.residuals) {
-      if (!r.disposition)
-        await apiFetch(`${reviewUrl(batchId)}/${it.id}/residuals`, { method: 'POST', body: { index: r.index, action: 'ignored', note: '测试处置：已对照原件核对' } })
-    }
-  }
-  await apiFetch(`${reviewUrl(batchId)}/confirm-batch`, { method: 'POST', body: {} })
-}
-const rejectReason = (e: unknown) => JSON.stringify((e as FetchError<any>).data)
 
 // 共享状态：前置数据与主链对象
 let org11 = { id: 0, versionId: 0 }
@@ -122,11 +106,9 @@ describe('数据准备：发布真实 ORG（组织）分册、生成标准检查
     expect((await apiFetch<{ items: PublishedTemplateRow[] }>('/api/checklist-templates?published=true&size=100')).items)
       .toHaveLength(1)
 
-    // 单位与拟派组长候选（名册接口）
+    // 单位与拟派组长候选（名册接口；树拍平走 app/utils/org-tree 的 flattenOrgs——里程碑末清理删本地副本）
     const orgs = await apiFetch<{ items: OrgNode[] }>('/api/roster/organizations')
-    const flat: OrgNode[] = []
-    const walk = (nodes: OrgNode[]) => { for (const n of nodes) { flat.push(n); walk(n.children) } }
-    walk(orgs.items)
+    const flat = flattenOrgs(orgs.items)
     unitIdNJ = flat.find((n) => n.code === 'NJFGS')!.id
     const auditors = await apiFetch<{ items: UserProfile[] }>('/api/roster/auditors')
     leaderId = auditors.items.find((u) => u.account === 'shiguoxiang')!.id
@@ -901,13 +883,8 @@ describe('工单 06：评估证据附件（上传、清单、预览与下载、�
 
 describe('工单 07：草稿→提交→入账→退回→重提→通过全链与完成率', () => {
   const enc = encodeURIComponent
-  const flatOrgs = async () => {
-    const orgs = await apiFetch<{ items: OrgNode[] }>('/api/roster/organizations')
-    const flat: OrgNode[] = []
-    const walk = (nodes: OrgNode[]) => { for (const n of nodes) { flat.push(n); walk(n.children) } }
-    walk(orgs.items)
-    return flat
-  }
+  const flatOrgs = async () =>
+    flattenOrgs((await apiFetch<{ items: OrgNode[] }>('/api/roster/organizations')).items)
 
   it('提交预检：缺项清单逐条定位（未填写结论/未填实际评估日期/草稿资料不齐）', async () => {
     await loginAs('shiguoxiang')
@@ -1083,7 +1060,8 @@ describe('工单 07：草稿→提交→入账→退回→重提→通过全链�
 
 describe('工单 09：计划执行跟踪与催办', () => {
   /** 日期平移 n 天（基于服务端回传的「今天」，避免测试机时区影响） */
-  const shiftDays = (date: string, n: number) => todayInChina(new Date(Date.parse(`${date}T00:00:00Z`) + n * 86400000))
+  // shiftDays 自里程碑末清理起走 shared/utils/china-date 的共用份（本地副本以 todayInChina 包裹——
+  // 对「UTC（协调世界时）午夜锚点＋整日平移」与共用份等价，核过语义后删本地副本）
 
   it('跟踪查询：任务明细（实例带首次提交）、总体与按条目完成率、频次到期预警区；完成率与 completionRate 同一份', async () => {
     await loginAs('admin')
@@ -1508,9 +1486,7 @@ describe('工单 08＋10：离线导出与回传、全链串联与登记核对',
     })
     detail = await apiFetch<ExecutionDetailView>(`/api/executions/${execA}`)
     const orgs = await apiFetch<{ items: OrgNode[] }>('/api/roster/organizations')
-    const flat: OrgNode[] = []
-    const walk = (nodes: OrgNode[]) => { for (const n of nodes) { flat.push(n); walk(n.children) } }
-    walk(orgs.items)
+    const flat = flattenOrgs(orgs.items)
     const departmentId = flat.find((n) => n.code === 'NJFGS')!.id
     // 补齐其余检查项的结论与日期，并给全部不符合项的草稿问题补齐资料（对齐提交校验 D10）
     for (const item of detail.items) {

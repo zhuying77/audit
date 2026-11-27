@@ -120,3 +120,29 @@ export function loadActiveRectifyWorkflow(db: Db, purpose: string): { snapshot: 
     permission: loaded.snapshot.nodes.find((n) => n?.code === 'approve')?.permission ?? 'rectify.approve',
   }
 }
+
+// ---------- 生效配置取值与正整数日列表的共用提取（M3（里程碑 3，整改闭环）里程碑末清理收拢） ----------
+// 「查当前生效配置→解析→坏值回空」与「取键→正整数过滤→升序」两段原先在预警（notification_thresholds
+// 的整改两键）、任务跟踪（同配置的任务临期键）、计划推导（audit_frequency 及其临期/升级键的过滤）三处
+// 同构——参数化配置编码与取值键收在这一份，行为逐字保持（判空谓词照旧：非对象取值与解析失败同样回空）。
+
+/** 读一条当前生效配置并解析取值：没有生效配置、取值不是合法的 JSON（JavaScript 对象表示法）或不是
+ *  对象时返回 null（调用方按各自口径回空/回 null，不抛错——沿三处装载的原有行为） */
+export function parseActiveSettingValue(db: Db, code: string): Record<string, unknown> | null {
+  const [row] = db.select({ valueJson: appSetting.valueJson }).from(appSetting)
+    .where(and(eq(appSetting.code, code), eq(appSetting.status, 'active')))
+    .limit(1).all()
+  if (!row) return null
+  try {
+    const value = JSON.parse(row.valueJson) as unknown
+    return value && typeof value === 'object' ? (value as Record<string, unknown>) : null
+  } catch {
+    return null
+  }
+}
+
+/** 取值键里的正整数日列表：过滤非正整数并升序；键缺失、不是数组或装载失败（undefined）时返回空数组 */
+export function positiveIntListOf(raw: unknown): number[] {
+  return (Array.isArray(raw) ? raw : []).filter((n) => Number.isInteger(n) && (n as number) > 0)
+    .sort((a, b) => (a as number) - (b as number)) as number[]
+}

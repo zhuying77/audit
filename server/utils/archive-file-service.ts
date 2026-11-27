@@ -11,7 +11,15 @@
 //   媒体类型反查，行为保持）、事务内随两行插入一并落库的动作（业务事件、锁版等副作用回调）；
 // - 打开：找不到异常类（各服务自己的 NotFound——接口层转 404）、file_link 定位三要素、关联缺失文案
 //  （各对象语义不同——「不是评估检查项的证据」「不是确认单的依据附件」「不是措施的执行证据」）。
-// 行为不变的背书＝evidence-service、confirmation-service、action-service 三个测试文件一字不动全过。
+// M3（里程碑 3，整改闭环）里程碑末专项清理再收两段（均行为不变）：
+// - 上传附件的类型与大小口径（媒体类型白名单、20MB（兆字节）上限、扩展名↔媒体类型互查、有效媒体类型
+//   判定）自 evidence-service 移入本模块——evidence-service 转口再导出，既有导入方（三个整改服务与测试）
+//   的导入路径不变；这样第五段「上传五检」收进本模块也不引出 evidence-service⇄本模块 的循环依赖；
+// - 上传五检（内容缺失/文件名必填/空文件/上限/白名单——R15（第 15 轮）处置留档的两份〔确认单附件与
+//   措施证据〕连同评估证据、验证材料的同构段共四份）参数化收拢成 checkArchiveUploadFile，
+//   拒绝文案经名词参数逐字保持。
+// 行为不变的背书＝evidence-service、confirmation-service、action-service 三个测试文件一字不动全过
+//（五检收拢后再加 verification-service——四个测试文件一字不动全过）。
 // 入库与归位的失败处理沿各服务原有写法：事务失败清临时文件后原样抛回；归位失败清临时文件并撤销
 // 刚写的库行（不留下「元数据在、文件不在」的中间态）。
 import { randomUUID } from 'node:crypto'
@@ -25,6 +33,103 @@ import { chinaDateOf } from '#shared/utils/china-date'
 
 type Dbx = BetterSQLite3Database<typeof import('../db/schema')>
 const asDb = (db: unknown): Dbx => db as Dbx
+
+// ---------- 类型与大小限制（工单 06 验收第 2 条；演示上限，出处 ADR-0002（架构决策记录第 2 号）与需求 EXEC-13； ----------
+// ---------- 自 evidence-service 移入——四类上传对象共用的单一来源随存档共用件安家） ----------
+
+/** 常见图片与文档的媒体类型白名单（编码 → 中文名；上传与下载的说明文案共用这一份） */
+export const EVIDENCE_MEDIA_TYPES: Record<string, string> = {
+  'image/png': 'PNG（便携式网络图形）图片',
+  'image/jpeg': 'JPG（联合图像专家组格式）图片',
+  'image/gif': 'GIF（图形交换格式）图片',
+  'image/webp': 'WebP 图片',
+  'application/pdf': 'PDF（便携文档格式）文档',
+  'application/msword': 'Word（微软文字格式）文档',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'Word（微软文字格式）文档',
+  'application/vnd.ms-excel': 'Excel（表格软件格式）工作簿',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'Excel（表格软件格式）工作簿',
+  'application/vnd.ms-powerpoint': 'PowerPoint（演示文稿格式）',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'PowerPoint（演示文稿格式）',
+  'text/plain': '纯文本文件',
+}
+
+/** 单文件上限：20MB（兆字节）（演示上限，规格「评估证据附件」节） */
+export const EVIDENCE_MAX_BYTES = 20 * 1024 * 1024
+
+/** 由扩展名推媒体类型（multipart（多部分表单）里 type 为空或通用 octet-stream 时的兜底；推不出按原样判白名单） */
+export const EXT_MEDIA_TYPES: Record<string, string> = {
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
+  pdf: 'application/pdf', doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  ppt: 'application/vnd.ms-powerpoint',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  txt: 'text/plain',
+}
+
+/** 媒体类型 → 存档文件名用的扩展段（反查表）。单一来源＝上面的 EXT_MEDIA_TYPES（扩展名↔媒体类型映射），
+ *  在模块加载时现算反转；同一媒体类型有多个扩展名时取映射表里的最后一个（如 image/jpeg 取 jpeg）。
+ *  R07 处置导出：上传方按媒体类型反查扩展段一律调 mediaTypeExtension，不再各自复抄反向表 */
+const MEDIA_TYPE_EXT: ReadonlyMap<string, string> = new Map(
+  Object.entries(EXT_MEDIA_TYPES).map(([ext, type]) => [type, ext]),
+)
+
+/** 媒体类型 → 存档文件名用的扩展段（在白名单里返回其扩展名、不含则返回 undefined）——反查走单一来源
+ *  MEDIA_TYPE_EXT，别处不得复抄映射表 */
+export function mediaTypeExtension(mediaType: string): string | undefined {
+  return MEDIA_TYPE_EXT.get(mediaType)
+}
+
+/** 上传文件的有效媒体类型：multipart 给了非通用类型按它算；空或通用二进制流按扩展名推；都推不出原样返回。
+ *  M3（里程碑 3，整改闭环）工单 02 起四类上传对象（评估证据、确认单附件、措施证据、验证材料）沿用同一判定
+ *  与白名单（EVIDENCE_MEDIA_TYPES）；自里程碑末清理起仅本模块的五检在用（对外经 checkArchiveUploadFile
+ *  内聚），不再导出——server/utils 目录按名字自动注册，同名导出两处会触发重复导入警告 */
+function effectiveMediaType(rawType: string | undefined, fileName: string): string {
+  const generic = rawType === undefined || rawType === '' || rawType === 'application/octet-stream'
+  if (!generic) return rawType!
+  const ext = fileName.toLowerCase().split('.').pop() ?? ''
+  return EXT_MEDIA_TYPES[ext] ?? rawType ?? 'application/octet-stream'
+}
+
+// ---------- 上传五检（内容缺失/文件名/空文件/上限/白名单——四份同构段收拢，拒绝文案经名词参数逐字保持） ----------
+
+/** 五检的入参形状（multipart（多部分表单）解析后由接口层拼好——各上传服务的输入类型与此结构同构） */
+export interface ArchiveUploadCheckInput {
+  originalName?: string
+  mediaType?: string
+  data?: Buffer | undefined
+}
+
+/** 五检拒绝文案里的名词（各对象叫法不同——逐条参数化，收拢前后文案逐字一致） */
+export interface ArchiveUploadCheckNouns {
+  /** 内容缺失文案里的称呼（「证据文件」「附件文件」「材料文件」） */
+  contentNoun: string
+  /** 文件名必填与超上限文案里的称呼（「证据文件」「附件」「材料文件」） */
+  fileNoun: string
+  /** 白名单拒绝文案里的类型称呼（「证据」「附件」） */
+  typeNoun: string
+}
+
+/**
+ * 上传附件的五检（R15（第 15 轮）处置留档的确认单附件与措施证据两份，连同评估证据、验证材料的
+ * 同构段共四份收拢——检查顺序与拒绝文案逐字保持）：内容缺失、文件名必填、空文件、20MB（兆字节）
+ * 上限、类型白名单。通过后返回留档用的文件名（去首尾空白）与有效媒体类型——扩展段与展示视图
+ * 由调用方按自己的口径再算。
+ */
+export function checkArchiveUploadFile(file: ArchiveUploadCheckInput | undefined, nouns: ArchiveUploadCheckNouns,
+  rejected: new (message: string) => Error): { name: string; mediaType: string } {
+  if (!file || !Buffer.isBuffer(file.data)) throw new rejected(`${nouns.contentNoun}内容缺失`)
+  const name = typeof file.originalName === 'string' ? file.originalName.trim() : ''
+  if (!name) throw new rejected(`${nouns.fileNoun}的文件名必填`)
+  if (file.data.length === 0) throw new rejected('不能上传空文件')
+  if (file.data.length > EVIDENCE_MAX_BYTES)
+    throw new rejected(`${nouns.fileNoun}超过 20MB（兆字节）上限（收到 ${Math.ceil(file.data.length / 1024 / 1024)}MB）`)
+  const mediaType = effectiveMediaType(file.mediaType, name)
+  if (!(mediaType in EVIDENCE_MEDIA_TYPES))
+    throw new rejected(`不支持的${nouns.typeNoun}类型「${mediaType}」：只收常见图片（PNG（便携式网络图形）、JPG（联合图像专家组格式）等）与文档（PDF（便携文档格式）、Office（办公软件格式）文档等）`)
+  return { name, mediaType }
+}
 
 // ---------- 上传（临时文件→二传守卫→事务入库→归位→失败撤销） ----------
 

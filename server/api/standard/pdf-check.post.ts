@@ -1,4 +1,4 @@
-// PDF（便携文档格式）交叉校验（T4，发布后的漏条款验证）：multipart 上传一或多个 PDF，
+// PDF（便携文档格式）交叉校验（T4，发布后的漏条款验证）：multipart 上传一或多个 PDF（便携文档格式），
 // 抽取全文条款号并集，与库内该版本已发布条款比对出双向差异。版本差异属正常，报告如实呈现
 // 按人授权（M1（里程碑 1）工单 03）：它不落库、不落盘，但属导入作业且要向服务器上传文件，与写接口同用 standard.import.write
 import { requirePermission } from '../../utils/permission-service'

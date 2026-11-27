@@ -25,16 +25,17 @@
 //   在接口层 requirePermission 先判）。存档落盘/落库与受控打开的机械段自 R14（第 14 轮）起走存档共用件
 //   archive-file-service（三处复抄收拢：评估证据、确认单附件、措施执行证据）。
 // 报错走共用映射口径：被拒绝 400（ActionRejected）、找不到 404（ActionNotFound）；原因放消息。
-import { and, asc, eq, inArray } from 'drizzle-orm'
+import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import {
   appUser, businessEvent, correctiveAction, fileLink, issue, problemConfirmation, rootCause, storedFile,
 } from '../db/schema'
-import { openArchiveFile, saveArchiveFile } from './archive-file-service'
+import {
+  EVIDENCE_MEDIA_TYPES, checkArchiveUploadFile, mediaTypeExtension, openArchiveFile, saveArchiveFile,
+} from './archive-file-service'
 import {
   actionExecutionStatusLabel, actionTypeLabel,
 } from './issue-labels'
-import { EVIDENCE_MAX_BYTES, EVIDENCE_MEDIA_TYPES, effectiveMediaType, mediaTypeExtension } from './evidence-service'
 import { recordOperation } from './operation-log-service'
 import type { PlanActor } from './plan-service'
 
@@ -419,15 +420,10 @@ export function uploadActionEvidence(db: Dbx, actor: PlanActor, actionId: number
   const { cause } = loadActionOrThrow(db, actionId)
   loadIssueOrThrow(db, cause.issueId)
 
-  if (!file || !Buffer.isBuffer(file.data)) reject('证据文件内容缺失')
-  const name = typeof file.originalName === 'string' ? file.originalName.trim() : ''
-  if (!name) reject('证据文件的文件名必填')
-  if (file.data.length === 0) reject('不能上传空文件')
-  if (file.data.length > EVIDENCE_MAX_BYTES)
-    reject(`证据文件超过 20MB（兆字节）上限（收到 ${Math.ceil(file.data.length / 1024 / 1024)}MB）`)
-  const mediaType = effectiveMediaType(file.mediaType, name)
-  if (!(mediaType in EVIDENCE_MEDIA_TYPES))
-    reject(`不支持的证据类型「${mediaType}」：只收常见图片（PNG（便携式网络图形）、JPG（联合图像专家组格式）等）与文档（PDF（便携文档格式）、Office（办公软件格式）文档等）`)
+  // 五检（内容缺失/文件名/空文件/上限/白名单）走存档共用件（M3（里程碑 3，整改闭环）里程碑末清理——四份同构收拢，文案逐字不变）
+  const { name, mediaType } = checkArchiveUploadFile(
+    file, { contentNoun: '证据文件', fileNoun: '证据文件', typeNoun: '证据' }, ActionRejected,
+  )
 
   // 扩展段按媒体类型反查（走 evidence-service 的单一来源反查，不复抄映射表）；
   // 落盘与落库走存档共用件 saveArchiveFile（R14（第 14 轮）必改 3 收拢）
@@ -616,7 +612,7 @@ function actionRowOf(db: Dbx, action: typeof correctiveAction.$inferSelect): Act
   }
 }
 
-/** 组装措施视图（GET /api/issues/[id]/actions 的数据源；台账详情措施区块摘要也从这里取） */
+/** 组装措施视图（GET /api/issues/[id]/actions 的数据源） */
 export function getActionView(db: Dbx, issueId: number): ActionIssueView {
   if (!Number.isInteger(issueId) || issueId <= 0) reject('问题标识必须是正整数')
   const [row] = db.select().from(issue).where(eq(issue.id, issueId)).limit(1).all()
@@ -645,4 +641,70 @@ export function getActionView(db: Dbx, issueId: number): ActionIssueView {
       edit: row.ledgerStatus === 'registered' && row.status !== 'closed' && row.rootApprovalStatus === 'approved',
     },
   }
+}
+
+// ---------- 台账详情的轻量摘要（R14（第 14 轮）判断题⑥处置·M3（里程碑 3，整改闭环）里程碑末清理落地）： ----------
+// ---------- 台账详情措施区块只要分组与计数——不再连带 getActionView 现算 readiness 与逐措施证据/事件清单 ----------
+
+/** 台账详情「措施与执行」区块的摘要行（工单 05 点亮：类型、描述、执行状态、执行说明、完成时刻与证据件数。
+ *  自 M3（里程碑 3，整改闭环）里程碑末清理起从 issue-ledger-service 移入本文件（轻量装载与类型同处），
+ *  issue-ledger-service 转口再导出——页面与测试的导入路径不变） */
+export interface ActionSummaryRow {
+  id: number
+  actionTypeLabel: string
+  description: string
+  executionStatusLabel: string
+  executionNote: string | null
+  completedAt: string | null
+  /** 证据件数（file_link 对象类型 corrective_action、用途 evidence（证据）的关联行数） */
+  evidenceCount: number
+}
+
+/** 台账详情「措施与执行」区块的按根因分组（办理入口在整改办理页，台账只读展示） */
+export interface ActionSummaryGroup {
+  rootCauseId: number
+  sortOrder: number
+  description: string
+  basis: string | null
+  actions: ActionSummaryRow[]
+}
+
+/** 轻量摘要装载（台账详情措施区块的数据源）：分组与排序口径同 getActionView，证据只取按措施分组的
+ *  批量计数（全量视图会为每条措施现拉全部证据行与上传人名并逐措施查事件——台账摘要用不到），
+ *  也不连带现算 validateReadyForVerification（那是整改办理页预检与提交验证的口径） */
+export function getActionSummaryGroups(db: Dbx, issueId: number): ActionSummaryGroup[] {
+  if (!Number.isInteger(issueId) || issueId <= 0) reject('问题标识必须是正整数')
+  const [row] = db.select({ id: issue.id }).from(issue).where(eq(issue.id, issueId)).limit(1).all()
+  if (!row) throw new ActionNotFound(`问题 ${issueId} 不存在`)
+  const causes = db.select().from(rootCause).where(eq(rootCause.issueId, row.id))
+    .orderBy(asc(rootCause.sortOrder), asc(rootCause.id)).all()
+  if (causes.length === 0) return []
+  const actions = db.select().from(correctiveAction)
+    .where(inArray(correctiveAction.rootCauseId, causes.map((c) => c.id)))
+    .orderBy(asc(correctiveAction.sortOrder), asc(correctiveAction.id)).all()
+  // 证据件数按措施分组批量计数（对象类型 corrective_action、用途 evidence——与全量视图的关联口径同一份）
+  const actionIds = actions.map((a) => a.id)
+  const counts = new Map<number, number>(actionIds.length
+    ? db.select({ objectId: fileLink.objectId, n: sql<number>`count(*)` }).from(fileLink)
+        .where(and(
+          eq(fileLink.objectType, 'corrective_action'),
+          eq(fileLink.usage, 'evidence'),
+          inArray(fileLink.objectId, actionIds),
+        )).groupBy(fileLink.objectId).all().map((r) => [r.objectId, Number(r.n)])
+    : [])
+  return causes.map((cause) => ({
+    rootCauseId: cause.id,
+    sortOrder: cause.sortOrder,
+    description: cause.description,
+    basis: cause.basis,
+    actions: actions.filter((a) => a.rootCauseId === cause.id).map((a) => ({
+      id: a.id,
+      actionTypeLabel: actionTypeLabel(a.actionType),
+      description: a.description,
+      executionStatusLabel: actionExecutionStatusLabel(a.executionStatus),
+      executionNote: a.executionNote,
+      completedAt: a.completedAt,
+      evidenceCount: counts.get(a.id) ?? 0,
+    })),
+  }))
 }

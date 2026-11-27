@@ -8,7 +8,8 @@
 // 按钮照权限码显示）；来源差异「源评估已变化」由服务端现算（推导不写库——M2（里程碑 2，计划与执行）
 // D21 移交的问题侧）。
 import type { ConfirmationContentSnapshot, ConfirmationView } from '~~/server/utils/confirmation-service'
-import type { ActionSummaryGroup, IssueDetail, IssueLedgerRow } from '~~/server/utils/issue-ledger-service'
+import type { ActionSummaryGroup } from '~~/server/utils/action-service'
+import type { IssueDetail, IssueLedgerRow } from '~~/server/utils/issue-ledger-service'
 import type { RootCauseSummary } from '~~/server/utils/issue-ledger-service'
 import type { SmsRecordView } from '~~/server/utils/sms-integration-service'
 import type { VerificationSummary } from '~~/server/utils/verification-service'
@@ -18,9 +19,9 @@ import type { TrackingView } from '~~/server/utils/tracking-service'
 //（R04（第 4 轮）处置：原先页面手抄副本、口径易走样——照 execution-labels.ts／monthly.vue 先例收拢；
 // 该模块零依赖，页面打包无服务端代码）
 import {
-  ALERT_ACTION_LABELS, issueCategoryLabel, issueStatusLabel, issueStatusType, ISSUE_STATUS_LABELS,
-  ROOT_CAUSE_ACTION_LABELS, rootApprovalStatusType, rootCauseMethodLabel, SMS_ACTION_LABELS,
-  smsIntegrationStatusLabel, smsIntegrationStatusType,
+  ALERT_ACTION_LABELS, issueCategoryLabel, issueStatusLabel, issueStatusType, ISSUE_CATEGORY_LABELS,
+  ISSUE_STATUS_LABELS, ROOT_CAUSE_ACTION_LABELS, rootApprovalStatusType, rootCauseMethodLabel,
+  SMS_ACTION_LABELS, smsIntegrationStatusLabel, smsIntegrationStatusType,
   verificationStatusLabel, verificationStatusType,
 } from '~~/server/utils/issue-labels'
 import { flattenOrgs } from '~/utils/org-tree'
@@ -468,8 +469,7 @@ async function runSmsAction(kind: 'push' | 'retry') {
       </el-select>
       <el-input v-model="filterForm.clauseNo" placeholder="条款编号（来源快照检索）" clearable style="width: 190px" />
       <el-select v-model="filterForm.category" clearable placeholder="类别" style="width: 110px">
-        <el-option label="发现项" value="finding" />
-        <el-option label="观察项" value="observation" />
+        <el-option v-for="(label, code) in ISSUE_CATEGORY_LABELS" :key="code" :value="code" :label="label" />
       </el-select>
       <el-select v-model="filterForm.riskLevel" clearable placeholder="风险等级" style="width: 110px">
         <el-option v-for="n in [1, 2, 3, 4]" :key="n" :value="n" :label="['一级', '二级', '三级', '四级'][n - 1]" />
@@ -640,7 +640,8 @@ async function runSmsAction(kind: 'push' | 'retry') {
 
             <!-- 编制侧：风险调整（仅签认前——D3） -->
             <div v-if="canPrepare && detail.confirmation.can.adjustRisk" class="subform">
-              <p class="form-title">风险调整（仅签认前；类别与来源性质不可改——RULE-05、RISK-04）</p>
+              <!-- 类别与来源性质不可改的口径＝RULE-05、RISK-04（旧内部条目号只在代码注释，不上界面） -->
+              <p class="form-title">风险调整（仅签认前；类别与来源性质不可改）</p>
               <div class="form-row">
                 <span class="muted">严重度</span>
                 <el-input-number v-model="riskForm.severity" :min="1" :max="5" size="small" style="width: 110px" placeholder="不动" />
@@ -735,7 +736,8 @@ async function runSmsAction(kind: 'push' | 'retry') {
           </template>
           <template v-else-if="canPrepare && detail.ledgerStatus === 'registered' && detail.status === 'awaiting_confirmation'">
             <el-button type="primary" size="small" :loading="confirmationBusy === 'prepare'" @click="prepareConfirmation">编制确认单</el-button>
-            <span class="muted">一问题一份（domain-001 第 3 条）；初始内容由服务端从问题现值组装，CF（现场问题确认单）编号创建时分配。</span>
+            <!-- 一问题一份的口径＝domain-001 第 3 条（旧内部条目号只在代码注释，不上界面——M3（里程碑 3，整改闭环）里程碑末清理换业务语） -->
+            <span class="muted">一问题一份（不重复建单）；初始内容由服务端从问题现值组装，CF（现场问题确认单）编号创建时分配。</span>
           </template>
           <p v-else class="muted">
             还没有确认单<template v-if="detail.status !== 'awaiting_confirmation'">（问题已离开待确认阶段）</template>。

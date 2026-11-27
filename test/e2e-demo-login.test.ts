@@ -208,7 +208,7 @@ describe('演示登录（M0（里程碑 0）工单 03）', () => {
 
   it('登录门（路径变体）：大小写、结尾斜杠、连续斜杠、百分号编码、尾随空格、路径穿越写法，要么 401、要么 302 到登录页，没有一个能拿到 200 的数据', async () => {
     clearSession()
-    // 六种写法都到不了数据：/API/… 大小写不同、不在公开接口清单里，落进页面分支；其余的路径部分经框架解码或前缀比对后
+    // 六种写法都到不了数据：/API（应用程序接口）/… 大小写不同、不在公开接口清单里，落进页面分支；其余的路径部分经框架解码或前缀比对后
     // 仍以 /api/ 开头，落进接口分支（/%61pi/… 解码一次后就是 /api/…，与明文写法同一判定，见 server/middleware/auth-gate.ts 的注释）。
     // 两类落点都安全，所以只断言「不是 200 带数据」，不把用例拴在某一种解码行为上
     for (const variant of ['/API/roster/auditors', '/api/roster/auditors/', '/api//roster/auditors', '/%61pi/roster/auditors', '/api/roster/auditors%20', '/api/roster/auditors/..;/x']) {

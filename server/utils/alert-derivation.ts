@@ -27,10 +27,12 @@
 import { and, eq, inArray, isNotNull, ne } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import {
-  appSetting, appUser, businessEvent, issue, notification, organization,
+  appUser, businessEvent, issue, organization,
 } from '../db/schema'
 import { alertKindLabel, alertLevelLabel, issueCategoryLabel, issueStatusLabel } from './issue-labels'
 import { daysBetween } from './plan-derivation'
+import { insertReminderNotification, reminderCounts } from './reminder-notification'
+import { parseActiveSettingValue, positiveIntListOf } from './setting-service'
 import type { PlanActor } from './plan-service'
 import { chinaDateOf } from '#shared/utils/china-date'
 
@@ -47,35 +49,21 @@ function reject(message: string): never {
 
 // ---------- 配置装载（义务⑧：消费 notification_thresholds 的整改两键——长风格键，种子已备） ----------
 
-/** notification_thresholds 配置取值里整改两键的形状（种子默认 rectificationDueRemindDays: [2,5]、
- *  rectificationOverdueEscalationDays: [3,7]；同配置还住着任务侧与授权侧的键——这里只取整改两键） */
-interface RectThresholdsConfig {
-  rectificationDueRemindDays?: number[]
-  rectificationOverdueEscalationDays?: number[]
-}
-
 /** 整改预警的阈值档位：临期提醒的提前天数（由近及远升序）与逾期升级的阈值天数（升序）；
- *  没有生效配置或取值坏时两列回空（临期档与升级档失效、只剩普通逾期可推导——沿任务临期先例，不抛错） */
+ *  没有生效配置或取值坏时两列回空（临期档与升级档失效、只剩普通逾期可推导——沿任务临期先例，不抛错）。
+ *  「查配置→解析→坏值回空」与「取键→正整数过滤→升序」自里程碑末清理起走 setting-service 的共用提取
+ *  （与任务跟踪、计划推导的装载同构——三份收拢，行为逐字保持） */
 export interface RectThresholds {
   remindDays: number[]
   escalationDays: number[]
 }
 
 export function loadRectThresholds(db: Dbx): RectThresholds {
-  const [row] = db.select({ valueJson: appSetting.valueJson }).from(appSetting)
-    .where(and(eq(appSetting.code, 'notification_thresholds'), eq(appSetting.status, 'active')))
-    .limit(1).all()
-  if (!row) return { remindDays: [], escalationDays: [] }
-  try {
-    const value = JSON.parse(row.valueJson) as RectThresholdsConfig
-    const positiveSorted = (raw: unknown): number[] =>
-      (Array.isArray(raw) ? raw : []).filter((n) => Number.isInteger(n) && (n as number) > 0).sort((a, b) => (a as number) - (b as number)) as number[]
-    return {
-      remindDays: positiveSorted(value?.rectificationDueRemindDays),
-      escalationDays: positiveSorted(value?.rectificationOverdueEscalationDays),
-    }
-  } catch {
-    return { remindDays: [], escalationDays: [] }
+  const value = parseActiveSettingValue(db, 'notification_thresholds')
+  if (!value) return { remindDays: [], escalationDays: [] }
+  return {
+    remindDays: positiveIntListOf(value.rectificationDueRemindDays),
+    escalationDays: positiveIntListOf(value.rectificationOverdueEscalationDays),
   }
 }
 
@@ -266,19 +254,16 @@ export interface AlertSyncOutcome {
   }[]
 }
 
-/** 通知行文案（临期与逾期升级两口径；标题与内容里带问题编号、期限与天数——站内行自足可读） */
-function notificationTexts(row: AlertRow): { category: string; urgency: string; title: string; content: string } {
+/** 通知行文案（临期与逾期升级两口径；标题与内容里带问题编号、期限与天数——站内行自足可读。
+ *  分类与紧急度由插入共用件按档位映射，这里只拼标题与内容） */
+function notificationTexts(row: AlertRow): { title: string; content: string } {
   if (row.kind === 'due_soon') {
     return {
-      category: '临期',
-      urgency: 'normal',
       title: `整改临期提醒：问题 ${row.number} 距期限还有 ${row.daysLeft} 天`,
       content: `问题「${row.number}」（责任部门 ${row.departmentName ?? '—'}）当前期限 ${row.dueOn}，距今 ${row.daysLeft} 天（${row.windowDays} 日临期档），请尽快安排整改。`,
     }
   }
   return {
-    category: '逾期',
-    urgency: 'high',
     title: `整改逾期升级提醒：问题 ${row.number} 已逾期 ${row.daysLate} 天`,
     content: `问题「${row.number}」（责任部门 ${row.departmentName ?? '—'}）当前期限 ${row.dueOn}，已逾期 ${row.daysLate} 天（越过 ${row.escalationDays} 日升级档），已同步通知整改责任人与原发现审计员，请尽快整改。`,
   }
@@ -339,19 +324,16 @@ export function syncNotifications(db: Dbx, view: AlertView, now: string): AlertS
       const addRecipient = (userId: number | null, displayName: string | null, role: AlertRecipient['role']) => {
         if (userId === null || seen.has(userId)) return
         seen.add(userId)
-        const inserted = db.insert(notification).values({
+        const notified = insertReminderNotification(db, {
           recipientId: userId,
           eventKey,
-          category: texts.category,
-          urgency: texts.urgency,
+          kind: row.kind === 'due_soon' ? 'due_soon' : 'overdue',
           title: texts.title,
           content: texts.content,
           objectType: 'issue',
           objectId: row.issueId,
-          createdAt: now,
-          readAt: null,
-        }).onConflictDoNothing().returning({ id: notification.id }).all()
-        recipients.push({ userId, displayName: displayName ?? `用户 ${userId}`, role, notified: inserted.length > 0, eventKey })
+        }, now)
+        recipients.push({ userId, displayName: displayName ?? `用户 ${userId}`, role, notified, eventKey })
       }
       addRecipient(row.responsiblePersonId, row.responsiblePersonName, 'responsible')
       if (row.kind === 'overdue_escalated') addRecipient(row.discoveredById, row.discoveredByName, 'discoverer')
@@ -437,23 +419,22 @@ function writeRemind(db: Dbx, actor: PlanActor, row: typeof issue.$inferSelect, 
       : `已逾期 ${tier.daysLate} 天`
   const title = `催办：问题 ${row.number} ${tier.kind === 'due_soon' ? '临期' : '已逾期'}`
   const content = `整改预警催办——问题「${row.number}」当前期限 ${row.dueOn}，${hintText}；请尽快安排整改并按要求提交验证材料。`
-  const inserted = db.insert(notification).values({
+  // 通知行插入与收件人计数走催办/预警共用件（里程碑末清理——与任务催办、预警同步三处同构收拢，行为逐字保持）
+  const notified = insertReminderNotification(db, {
     recipientId: row.responsiblePersonId as number,
     eventKey,
-    category: tier.kind === 'due_soon' ? '临期' : '逾期',
-    urgency: tier.kind === 'due_soon' ? 'normal' : 'high',
+    kind: tier.kind === 'due_soon' ? 'due_soon' : 'overdue',
     title, content,
     objectType: 'issue',
     objectId: row.id,
-    createdAt: now,
-    readAt: null,
-  }).onConflictDoNothing().returning({ id: notification.id }).all()
+  }, now)
   const recipients: IssueRemindRecipient[] = [{
     userId: row.responsiblePersonId as number,
     displayName: person?.displayName ?? `用户 ${row.responsiblePersonId}`,
     role: 'responsible',
-    notified: inserted.length > 0,
+    notified,
   }]
+  const { notifiedCount, skippedCount } = reminderCounts(recipients)
   const outcome: IssueRemindOutcome = {
     issueId: row.id,
     number: row.number,
@@ -461,8 +442,8 @@ function writeRemind(db: Dbx, actor: PlanActor, row: typeof issue.$inferSelect, 
     levelLabel: alertLevelLabel(tier.kind, tier.windowDays, tier.escalationDays),
     dueOn: row.dueOn as string,
     recipients,
-    notifiedCount: recipients.filter((r) => r.notified).length,
-    skippedCount: recipients.length - recipients.filter((r) => r.notified).length,
+    notifiedCount,
+    skippedCount,
   }
   db.insert(businessEvent).values({
     objectType: 'issue',

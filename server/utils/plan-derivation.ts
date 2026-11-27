@@ -17,11 +17,12 @@
 import { and, eq, isNotNull } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import {
-  appSetting, auditPlanBatch, auditPlanEntry, auditTask, checklistExecution, checklistVersion,
+  auditPlanBatch, auditPlanEntry, auditTask, checklistExecution, checklistVersion,
   organization, planChecklist, appUser,
 } from '../db/schema'
 import { chinaDateOf } from '#shared/utils/china-date'
 import { DISCIPLINE_CODES } from './disciplines'
+import { parseActiveSettingValue, positiveIntListOf } from './setting-service'
 
 type Dbx = BetterSQLite3Database<typeof import('../db/schema')>
 
@@ -48,19 +49,11 @@ export function tierCodeOfAuditType(auditType: string): 'annual' | 'registration
   }
 }
 
-/** 读当前生效的 audit_frequency 配置；没有生效配置或取值坏时返回 null（调用方按「—」显示，不抛错） */
+/** 读当前生效的 audit_frequency 配置；没有生效配置或取值坏时返回 null（调用方按「—」显示，不抛错）。
+ *  「查配置→解析→坏值回空」自里程碑末清理起走 setting-service 的共用提取（与整改预警、任务跟踪的装载
+ *  同构——三份收拢，判空谓词照旧，行为逐字保持） */
 export function loadAuditFrequency(db: Dbx): AuditFrequencyConfig | null {
-  const [row] = db.select({ valueJson: appSetting.valueJson })
-    .from(appSetting)
-    .where(and(eq(appSetting.code, 'audit_frequency'), eq(appSetting.status, 'active')))
-    .limit(1).all()
-  if (!row) return null
-  try {
-    const value = JSON.parse(row.valueJson) as AuditFrequencyConfig
-    return value && typeof value === 'object' ? value : null
-  } catch {
-    return null
-  }
+  return parseActiveSettingValue(db, 'audit_frequency') as AuditFrequencyConfig | null
 }
 
 // 零时区时间串或日期 → 中国时区的「年-月-日」（chinaDateOf）的实现已收进 shared/utils/china-date.ts
@@ -105,7 +98,7 @@ export const daysBetween = (a: string, b: string): number =>
 export function dueHint(nextDueOn: string | null, today: string, config: AuditFrequencyConfig | null): 'overdue' | 'dueSoon' | 'ok' | null {
   if (!nextDueOn) return null
   if (nextDueOn < today) return 'overdue'
-  const remindDays = (config?.auditDueRemindDays ?? []).filter((n) => Number.isInteger(n) && (n as number) > 0) as number[]
+  const remindDays = positiveIntListOf(config?.auditDueRemindDays)
   if (remindDays.length) {
     const window = Math.max(...remindDays)
     const daysLeft = daysBetween(nextDueOn, today)

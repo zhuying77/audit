@@ -384,7 +384,7 @@ describe('种子数据（M0（里程碑 0）工单 02）', () => {
     seed(db, SECOND_RUN_AT)
     const readBack = (revision: number) =>
       JSON.parse(String(one(sqlite, 'select value_json from app_setting where code = ? and revision_no = ?', 'numbering', revision)?.value_json))
-    // 修订号 1：kinds 就地并入 CF/VR（不整组覆盖——AR/FO 的原值保留），其余键与状态、修订号不动
+    // 修订号 1：kinds 就地并入 CF（现场问题确认单）/VR（整改验证单）（不整组覆盖——AR（审计报告）/FO（问题编号〔发现项与观察项〕）的原值保留），其余键与状态、修订号不动
     expect(readBack(1)).toEqual({
       pattern: '{YYYYMM}-{TYPE}-{KIND}-{SITE}-{SEQ}',
       auditTypes: ['FA'],

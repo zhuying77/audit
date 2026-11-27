@@ -25,6 +25,12 @@ import {
   appUser, assessment, checklistExecution, fileLink, storedFile, taskMember,
 } from '../db/schema'
 import { openArchiveFile, saveArchiveFile } from './archive-file-service'
+// 类型与大小口径（媒体类型白名单、上限、扩展名↔媒体类型互查）自 M3（里程碑 3，整改闭环）里程碑末清理起
+// 移居存档共用件 archive-file-service（四类上传对象共用的单一来源），此处与三个整改服务一律从那里导入——
+// server/utils 目录按名字自动注册，同名导出两处会触发重复导入警告，故不再转口再导出
+import {
+  EXT_MEDIA_TYPES, EVIDENCE_MEDIA_TYPES, checkArchiveUploadFile,
+} from './archive-file-service'
 import { recordExecutionEvent } from './execution-service'
 import { permissionsOf } from './permission-service'
 import { todayInChina } from '#shared/utils/china-date'
@@ -47,60 +53,7 @@ function reject(message: string): never {
   throw new EvidenceRejected(message)
 }
 
-// ---------- 类型与大小限制（工单 06 验收第 2 条；演示上限，出处 ADR-0002（架构决策记录第 2 号）与需求 EXEC-13） ----------
-
-/** 常见图片与文档的媒体类型白名单（编码 → 中文名；上传与下载的说明文案共用这一份） */
-export const EVIDENCE_MEDIA_TYPES: Record<string, string> = {
-  'image/png': 'PNG（便携式网络图形）图片',
-  'image/jpeg': 'JPG（联合图像专家组格式）图片',
-  'image/gif': 'GIF（图形交换格式）图片',
-  'image/webp': 'WebP 图片',
-  'application/pdf': 'PDF（便携文档格式）文档',
-  'application/msword': 'Word（微软文字格式）文档',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'Word（微软文字格式）文档',
-  'application/vnd.ms-excel': 'Excel（表格软件格式）工作簿',
-  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'Excel（表格软件格式）工作簿',
-  'application/vnd.ms-powerpoint': 'PowerPoint（演示文稿格式）',
-  'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'PowerPoint（演示文稿格式）',
-  'text/plain': '纯文本文件',
-}
-
-/** 单文件上限：20MB（兆字节）（演示上限，规格「评估证据附件」节） */
-export const EVIDENCE_MAX_BYTES = 20 * 1024 * 1024
-
-/** 由扩展名推媒体类型（multipart（多部分表单）里 type 为空或通用 octet-stream 时的兜底；推不出按原样判白名单） */
-const EXT_MEDIA_TYPES: Record<string, string> = {
-  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
-  pdf: 'application/pdf', doc: 'application/msword',
-  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  xls: 'application/vnd.ms-excel',
-  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  ppt: 'application/vnd.ms-powerpoint',
-  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-  txt: 'text/plain',
-}
-
-/** 媒体类型 → 存档文件名用的扩展段（反查表）。单一来源＝上面的 EXT_MEDIA_TYPES（扩展名↔媒体类型映射），
- *  在模块加载时现算反转；同一媒体类型有多个扩展名时取映射表里的最后一个（如 image/jpeg 取 jpeg）。
- *  R07 处置导出：上传方按媒体类型反查扩展段一律调 mediaTypeExtension，不再各自复抄反向表 */
-const MEDIA_TYPE_EXT: ReadonlyMap<string, string> = new Map(
-  Object.entries(EXT_MEDIA_TYPES).map(([ext, type]) => [type, ext]),
-)
-
-/** 媒体类型 → 存档文件名用的扩展段（在白名单里返回其扩展名、不含则返回 undefined）——反查走单一来源
- *  MEDIA_TYPE_EXT，别处不得复抄映射表 */
-export function mediaTypeExtension(mediaType: string): string | undefined {
-  return MEDIA_TYPE_EXT.get(mediaType)
-}
-
-/** 上传文件的有效媒体类型：multipart 给了非通用类型按它算；空或通用二进制流按扩展名推；都推不出原样返回。
- *  M3（里程碑 3，整改闭环）工单 02 起导出：确认单依据附件沿用同一判定与白名单（EVIDENCE_MEDIA_TYPES） */
-export function effectiveMediaType(rawType: string | undefined, fileName: string): string {
-  const generic = rawType === undefined || rawType === '' || rawType === 'application/octet-stream'
-  if (!generic) return rawType!
-  const ext = fileName.toLowerCase().split('.').pop() ?? ''
-  return EXT_MEDIA_TYPES[ext] ?? rawType ?? 'application/octet-stream'
-}
+// ---------- 类型与大小限制（常量与判定已移居存档共用件 archive-file-service——见文件头说明） ----------
 
 // ---------- 基础装载与口径 ----------
 
@@ -172,15 +125,10 @@ export function uploadEvidence(db: Dbx, actor: PlanActor, executionId: number, i
   data: Buffer
 }, now: string): EvidenceView {
   if (typeof itemKey !== 'string' || !itemKey.trim()) reject('检查项键（itemKey）必填')
-  if (!file || !Buffer.isBuffer(file.data)) reject('证据文件内容缺失')
-  const name = typeof file.originalName === 'string' ? file.originalName.trim() : ''
-  if (!name) reject('证据文件的文件名必填')
-  if (file.data.length === 0) reject('不能上传空文件')
-  if (file.data.length > EVIDENCE_MAX_BYTES)
-    reject(`证据文件超过 20MB（兆字节）上限（收到 ${Math.ceil(file.data.length / 1024 / 1024)}MB）`)
-  const mediaType = effectiveMediaType(file.mediaType, name)
-  if (!(mediaType in EVIDENCE_MEDIA_TYPES))
-    reject(`不支持的证据类型「${mediaType}」：只收常见图片（PNG（便携式网络图形）、JPG（联合图像专家组格式）等）与文档（PDF（便携文档格式）、Office（办公软件格式）文档等）`)
+  // 五检（内容缺失/文件名/空文件/上限/白名单）走存档共用件（M3（里程碑 3，整改闭环）里程碑末清理——四份同构收拢，文案逐字不变）
+  const { name, mediaType } = checkArchiveUploadFile(
+    file, { contentNoun: '证据文件', fileNoun: '证据文件', typeNoun: '证据' }, EvidenceRejected,
+  )
 
   const execution = loadExecutionOrThrow(db, executionId)
   const row = loadAssessmentOrThrow(db, executionId, itemKey)

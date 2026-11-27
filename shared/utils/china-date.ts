@@ -29,9 +29,17 @@ export function chinaDateOf(value: string): string {
 /** 星期名（sunday（星期日）..saturday（星期六））：weekdayNameOf 的取值源，工作日历配置的 weekendDays 校验同用 */
 export const WEEKDAY_NAMES = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'] as const
 
-/** 「年-月-日」的次一自然日（按零时区解析再取串，避免本地时区扰动——纯日历日运算，与时区无关） */
+/** 「年-月-日」平移 N 个日历日（按零时区解析再取串，避免本地时区扰动——纯日历日运算，与时区无关；
+ *  n 可负）。M3（里程碑 3，整改闭环）里程碑末清理收拢：端到端测试里两份私有副本（一份以 todayInChina
+ *  包裹、一份直接取 ISO（国际标准）串——两版对「UTC（协调世界时）午夜锚点＋整日平移」等价，核过语义
+ *  后收一份）与 nextDay 的内联公式同源，统一安家在这里 */
+export function shiftDays(date: string, n: number): string {
+  return new Date(Date.parse(`${date}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10)
+}
+
+/** 「年-月-日」的次一自然日（shiftDays 的 n=1 特例——委托同一份，不再内联公式） */
 export function nextDay(date: string): string {
-  return new Date(Date.parse(`${date}T00:00:00Z`) + 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+  return shiftDays(date, 1)
 }
 
 /** 「年-月-日」的星期名（sunday..saturday；按零时区取星期——纯日历日运算） */

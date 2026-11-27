@@ -309,7 +309,7 @@ describe('M1（里程碑 1）工单 06 服务层：换版（内容变了·覆盖
     expect(fields).not.toContain('成熟度判据')
   })
 
-  it('标记：正文追加 [SMS]（剥离后正文不变）→ 变化项恰为「条款标记」（验收 5）', async () => {
+  it('标记：正文追加 [SMS]（安全管理体系标记，剥离后正文不变）→ 变化项恰为「条款标记」（验收 5）', async () => {
     const original = libRow('ORG 1.3.2').textEn
     expect((JSON.parse(libRow('ORG 1.3.2').markersJson) as string[]).includes('[SMS]')).toBe(false) // 前置：原本不带 [SMS]（安全管理体系标记）
     const snap = await overwriteAndSync('ORG 1.3.2', { text: `${original} [SMS]` }, 'marker')
