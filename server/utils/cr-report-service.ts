@@ -147,11 +147,15 @@ interface FingerprintEntry {
   issues: Array<[number, string]>
 }
 
-/** 源指纹哈希（唯一实现——工单 03 创建/刷新与工单 04 定稿/比对共用，不写第二套）：
- *  输入只取「源事实」字段（条款、结论、实际日期、审计员、关联问题状态摘要），人工编辑（正文、
- *  补充说明）不参与——人工编辑不该触发「源数据已变化」 */
-const fingerprintHash = (entries: FingerprintEntry[]): string =>
+/** 稳定序列化＋哈希（sha256（安全散列算法 256 位）——唯一实现）：工单 03/04 的 CR（符合性报告）源指纹
+ *  与工单 05 的 AR（审计报告）源指纹共用同一函数（票面「复用工单 04 的指纹函数，不写第二套」）；
+ *  两类报告各自的条目形状不同，哈希实现只有这一份 */
+export const stableFingerprint = (entries: unknown[]): string =>
   createHash('sha256').update(JSON.stringify(entries), 'utf8').digest('hex')
+
+/** 源指纹哈希（CR（符合性报告）条目形状的包装）：输入只取「源事实」字段（条款、结论、实际日期、
+ *  审计员、关联问题状态摘要），人工编辑（正文、补充说明）不参与——人工编辑不该触发「源数据已变化」 */
+const fingerprintHash = (entries: FingerprintEntry[]): string => stableFingerprint(entries)
 
 /** 引擎结果 → 源指纹（创建与刷新时写入 source_fingerprint〔源指纹〕列） */
 function fingerprintOf(targets: CrTargetSelection[]): string {

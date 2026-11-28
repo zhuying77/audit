@@ -386,8 +386,10 @@ export interface CompletionRowFact {
  * 当前有效 plan_checklist——挂在 active 条目（年度条目随整批发布转 active、专项条目批准转 active）、
  * 行状态 active（调减转 reduced 的退出）的预挂检查单行（检查单引用行与模板行都算——模板行在月度工作区
  * 转单后行 id 不变、仍是同一条有效计划行），带出实例的首次提交事实（分子依据）。只读。
+ * M4（里程碑 4，报告）工单 05 起导出：AR（审计报告）的「检查统计／未实施范围」直接消费同一份行集合
+ * （票面「复用 M2 推导函数，不得另写第二套口径」——行级清单也从这取，不复制分母口径）。
  */
-function completionRowFacts(db: Dbx): CompletionRowFact[] {
+export function completionRowFacts(db: Dbx): CompletionRowFact[] {
   const rows = db.select({
     planChecklistId: planChecklist.id,
     planChecklistStatus: planChecklist.status,

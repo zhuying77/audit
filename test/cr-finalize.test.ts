@@ -30,7 +30,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { useDb } from '../server/db'
 import { seed } from '../server/db/seed'
 import {
-  appUser, assessment, auditReport, businessEvent, checklist, checklistExecution, issue, organization,
+  auditReport, businessEvent, checklist, issue,
   planChecklist, reportAssessment, standardVersion,
 } from '../server/db/schema'
 import { importDocx } from '../server/utils/import-service'
@@ -41,7 +41,6 @@ import {
   createBatch, publishPlanBatch, reviewBatch, setPlanChecklists, submitBatch, upsertEntry,
 } from '../server/utils/plan-service'
 import { assignOwner, dispatch, ensureTask, setMembers } from '../server/utils/task-dispatch-service'
-import { saveAssessment, type SaveAssessmentInput } from '../server/utils/execution-service'
 import { review, submit } from '../server/utils/submission-service'
 import { createRegistrationPeriod } from '../server/utils/registration-period-service'
 import { createReportTemplate, publishReportTemplate } from '../server/utils/report-template-service'
@@ -50,6 +49,8 @@ import {
   listCrReports, updateCrBody,
 } from '../server/utils/cr-report-service'
 import { createTestIsolation } from './helpers/test-isolation'
+// 建链助手（R11〔第 11 轮〕判断题2 处置：与 cr-report-service 同款的助手收拢在 test/helpers/report-test-chain.ts）
+import { caughtReason, createReportTestChain } from './helpers/report-test-chain'
 
 const repoRoot = join(import.meta.dirname, '..')
 // 相对路径（正斜杠）：隔离辅助的白名单按前缀字符串比对
@@ -89,17 +90,9 @@ afterAll(() => {
   expect(fileStamp(`${REAL_DB}-shm`)).toBe(realDbShmBefore)
 })
 
-// ---------- 公共小助手（写法照 test/cr-report-service.test.ts） ----------
+// ---------- 公共小助手（test/helpers/report-test-chain.ts 的一份收拢——R11〔第 11 轮〕判断题2 处置；
+// 与 cr-report-service 同款助手，断言与调用形态零改动） ----------
 
-const adminId = (sqlite.prepare('select id from app_user where account = ?').get('admin') as { id: number }).id
-const ACTOR = { id: adminId, account: 'admin', displayName: '演示管理员' }
-const userIdByAccount = (account: string) => {
-  const [row] = db.select({ id: appUser.id }).from(appUser).where(eq(appUser.account, account)).limit(1).all()
-  if (!row) throw new Error(`用户 ${account} 不存在`)
-  return row.id
-}
-const SHI = { id: userIdByAccount('shiguoxiang'), account: 'shiguoxiang', displayName: '史国向' } // 审计员（持 ORG（组织）授权）——第二轮定稿人
-const ZHANG = { id: userIdByAccount('zhangzhiming'), account: 'zhangzhiming', displayName: '张志明' } // 审计员（持 ORG（组织）授权）——任务二
 const NOW = '2027-03-01T08:00:00.000Z' // 建链动作的通用时刻
 const CREATE_NOW = '2027-07-01T08:00:00.000Z' // 汇编时刻
 const T1 = '2027-07-10T08:00:00.000Z' // 第一轮定稿时刻
@@ -107,62 +100,11 @@ const T2 = '2027-07-11T08:00:00.000Z' // 第二轮定稿时刻
 const D3_NOW = '2027-07-22T08:00:00.000Z' // 第三轮草稿汇编时刻
 const LATER_NOW = '2027-07-20T08:00:00.000Z' // 源变化后打开已定稿报告的现算时刻
 const T3 = '2027-07-25T08:00:00.000Z' // 第三轮定稿时刻
-const SITE = 'NJFGS' // 南京分公司编码（责任部门用）
-
-const orgIdByCode = (code: string) => {
-  const [row] = db.select({ id: organization.id }).from(organization).where(eq(organization.code, code)).limit(1).all()
-  if (!row) throw new Error(`组织 ${code} 不存在`)
-  return row.id
-}
-const unitNJ = orgIdByCode(SITE)
-const itemRow = (executionId: number, itemKey: string) => {
-  const [row] = db.select().from(assessment).where(and(eq(assessment.executionId, executionId), eq(assessment.itemKey, itemKey))).limit(1).all()
-  if (!row) throw new Error(`实例 ${executionId} 没有检查项 ${itemKey}`)
-  return row
-}
-const executionOfRow = (planChecklistId: number) => {
-  const [row] = db.select().from(checklistExecution).where(eq(checklistExecution.planChecklistId, planChecklistId)).limit(1).all()
-  if (!row) throw new Error(`计划行 ${planChecklistId} 没有实例`)
-  return row
-}
-const reloadExecution = (executionId: number) => {
-  const [row] = db.select().from(checklistExecution).where(eq(checklistExecution.id, executionId)).limit(1).all()
-  if (!row) throw new Error(`实例 ${executionId} 不存在`)
-  return row
-}
-const activeStandardKeys = (executionId: number) =>
-  db.select().from(assessment).where(eq(assessment.executionId, executionId)).all()
-    .filter((r) => r.isActive && r.sourceType === 'standard')
-    .sort((a, z) => a.sortOrder - z.sortOrder)
-    .map((r) => r.itemKey)
-const issueOf = (assessmentId: number) => {
-  const [row] = db.select().from(issue).where(eq(issue.assessmentId, assessmentId)).limit(1).all()
-  if (!row) throw new Error(`评估 ${assessmentId} 没有问题行`)
-  return row
-}
-
-/** 一张实例的标准项按计划填写（perKey 逐项覆盖结论/日期/参考文件/是否带完整草稿问题） */
-function fillExecution(executionId: number, actor: { id: number; account: string; displayName: string }, plan: {
-  defaultDate: string
-  perKey?: Record<string, { conclusion?: string; date?: string; refs?: string[]; draft?: boolean }>
-}) {
-  for (const key of activeStandardKeys(executionId)) {
-    const p = plan.perKey?.[key]
-    const conclusion = p?.conclusion ?? 'documented_implemented'
-    const payload: SaveAssessmentInput = {
-      updatedRevision: itemRow(executionId, key).updatedRevision,
-      checklistVersionId: reloadExecution(executionId).checklistVersionId,
-      conclusion,
-      assessedOn: p?.date ?? plan.defaultDate,
-    }
-    if (conclusion === 'not_applicable') payload.notApplicableReason = '演示不适用：公司无对应业务场景。'
-    if (p?.draft) payload.draftIssue = {
-      fact: `演示不符合事实（${key}）。`, severity: 2, likelihood: 3,
-      departmentId: unitNJ, responsiblePersonId: actor.id,
-    }
-    saveAssessment(db, actor, executionId, key, payload, NOW)
-  }
-}
+// 操作人：演示管理员＋两名审计员（史国向＝第二轮定稿人／张志明＝任务二，均持 ORG（组织）授权）；
+// unitNJ＝南京分公司编码 NJFGS 对应组织（责任部门用）
+const {
+  adminId, ACTOR, SHI, ZHANG, unitNJ, itemRow, executionOfRow, activeStandardKeys, issueOf, fillExecution,
+} = createReportTestChain(db, { now: NOW, siteCode: 'NJFGS' })
 
 /** 报告行的整行快照（「逐字节不变」断言用——整行 JSON（JavaScript 对象表示法）序列化比对）。
  *  ignoreStatus：降级（final→historical）只改状态列、属定稿事务的预期动作——比对「内容列」时剔除 */
@@ -173,7 +115,6 @@ const reportRowStamp = (reportId: number, opts?: { ignoreStatus?: boolean }) => 
 }
 const entryRowsStamp = (reportId: number) =>
   JSON.stringify(sqlite.prepare('select * from report_assessment where report_id = ? order by id').all(reportId))
-const caughtReason = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 // ---------- 数据准备：真实分册、一个已批准任务（任务二的条目先建、源变化用例内成链）、三个注册期与模板 ----------
 
