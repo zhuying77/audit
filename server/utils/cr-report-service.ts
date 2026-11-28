@@ -609,14 +609,20 @@ export function listCrReports(db: Dbx, now: string = new Date().toISOString()): 
   const currentFingerprintCache = new Map<string, string | null>()
   const sourceChangeMemo = (report: typeof auditReport.$inferSelect): boolean | null => {
     if (report.status !== 'final' && report.status !== 'historical') return null
-    const params = parseStoredParameters(report)
-    const key = `${params.periodId}|${params.standardVersionId}|${params.disciplines.join(',')}|${params.cutoffOn}`
-    let current = currentFingerprintCache.get(key)
-    if (current === undefined) {
-      current = currentFingerprintOf(db, report, now)
-      currentFingerprintCache.set(key, current)
+    // R12（第 12 轮）修复：构造缓存键的 parseStoredParameters（参数解析）坏形状时会 reject（业务拒绝），
+    // 裸调会从 rows.map 传播拖垮整个列表——整个备忘录纳入降级（单行坏形状按 null，列表照常）
+    try {
+      const params = parseStoredParameters(report)
+      const key = `${params.periodId}|${params.standardVersionId}|${params.disciplines.join(',')}|${params.cutoffOn}`
+      let current = currentFingerprintCache.get(key)
+      if (current === undefined) {
+        current = currentFingerprintOf(db, report, now)
+        currentFingerprintCache.set(key, current)
+      }
+      return current !== null ? current !== report.sourceFingerprint : null
+    } catch {
+      return null
     }
-    return current !== null ? current !== report.sourceFingerprint : null
   }
   const items = rows.map(({ report, period }) => {
     const count = counts.get(String(report.id)) ?? { total: 0, adopted: 0 }
