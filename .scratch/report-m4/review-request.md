@@ -1,9 +1,9 @@
-# 评审请求 R04：report-m4 工单 01「报告地基」（实施首审——高风险票两轮的第 1 轮；评审编号沿设计线 R01—R03 之后续编）
+# 评审请求 R07：report-m4 工单 02「CR（符合性报告）取数与覆盖引擎」（实施首审——低风险票一轮；评审编号沿 R04—R06 续编）
 
-- 评审范围：git diff d1c4e07...c526231（当前 HEAD：c526231；固定点 d1c4e07＝开工簿记提交）——工单 01 全部实施与窗口接手补完（差异全文另存 `data/tmp-r04.diff` 供只读评审直接读）
-- 规格来源：`.scratch/report-m4/spec.md`（「报告地基（工单 01）」「权限与菜单」「操作日志」「数据约定（跨工单）」、义务⑤⑥⑦⑧⑨⑩、D2/D3/D8 已裁定〔`ruling.md`〕）＋票面 `.scratch/report-m4/issues/01-report-foundation.md`（含 Comments 的中断与接手记录、窗口补记取舍五条）
-- 规范来源：`docs/adr/`（两份架构决策记录连同修订记录）、`AGENTS.md` 写作规范（全大写缩写逐次括注）、`GLOSSARY.md`、`docs/agents/multi-agent.md` v0.4、`server/db/schema.ts`（表/列/约束名真实性）、`docs/agents/decision-log.md`（domain-001—004、process-001）
-- 实施背景（评审须知）：实施子代理撞用量上限中断，窗口按「中断接手流程」补完（全量回归 13 项登记断言随现实更新、三处措辞直改、探针与冒烟由窗口做）——工单 Comments 有如实分段记录；评审轴请对「窗口补记取舍五条」独立判断
-- 窗口验证记录（供抽查，不代替评审）：typecheck（类型检查）退出码 0、37 个文件 811 项全过（基线 781，＋30）、真实库一族 md5（信息摘要）前后一致、隔离库独立端口 3920 探针 16 项全过
-- 上一轮报告：无（实施首审；设计线 R01—R03 见 `reviews/`——编号勘误：首审请求曾误标 R01，已全量更正为 R04）
+- 评审范围：git diff 378714d...6cd8e39（当前 HEAD：6cd8e39；固定点 378714d＝工单 01 关票提交）——差异全文另存 `data/tmp-r07.diff` 供只读评审直接读；三个文件：引擎 `server/utils/cr-selection-engine.ts`（约 660 行）、测试 `test/cr-selection-engine.test.ts`（25 项）、工单 Comments
+- 规格来源：`.scratch/report-m4/spec.md`——**「CR（符合性报告）取数与覆盖引擎（工单 02）」节是五门槛、选择规则、计数口径的唯一全列处（逐句对齐）**；另「M4（里程碑 4，报告）与正式版的边界」、Out of Scope 跨版映射条；票面 `.scratch/report-m4/issues/02-cr-selection-engine.md`（含 Comments 实施记录与取舍九条——**评审轴请对取舍九条独立判断**）
+- 规范来源：`docs/adr/`（两份架构决策记录）、`AGENTS.md` 写作规范（全大写缩写逐次括注）、`GLOSSARY.md`、`server/db/schema.ts`（表/列/约束名真实性——重点 assessment/execution_submission/standard_item_mapping/issue/registration_period/report_assessment）、`docs/agents/decision-log.md`（domain-003 推导不回写）
+- 契约来源：`docs/design/database-design.md` 8.2/8.4 节、`.scratch/plan-m2/spec.md`「检查单实例执行基础」「提交复核与完成口径」（取数事实语义）、确认记录第 14/16/26 项与第 3 节第 5 项（`需求逻辑自查与待确认清单.md`）
+- 窗口验证记录（供抽查，不代替评审）：typecheck（类型检查）退出码 0（警告 0）、38 个文件 837 项全过（基线 812，＋25）、真实库一族 md5（信息摘要）前后一致、纯读性独立复核（引擎零 insert/update/delete〔插入/更新/删除〕）、核心逻辑抽读（比较器/挂靠/排除）对上规格
+- 上一轮报告：无（本票首审；低风险票一轮「通过」即关票）
 - 输出：按协议第 5 节格式，结论三选一（通过／有条件通过〔列必改项〕／需返工），每轴 400 字以内；评审发现须附 文件:行号＋引用原文
