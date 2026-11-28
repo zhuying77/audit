@@ -521,6 +521,8 @@ const assessedCount = computed(() => (detail.value?.items ?? []).filter((i) => i
 
 <template>
   <div class="assessment-page">
+    <!-- 工作台/通知中心直达进入时的回程条（无 returnUrl 参数时不渲染——M4（里程碑 4，报告）工单 07，PORTAL-04） -->
+    <PortalReturnBar />
     <p v-if="loading" class="muted">正在加载实例…</p>
     <el-alert v-else-if="loadError" type="error" :closable="false" :title="loadError" />
     <template v-else-if="detail">

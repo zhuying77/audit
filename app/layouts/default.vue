@@ -61,12 +61,19 @@ const menus = computed<{ label: string; children: { label: string; to: string }[
     ],
   },
   {
-    label: '符合性报告', // M4（里程碑 4，报告）工单 01 起：一级菜单名按 RULE-08 已确认口径；菜单项只列已落页面——「质量审计门户」一级菜单随工单 07/08 落地时再加（本票不加死链）
+    label: '符合性报告', // M4（里程碑 4，报告）工单 01 起：一级菜单名按 RULE-08 已确认口径
     children: [
       { label: 'CR（符合性报告）管理', to: '/reports/cr' }, // 工单 01 先落注册期维护区块＋CR 列表空态（CR 本体是工单 03）；注册期维护需 report.template.manage，汇编/编辑/定稿随工单 03/04 接入
       { label: '报告模板', to: '/reports/templates' }, // 工单 01：登录即可（只读）；管理（新建/修订/发布/停用/导入导出）需 report.template.manage
       { label: '输出参数配置', to: '/reports/output' }, // 工单 01：登录即可（只读）；修改需 report.template.manage（D8——写新修订号＋config.update 留痕）
       { label: '审计报告管理', to: '/reports/ar' }, // 工单 05（一级菜单第四项——派发说明的落位；规格「权限与菜单」表按 CR（符合性报告）／AR（审计报告）／模板／输出参数列行）：任务审计报告台账——登录即可（只读）；起草与提交审核需 report.write（或任务组长——任务角色，D6）；审核与办结需 report.review
+    ],
+  },
+  {
+    label: '质量审计门户', // M4（里程碑 4，报告）工单 07 起（工单 01 留的落位）：登录即可（按本人过滤——自己的待办/已办/通知）；「数据分析看板」项归工单 08（本票不加死链）
+    children: [
+      { label: '我的工作台', to: '/portal/workbench' },
+      { label: '通知中心', to: '/portal/notifications' },
     ],
   },
   { label: '审计员资质管理', children: [{ label: '审计员档案', to: '/auditors' }] },
@@ -103,6 +110,9 @@ async function onCommand(command: string | number | object) {
       </NuxtLink>
       <span class="demo-badge">演示</span>
       <div class="top-actions">
+        <!-- 顶栏铃铛（M4（里程碑 4，报告）工单 07，PORTAL-07）：未读数徽标＋弹层（未读/全部、逐条/全部已读、直达来源）。
+             只在已登录时显示（未登录的请求在服务端就被送到登录页）；放在用户卡左侧，既有布局不破 -->
+        <PortalBell v-if="user" />
         <el-dropdown v-if="user" trigger="click" placement="bottom-end" @command="onCommand">
           <button type="button" class="top-user">
             <span class="user-name">{{ user.displayName }}</span>

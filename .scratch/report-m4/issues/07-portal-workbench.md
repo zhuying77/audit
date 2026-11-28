@@ -54,4 +54,34 @@ Status: ready-for-agent
 
 ## Comments
 
-（窗口与评审记录用）
+### 实施记录（2026-11-28，实施子代理）
+
+**改动清单**：新建 `server/utils/portal-service.ts`（聚合服务：listTodos/listDone/listNotifications/markRead/markAllRead/unreadCount/listUpcoming/workbenchSummary——只读＋已读维护）、`server/utils/portal-labels.ts`（环节与动作词表，零依赖、页面共用——照 issue-labels.ts 先例）；接口七个：`server/api/portal/summary.get.ts`、`todos.get.ts`、`done.get.ts`、`upcoming.get.ts`、`notifications/index.get.ts`、`notifications/unread-count.get.ts`、`notifications/read-all.post.ts`、`notifications/[id]/read.post.ts`（登录即可、按本人过滤；已读维护限本人通知）；页面：`app/pages/portal/workbench.vue`（待办/已办/消息三区块＋数量卡片＋近期安排与进度）、`app/pages/portal/notifications.vue`（档位/分类筛选＋分页＋逐条与全部已读＋进入来源）、顶栏铃铛 `app/components/portal-bell.vue`（未读徽标＋弹层；铃铛为内联 SVG——零新增依赖）、回程条 `app/components/portal-return-bar.vue`（业务页识别 returnUrl 后显示「返回工作台/返回通知中心」）；侧栏「质量审计门户」一级菜单（我的工作台/通知中心——工单 01 留的落位）；五个业务页（items/custom-checklists、plans/annual、execution/assessment、issues/rectify、reports/ar）顶部加条件渲染的回程条（无 returnUrl 时零版面变化）。测试 `test/portal-service.test.ts`（29 项，专属库 data/test-m4-portal.db）。零新增依赖、零新增表、零改表结构。
+
+**自测**：`npm run typecheck` 退出码 0；`npm run test` 43 个文件 944 项全过（基线 42 文件 915 项，＋1 文件＋29 项，只增不减）；真实数据守卫（data/audit.db 一族三文件与 data/uploads 前后状态比对）随测试通过；冒烟服务按 PID 13460 终止、探针产物已清。
+
+**冒烟断言清单**（隔离库 data/test-m4-portal-smoke.db、独立端口 3927、双环境变量；探针后库与存档目录已删）：
+1. 侧栏出现「质量审计门户」一级菜单（我的工作台/通知中心两项；看板项未加——归工单 08）；
+2. 工作台三区块渲染：待办表 6 行（个人/角色标签、环节、来源编号、责任单位、期限、状态、办理按钮）、已办列表（59 条，含「当前归属业务的状态视图」标识文案）、消息区（未读前 5 条＋全部已读＋进入通知中心）；数量卡片（6/0/0/3/0——冒烟「今天」＝2026-11-28，测试数据的 2027-03 期限不落窗，如实）；
+3. 铃铛弹层：徽标 3 → 点开弹层（未读（3）/全部两档、三行通知、进入来源、查看全部）→ 点「全部已读」→ 徽标归零、弹层显示「没有未读通知」、按钮转禁用；
+4. 待办直达与返回：点「门户用例自制单（检查单审批·角色）」的办理 → 落 /items/custom-checklists?returnUrl=%2Fportal%2Fworkbench，业务页顶部出现「返回工作台」条（带说明文案）→ 点击回到 /portal/workbench，待办表仍 6 条；
+5. 通知中心页：全部/未读单选、分类下拉、分页、8 行通知（状态/分类/来源对象/时间/已读时间/进入来源）；
+6. 未登录形态（curl 探针）：/portal/workbench 302 回登录页、/api/portal/summary 401。
+
+**替用户先做的取舍**（按票面约定逐条记录，供窗口汇总延后账本）：
+1. **验证办理环节无待办落点（如实口径）**：PORTAL-01 八类环节中「验证」在现有代码里没有 pending（待办）业务事件——M3（里程碑 3，整改闭环）的验证材料提交只记 completed（已完成）事件（verification-service 的 recordVerificationEvent 固定 state='completed'），待验证状态由 problem_verification.status 承载。本票按「未完成事件」口径读不出验证待办，规格「各流程已写」的说法对验证环节不成立；不替 M3 补写事件（不在本票范围）。如需补，属 M3 追加票（submitMaterials 改记 pending＋conclude 置完成）。
+2. **检查单审批事件的快照回退**：M1（里程碑 1，检查单）自制检查单 submitted 事件的 workflow_snapshot_json 为空（快照写在 checklist_version 行上——审批权限判定 approvePermissionOf 的同源）。若按「事件无快照不计角色待办」的字面执行，检查单审批待办对任何人不可见（环节空转）。取舍：角色待办判定对 objectType='checklist' 回退读事件所指修订（content_revision）的版本快照，无配置回退（保持「快照是权限码唯一来源」的原则，比 approvePermissionOf 更严格——它还有当前配置兜底）。测试覆盖此形态。
+3. **环节分类的枚举**：按实际事件落点把八类定为 计划审批/检查单审批/检查实施（下发）/评估复核/确认单核对/根因审批/延期审批/报告审核（PORTAL-01 的「整改」环节对应延期审批——唯一有 pending 事件的整改侧落点）；映射表外的 pending 事件归「其他环节」如实展示不丢弃。
+4. **期限取值**：实例侧取 checklist_execution.scheduled_date（任务窗 taskDueRemindDays 最外档）；整改侧——根因审批取 issue.due_on、延期审批取 requested_due_on（审批对象是新期限）、确认单退回重提取 issue.due_on（首提核对无期限不标）。批次/条目/报告审批无期限列，如实「—」。
+5. **测试数据直改两处**（照工单 05 测试先例）：任务状态直改 completed（AR〔审计报告〕起草门槛——M2 无生产写路径）；问题 due_on 直改 2027-03-10 钉逾期标记（期限三列经服务一经落值不改写——没有改写入口）。
+6. **通知分类筛选**：下拉候选给规格列的四个值（分派/待办/临期/逾期）；库里出现其他分类值时仍在「全部」档如实显示，不隐藏。
+7. **工作台消息区与铃铛不做后台轮询**（Out of Scope 明确）：未读数在挂载/路由切换/弹层打开/手动操作后刷新。
+8. **页面运行时值导入约束**：环节词表（TODO_STAGE_LABELS）单独立在 portal-labels.ts——页面从 portal-service 导运行时值会把 better-sqlite3（嵌入式单文件数据库驱动）等拉进客户端打包（冒烟实测 500「promisify is not a function」），照 issue-labels.ts 先例拆零依赖词表后修复。
+9. **冒烟库准备方式**：复制 portal 测试库后直插 3 行未读通知给演示管理员（铃铛徽标与全部已读归零断言用）——探针后连同存档目录删除。
+
+**未尽事项**：无（票面验收项全部落地；人工页面走查攒人工抽查——沿既有口径）。
+
+### 窗口核对与探针记录（2026-11-28）
+
+- 窗口核对：两类待办查询对上 D7（个人＝pending 且 assigned_to＝本人；角色＝assigned_to 空且持事件快照节点权限码——M1〔里程碑 1，检查单〕检查单审批的快照回退读版本行）；完成率复用确认（completionRate/completionRateByEntry 直连——RULE-04 注释在位）；已读维护只动 read_at（服务层断言）；词表单独立文件的运行时值导入约束（取舍 8——实施者实测抓到客户端打包拉入 better-sqlite3 致 500 并修复）。
+- 窗口独立验证：typecheck（类型检查）退出码 0（警告 0）、**43 个文件 944 项全过**（基线 915，＋29）、真实库一族 md5（信息摘要）前后一致（`a7c21e01…`）；隔离库独立端口 3925 探针七项全过——汇总形状（待办两类计数＋逾期/临期＋未读数）、未读数 3→单条已读 2→全部已读 0、**他人通知不可读**（审计员自己未读 0＋越权通知标识 404「不存在或不属于本人」）、通知列表计数、双页面 200、未登录 401。探针服务按 PID（进程标识符）终止、探针库已清。

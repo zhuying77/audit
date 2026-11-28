@@ -332,6 +332,8 @@ const eventTagType = (action: string) =>
 
 <template>
   <div class="ar-page">
+    <!-- 工作台/通知中心直达进入时的回程条（无 returnUrl 参数时不渲染——M4（里程碑 4，报告）工单 07，PORTAL-04） -->
+    <PortalReturnBar />
     <h2>审计报告管理</h2>
     <!-- 页头说明：任务维度报告与 CR（符合性报告）的区别（AR-01/02、设计 4「两类报告不同去重方式」） -->
     <el-alert type="info" :closable="false" class="head-note"

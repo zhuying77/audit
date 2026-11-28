@@ -695,6 +695,8 @@ const attachSummary = (entry: PlanEntryView) => {
 
 <template>
   <div class="annual-plans">
+    <!-- 工作台/通知中心直达进入时的回程条（无 returnUrl 参数时不渲染——M4（里程碑 4，报告）工单 07，PORTAL-04） -->
+    <PortalReturnBar />
     <h2>年度审计计划</h2>
     <el-alert type="info" :closable="false" class="head-note"
       title="年度计划按批编制：建批次 → 录入条目（被审计单位、审计类型、专业范围、计划月份、拟派组长）→ 预挂检查单或模板 → 提交审批 → 审批通过后发布（快照冻结）。"

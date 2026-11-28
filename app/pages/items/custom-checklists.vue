@@ -242,6 +242,8 @@ async function doCreate() {
 
 <template>
   <div class="custom-checklists">
+    <!-- 工作台/通知中心直达进入时的回程条（无 returnUrl 参数时不渲染——M4（里程碑 4，报告）工单 07，PORTAL-04） -->
+    <PortalReturnBar />
     <h2>自制检查单</h2>
 
     <div class="filterbar">
