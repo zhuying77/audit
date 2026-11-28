@@ -9,7 +9,7 @@
 Spec: `.scratch/report-m4/spec.md`（「报告地基（工单 01）」「权限与菜单」「操作日志」「数据约定（跨工单）」、必列义务⑤⑥⑦⑧⑨⑩、待用户裁定 D2/D3/D8；每张票的共同约定在 Further Notes）
 
 Category: enhancement
-Status: ready-for-agent
+Status: done
 
 - [ ] 权限码五个与角色矩阵（`report.template.manage`/`report.write`/`report.review`/`report.finalize`→质量审计管理人员；`report.export`→质量审计管理人员＋管理层/查询人员——D2/D3）随种子幂等并入；`permission-service.ts` 的 PERMISSIONS（权限码表）与中文名同步扩（写错编码类型检查会拦）（证据：种子幂等测试——真实库种子副本连跑两遍 NO-DIFF；服务层测试——无码角色调用写接口 403）
 - [ ] 配置两个：`report_workflow`（单节点 review（审核），权限 `report.review`）、`report_output`（字体清单、水印四参、页面参数默认值）随种子装入修订号 1；`numbering` kinds 不扩（AR（审计报告）键自 M0（里程碑 0，地基）即有）（证据：种子幂等测试）
@@ -67,3 +67,10 @@ Status: ready-for-agent
 3. 模板清单接口**按编码分组**（每码一行，带 latestRevisionNo〔最新修订号〕/latestRevisionStatus/publishedRevisionId〔已发布修订标识〕等字段），修订明细走 `[id]` 详情。
 4. `listPublishedVersions`（已发布版本清单）附带行标识 id（注册期/模板表单提交用），既有消费方只读 code/name 不受影响（item-library-query 断言随更新）。
 5. `config.update` 日志行的对象配置编码记在 detailsJson（详情），清单投影的 objectType 为空。
+
+### 关票记录（2026-11-28）
+
+- **R06（第 6 轮）微确认两轴通过**（规范轴「全部到位」、规格轴「到位＋一致」），链条 R04（第 4 轮）有条件通过＋处置（4bd3afa）→ R05（第 5 轮）有条件通过＋处置（07267c8）→ R06 通过——按 v0.4（第 4 版）分级计数达成高风险两轮（「有条件通过」不重置计数）；票面置 done。
+- 评审全程：R04 首审（规范轴零硬违规＋六判断题、规格轴两缺失＋四存疑、零越界）→ R05 复轮（唯一必改＝R04 判断题1 处置失实的补改与勘误）→ R06 微确认。**编号勘误**：设计线 R01—R03 已占用，实施首审曾误标 R01、全量更正为 R04（state.md 2026-11-28 勘误条）。
+- 留档不阻塞：①门户与「审计报告管理」菜单随工单 05/07 落地（避免死链——R04 缺失②留档、R05 规格轴接受）；②端到端 401/403 断言工单 09 统一对号；③`config.update` 的 objectType 取舍 5 留档（工单 09 登记核对的定夺）；④历史四处「微软文字格式」（archive-file-service×2、import-service、items/import.vue——M3 及更早时代）入里程碑末清扫清单。
+- 取舍登账（待窗口汇总延后账本）：窗口补记五条（工单 Comments「窗口核对后补记的取舍」）＋ R05 处置两条（exportReportTemplate 改名、ReportActor 导入归位）。
