@@ -1,23 +1,33 @@
 <script setup lang="ts">
-// CR（符合性报告）管理页（M4（里程碑 4，报告）工单 01 先落注册期维护区块＋CR 列表空态；CR 本体是工单 03）：
-// - 注册期维护（CR-01）：列表（编码、名称、起止、状态、目标标准版本、专业范围、报告引用数）＋新建/编辑/转历史。
-//   期间重叠校验在服务层（与既有各期含历史不重叠，撞期给可读原因）；已被报告引用后内容只读（纠错另建新期）。
-// - CR 列表区块本票只放空态：汇编、编辑、定稿随工单 03/04 落地（占位如实说明，不放死链按钮）。
-// 受控操作按权限显示（注册期维护需 report.template.manage）；服务端校验不依赖按钮显隐。
+// CR（符合性报告）管理页（M4（里程碑 4，报告）工单 01 注册期维护区块＋工单 03 CR（符合性报告）本体）：
+// - 注册期维护（CR-01，工单 01 已落）：列表＋新建/编辑/转历史；期间重叠校验在服务层；
+//   已被报告引用后内容只读（纠错另建新期）。
+// - CR（符合性报告）列表（工单 03）：按注册期＋修订号列出各修订（当前草稿／已废弃草稿／有效／历史标识）
+//   与采用/缺口计数；「汇编新报告」向导（选注册期/模板/语言〔默认 en（英文）——D4〕/统计截止日〔默认今天〕/名称，
+//   模板适用版本与注册期目标版本不一致给提示、不拦截——判定在工单 01 模板服务，经 assembly-hint 接口取回）。
+// - 编辑/预览抽屉（L3〔三级〕页签承载）：八章节照模板快照渲染（CR-09）、逐条 ISARP（IOSA 标准与建议措施）
+//   表＋候选下钻弹窗（CR-03/07——轨迹含排除原因）、正文编辑区（CR-10——声明/运行概况/公司资料/机队/逐条
+//   补充说明/套用当前输出参数；评估源字段只读，修正回来源办理）、刷新取数差异确认对话框（CR-11——
+//   先提示变更影响、确认后应用；正文与补充说明不提示不覆盖）。
+// 受控操作按权限显示（汇编、编辑、刷新需 report.write）；服务端校验不依赖按钮显隐。
 import type { PeriodListRow } from '~~/server/utils/registration-period-service'
+import type {
+  CrPreview, CrPreviewEntry, CrRefreshDiff, CrReportDetail, CrReportListRow, CrRosterRow,
+} from '~~/server/utils/cr-report-service'
+import type { CrTargetSelection } from '~~/server/utils/cr-selection-engine'
 import { useAuthStore } from '~/stores/auth'
 import { errorReason } from '~/utils/error-reason'
-import { formatChinaTime } from '~/utils/china-time'
+import { formatChinaTime, todayInChina } from '~/utils/china-time'
 
 useHead({ title: 'CR（符合性报告）管理' })
 
 const auth = useAuthStore()
 /** 注册期维护权（report.template.manage——注册期维护、报告模板管理与输出参数配置共用一码，D2） */
 const canManage = computed(() => auth.can('report.template.manage'))
+/** CR（符合性报告）汇编与草稿编辑权（report.write——汇编、正文保存、刷新取数） */
+const canWrite = computed(() => auth.can('report.write'))
 
 // ---------- 专业字典（显示名：分册码表中文名——页面不导入服务端代码，抄显示副本） ----------
-// 适用专业候选（货运七专业——CAB（客舱）不适用）：服务端校验的候选集在 registration-period-service 的
-// APPLICABLE_DISCIPLINES 定义一处，这里是页面的显示副本（写错编码服务端会拦）
 
 const DISCIPLINE_NAMES: Record<string, string> = {
   ORG: '组织与管理', FLT: '飞行', DSP: '签派', CAB: '客舱',
@@ -27,7 +37,7 @@ const APPLICABLE_DISCIPLINES = ['ORG', 'FLT', 'DSP', 'MNT', 'GRH', 'CGO', 'SEC']
 const disciplineText = (codes: string[]) => codes.map((c) => DISCIPLINE_NAMES[c] ?? c).join('、') || '—'
 const applicableOptions = APPLICABLE_DISCIPLINES.map((code) => ({ code, label: DISCIPLINE_NAMES[code] ?? code }))
 
-// ---------- 注册期列表 ----------
+// ---------- 注册期列表（工单 01 区块） ----------
 
 const rows = ref<PeriodListRow[]>([])
 const loading = ref(true)
@@ -60,7 +70,7 @@ onMounted(async () => {
   }
 })
 
-// ---------- 新建 / 编辑对话框（共用表单；编辑时编码只读） ----------
+// ---------- 新建 / 编辑注册期对话框（共用表单；编辑时编码只读） ----------
 
 const dialogOpen = ref(false)
 const saving = ref(false)
@@ -168,6 +178,317 @@ async function archiveRow(row: PeriodListRow) {
     ElMessage.error(errorReason(err, '转历史失败，请稍后重试'))
   }
 }
+
+// ---------- CR（符合性报告）列表（工单 03 本体） ----------
+
+const reports = ref<CrReportListRow[]>([])
+const reportsLoading = ref(true)
+const reportsError = ref<string | null>(null)
+
+async function loadReports() {
+  reportsLoading.value = true
+  try {
+    const res = await $fetch<CrReportListRow[]>('/api/reports/cr')
+    reports.value = res
+    reportsError.value = null
+  } catch (err) {
+    reportsError.value = errorReason(err, 'CR（符合性报告）清单加载失败，请稍后重试')
+  } finally {
+    reportsLoading.value = false
+  }
+}
+
+onMounted(loadReports)
+
+const languageText = (lang: string) => (lang === 'zh' ? '中文' : '英文')
+const statusTagType = (row: CrReportListRow) =>
+  row.status === 'final' ? 'success' : row.isCurrentDraft ? 'primary' : 'info'
+
+// ---------- 汇编向导（创建草稿——CR-01） ----------
+
+const wizardOpen = ref(false)
+const wizardSaving = ref(false)
+/** 汇编可选模板：conformance（符合性报告）且已发布的修订（列表接口按编码汇总——取已发布修订标识） */
+const templateOptions = ref<{ id: number; code: string; name: string; applicableStandardVersionCode: string | null }[]>([])
+const wizard = reactive({
+  periodId: null as number | null,
+  templateId: null as number | null,
+  language: 'en' as 'zh' | 'en',
+  cutoffOn: todayInChina(),
+  name: '',
+})
+/** 模板适用版本与注册期目标版本不一致的提示（null＝无；不拦截——判定在工单 01 模板服务） */
+const wizardHint = ref<string | null>(null)
+
+const activePeriods = computed(() => rows.value.filter((r) => r.status === 'active'))
+
+async function loadTemplateOptions() {
+  try {
+    const res = await $fetch<{ items: { id: number; code: string; name: string; reportType: string; publishedRevisionId: number | null; applicableStandardVersionCode: string | null }[] }>('/api/reports/templates', { query: { size: 100 } })
+    templateOptions.value = res.items
+      .filter((t) => t.reportType === 'conformance' && t.publishedRevisionId !== null)
+      .map((t) => ({ id: t.publishedRevisionId as number, code: t.code, name: t.name, applicableStandardVersionCode: t.applicableStandardVersionCode }))
+  } catch {
+    templateOptions.value = []
+  }
+}
+
+function openWizard() {
+  wizard.periodId = activePeriods.value[0]?.id ?? null
+  wizard.templateId = null
+  wizard.language = 'en'
+  wizard.cutoffOn = todayInChina()
+  wizard.name = ''
+  wizardHint.value = null
+  wizardOpen.value = true
+  if (!templateOptions.value.length) loadTemplateOptions()
+}
+
+/** 选齐注册期与模板后取适用版本提示（不一致提示、不拦截——REPORT-01） */
+watch([() => wizard.periodId, () => wizard.templateId], async () => {
+  wizardHint.value = null
+  if (wizard.periodId === null || wizard.templateId === null) return
+  try {
+    const res = await $fetch<{ hint: string | null }>('/api/reports/cr/assembly-hint', {
+      query: { periodId: wizard.periodId, templateId: wizard.templateId },
+    })
+    wizardHint.value = res.hint
+  } catch {
+    wizardHint.value = null // 提示取不到不阻塞汇编（判定另有服务端兜底）
+  }
+})
+
+async function submitWizard() {
+  if (wizard.periodId === null) {
+    ElMessage.warning('请选择注册期（限在用）')
+    return
+  }
+  if (wizard.templateId === null) {
+    ElMessage.warning('请选择已发布的 conformance（符合性报告）模板')
+    return
+  }
+  if (!wizard.name.trim()) {
+    ElMessage.warning('请填写报告名称')
+    return
+  }
+  wizardSaving.value = true
+  try {
+    const created = await $fetch<{ reportId: number; revisionNo: number; totals: { totalTargets: number; adoptedCount?: number; auditedApplicable: number; uncovered: number; validNotApplicable: number; coverageLabel: string } }>('/api/reports/cr', {
+      method: 'POST',
+      body: {
+        periodId: wizard.periodId, templateId: wizard.templateId, language: wizard.language,
+        assessmentCutoffOn: wizard.cutoffOn, name: wizard.name,
+      },
+    })
+    ElMessage.success(`已汇编第 ${created.revisionNo} 修订草稿：条款 ${created.totals.totalTargets} 条、已审适用 ${created.totals.auditedApplicable}、未覆盖 ${created.totals.uncovered}、有效不适用 ${created.totals.validNotApplicable}、覆盖率 ${created.totals.coverageLabel}`)
+    wizardOpen.value = false
+    await loadReports()
+    await openEditor({ id: created.reportId } as CrReportListRow)
+  } catch (err) {
+    ElMessage.error(errorReason(err, '汇编失败，请稍后重试'))
+  } finally {
+    wizardSaving.value = false
+  }
+}
+
+// ---------- 编辑/预览抽屉（L3〔三级〕页签承载——章节预览／逐条评估／正文编辑） ----------
+
+const editorOpen = ref(false)
+const editorTab = ref('preview')
+const detail = ref<CrReportDetail | null>(null)
+const preview = ref<CrPreview | null>(null)
+const editorLoading = ref(false)
+
+/** 是否可编辑（该期当前草稿才可编辑；已定稿／历史／已废弃草稿只读——工单 04 定稿冻结的另一侧） */
+const editable = computed(() => detail.value?.report.isCurrentDraft === true && detail.value?.report.status === 'draft')
+
+const visibleSections = computed(() => (preview.value?.sections ?? []).filter((s) => s.visible))
+
+async function openEditor(row: { id: number }) {
+  editorOpen.value = true
+  editorLoading.value = true
+  editorTab.value = 'preview'
+  detail.value = null
+  preview.value = null
+  try {
+    const [detailRes, previewRes] = await Promise.all([
+      $fetch<CrReportDetail>(`/api/reports/cr/${row.id}`),
+      $fetch<CrPreview>(`/api/reports/cr/${row.id}/preview`),
+    ])
+    detail.value = detailRes
+    preview.value = previewRes
+    // 正文编辑区从详情带出（公司资料与机队同步进编辑表单）
+    bodyForm.declarationText = detailRes.body.declarationText ?? ''
+    bodyForm.overviewText = detailRes.body.overviewText ?? ''
+    bodyForm.companyText = JSON.stringify(detailRes.companySnapshot, null, 2)
+    bodyForm.fleet = [...detailRes.body.fleet]
+    bodyForm.applyCurrentOutput = false
+    notesPatch.value = Object.fromEntries(detailRes.entries.map((e) => [e.entryKey, e.supplementalNote ?? '']))
+  } catch (err) {
+    ElMessage.error(errorReason(err, '报告装载失败，请稍后重试'))
+    editorOpen.value = false
+  } finally {
+    editorLoading.value = false
+  }
+}
+
+async function reloadEditor() {
+  if (detail.value === null) return
+  const id = detail.value.report.id
+  await openEditor({ id })
+  await loadReports()
+}
+
+// ---------- 正文编辑（CR-10：乐观锁；评估源字段无编辑入口） ----------
+
+const bodySaving = ref(false)
+const bodyForm = reactive({
+  declarationText: '',
+  overviewText: '',
+  companyText: '{}',
+  fleet: [] as string[],
+  applyCurrentOutput: false,
+})
+/** 逐条补充说明的本地编辑态（条目键 → 文本；保存时随正文一起提交） */
+const notesPatch = ref<Record<string, string>>({})
+
+function addFleetRow() {
+  bodyForm.fleet.push('')
+}
+
+function removeFleetRow(index: number) {
+  bodyForm.fleet.splice(index, 1)
+}
+
+async function saveBody() {
+  if (detail.value === null) return
+  let companySnapshot: unknown
+  try {
+    companySnapshot = bodyForm.companyText.trim() ? JSON.parse(bodyForm.companyText) : {}
+  } catch {
+    ElMessage.warning('公司资料快照不是合法的 JSON（JavaScript 对象表示法）')
+    return
+  }
+  bodySaving.value = true
+  try {
+    const res = await $fetch<{ updatedRevision: number }>(`/api/reports/cr/${detail.value.report.id}/body`, {
+      method: 'PUT',
+      body: {
+        updatedRevision: detail.value.report.updatedRevision,
+        declarationText: bodyForm.declarationText || null,
+        overviewText: bodyForm.overviewText || null,
+        companySnapshot,
+        fleet: bodyForm.fleet.map((f) => f.trim()).filter((f) => f.length > 0),
+        supplementalNotes: Object.fromEntries(
+          Object.entries(notesPatch.value).map(([key, note]) => [key, note.trim() ? note : null]),
+        ),
+        applyCurrentOutput: bodyForm.applyCurrentOutput,
+      },
+    })
+    ElMessage.success(`正文已保存（第 ${res.updatedRevision} 版）`)
+    await reloadEditor()
+  } catch (err) {
+    ElMessage.error(errorReason(err, '保存正文失败，请稍后重试'))
+  } finally {
+    bodySaving.value = false
+  }
+}
+
+// ---------- 刷新取数（CR-11：差异预览 → 确认应用两步；正文与补充说明不提示不覆盖） ----------
+
+const diffOpen = ref(false)
+const diff = ref<CrRefreshDiff | null>(null)
+const diffLoading = ref(false)
+const applying = ref(false)
+
+async function openRefreshDiff() {
+  if (detail.value === null) return
+  diffLoading.value = true
+  diff.value = null
+  try {
+    diff.value = await $fetch<CrRefreshDiff>(`/api/reports/cr/${detail.value.report.id}/refresh`)
+    diffOpen.value = true
+  } catch (err) {
+    ElMessage.error(errorReason(err, '刷新差异计算失败，请稍后重试'))
+  } finally {
+    diffLoading.value = false
+  }
+}
+
+const diffEmpty = computed(() => {
+  const d = diff.value
+  if (!d) return true
+  return d.conclusionChanges.length === 0 && d.newGaps.length === 0 && d.issueChanges.length === 0
+    && d.rowChanges.addedTargets.length === 0 && d.rowChanges.removedTargets.length === 0
+    && d.rowChanges.before.total === d.rowChanges.after.total
+})
+
+async function applyRefresh() {
+  if (detail.value === null) return
+  applying.value = true
+  try {
+    const res = await $fetch<{ updatedRevision: number }>(`/api/reports/cr/${detail.value.report.id}/refresh`, { method: 'POST' })
+    ElMessage.success(`已应用刷新（第 ${res.updatedRevision} 版）——正文与逐条补充说明按条目键保留`)
+    diffOpen.value = false
+    await reloadEditor()
+  } catch (err) {
+    ElMessage.error(errorReason(err, '应用刷新失败，请稍后重试'))
+  } finally {
+    applying.value = false
+  }
+}
+
+// ---------- 候选下钻（CR-03/07：轨迹含排除原因与映射依据） ----------
+
+const candidatesOpen = ref(false)
+const candidatesLoading = ref(false)
+const candidateTrace = ref<CrTargetSelection | null>(null)
+
+async function openCandidates(entryKey: string) {
+  if (detail.value === null) return
+  candidatesLoading.value = true
+  candidateTrace.value = null
+  candidatesOpen.value = true
+  try {
+    candidateTrace.value = await $fetch<CrTargetSelection>(`/api/reports/cr/${detail.value.report.id}/candidates`, {
+      query: { entryKey },
+    })
+  } catch (err) {
+    ElMessage.error(errorReason(err, '候选轨迹装载失败，请稍后重试'))
+    candidatesOpen.value = false
+  } finally {
+    candidatesLoading.value = false
+  }
+}
+
+/** 候选表格行（模板循环里的行收窄用） */
+interface CrCandidateRow {
+  exclusionEntries: { reason: string; detail: string }[]
+}
+
+/** 排除原因按 reason（原因）分组展示（同类原因可对应多条明细——对式结构不靠索引对齐） */
+const groupedExclusions = (entries: { reason: string; detail: string }[]) => {
+  const groups = new Map<string, string[]>()
+  for (const entry of entries) {
+    const list = groups.get(entry.reason) ?? []
+    list.push(entry.detail)
+    groups.set(entry.reason, list)
+  }
+  return [...groups.entries()].map(([reason, details]) => ({ reason, details }))
+}
+
+// ---------- 预览展示小助手 ----------
+
+const conclusionTagType = (label: string | null) => {
+  if (label === null) return 'info'
+  if (label.includes('不符合')) return 'danger'
+  if (label === '不适用') return 'warning'
+  return 'success'
+}
+const issueCategoryText = (category: string | null) =>
+  category === 'finding' ? '发现项' : category === 'observation' ? '观察项' : category ?? '—'
+const companyText = (company: Record<string, unknown>) =>
+  Object.keys(company).length === 0 ? '（未填写公司资料——编辑页可补）' : JSON.stringify(company, null, 2)
 </script>
 
 <template>
@@ -176,9 +497,9 @@ async function archiveRow(row: PeriodListRow) {
     <!-- 页头说明：注册期与 CR 的关系（CR-01；RULE-09/10 已确认口径） -->
     <el-alert type="info" :closable="false" class="head-note"
       title="CR（符合性报告）按注册期（二十四个月）跨任务汇编，每期仅一份有效修订。"
-      description="先维护注册期（起止日期、目标标准版本、汇编范围、公司信息，各期不得重叠——含历史期）；汇编、预览编辑与定稿随后续工单落地。已被报告引用的注册期内容只读，纠错请另建新期。" />
+      description="先维护注册期（起止日期、目标标准版本、汇编范围、公司信息，各期不得重叠——含历史期）；再按有效评估门槛逐条汇编（每条取最近一次有效评估，缺口与排除原因如实呈现）。已被报告引用的注册期内容只读，纠错请另建新期。" />
 
-    <!-- 注册期维护区块（本票范围） -->
+    <!-- 注册期维护区块（工单 01） -->
     <div class="pane-title-row">
       <span class="pane-title">注册期维护</span>
       <el-button v-if="canManage" type="primary" size="small" @click="openCreate">新建注册期</el-button>
@@ -230,12 +551,56 @@ async function archiveRow(row: PeriodListRow) {
       </el-table>
     </div>
 
-    <!-- CR 列表区块（本票只放空态——汇编随工单 03 落地） -->
+    <!-- CR（符合性报告）列表（工单 03） -->
     <div class="pane-title-row">
       <span class="pane-title">CR（符合性报告）列表</span>
+      <el-button v-if="canWrite" type="primary" size="small" @click="openWizard">汇编新报告</el-button>
+      <span v-else class="muted">汇编与编辑需 report.write（质量审计管理人员）权限。</span>
     </div>
-    <div class="table-pane cr-list">
-      <el-empty description="CR（符合性报告）汇编与定稿功能随后续工单落地（选注册期与模板→按有效评估逐条取数→预览编辑→定稿）；本页当前只承载注册期维护。" />
+    <div class="table-pane reports-pane">
+      <el-alert v-if="reportsError" type="error" :closable="false" :title="reportsError" />
+      <el-skeleton v-else-if="reportsLoading" :rows="3" animated class="pad" />
+      <el-table v-else :data="reports" border size="small" height="100%" empty-text="还没有 CR（符合性报告）——点「汇编新报告」按注册期创建草稿">
+        <el-table-column label="注册期" width="150">
+          <template #default="{ row }">
+            {{ (row as CrReportListRow).periodCode }}
+            <span class="muted">（{{ (row as CrReportListRow).periodName }}）</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="修订" width="70">
+          <template #default="{ row }">第 {{ (row as CrReportListRow).revisionNo }} 修订</template>
+        </el-table-column>
+        <el-table-column label="报告名称" min-width="220" show-overflow-tooltip>
+          <template #default="{ row }">{{ (row as CrReportListRow).name }}</template>
+        </el-table-column>
+        <el-table-column label="语言" width="70">
+          <template #default="{ row }">{{ languageText((row as CrReportListRow).language) }}</template>
+        </el-table-column>
+        <el-table-column label="状态" width="150">
+          <template #default="{ row }">
+            <el-tag size="small" :type="statusTagType(row as CrReportListRow)">{{ (row as CrReportListRow).statusLabel }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="截止日" width="110">
+          <template #default="{ row }">{{ (row as CrReportListRow).assessmentCutoffOn }}</template>
+        </el-table-column>
+        <el-table-column label="采用/缺口" width="100">
+          <template #default="{ row }">{{ (row as CrReportListRow).adoptedCount }} / {{ (row as CrReportListRow).gapCount }}</template>
+        </el-table-column>
+        <el-table-column label="创建" width="150">
+          <template #default="{ row }">
+            {{ formatChinaTime((row as CrReportListRow).createdAt) }}
+            <span class="muted">（{{ (row as CrReportListRow).createdByName ?? '—' }}）</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="110" fixed="right">
+          <template #default="{ row }">
+            <el-button link type="primary" @click="openEditor(row as CrReportListRow)">
+              {{ (row as CrReportListRow).isCurrentDraft ? '编辑 / 预览' : '查看' }}
+            </el-button>
+          </template>
+        </el-table-column>
+      </el-table>
     </div>
 
     <!-- 新建 / 编辑注册期 -->
@@ -273,6 +638,395 @@ async function archiveRow(row: PeriodListRow) {
         <el-button type="primary" :loading="saving" @click="save">{{ editingId === null ? '创建' : '保存' }}</el-button>
       </template>
     </el-dialog>
+
+    <!-- 汇编向导（创建草稿——CR-01） -->
+    <el-dialog v-model="wizardOpen" title="汇编 CR（符合性报告）草稿" width="640px" :close-on-click-modal="false">
+      <el-form label-width="130px">
+        <el-form-item label="注册期" required>
+          <el-select v-model="wizard.periodId" placeholder="限在用（active）注册期" style="width: 100%">
+            <el-option v-for="p in activePeriods" :key="p.id" :value="p.id"
+              :label="`${p.code}（${p.name}，${p.startsOn} 至 ${p.endsOn}，目标版本 ${p.standardVersionCode}）`" />
+          </el-select>
+          <p class="muted form-hint">取数恒为注册期全量累积（跨任务、分批——RULE-10；不设「限定某全面审计项目」开关）。</p>
+        </el-form-item>
+        <el-form-item label="报告模板" required>
+          <el-select v-model="wizard.templateId" placeholder="限已发布的 conformance（符合性报告）模板" style="width: 100%">
+            <el-option v-for="t in templateOptions" :key="t.id" :value="t.id"
+              :label="`${t.code} ${t.name}${t.applicableStandardVersionCode ? `（适用版本 ${t.applicableStandardVersionCode}）` : '（不限版本）'}`" />
+          </el-select>
+          <el-alert v-if="wizardHint" type="warning" :closable="false" class="wizard-hint" :title="wizardHint" />
+        </el-form-item>
+        <el-form-item label="报告语言" required>
+          <el-radio-group v-model="wizard.language">
+            <el-radio value="en">英文（en）——默认，对齐 IOSA（国际航协运行安全审计）报送习惯</el-radio>
+            <el-radio value="zh">中文（zh）——标准条款正文为空显示「待翻译」</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="统计截止日" required>
+          <el-date-picker v-model="wizard.cutoffOn" type="date" value-format="YYYY-MM-DD" placeholder="默认今天，可改" />
+          <p class="muted form-hint">实际评估日期不得晚于截止日且须落在注册期内（按有效评估门槛自然过滤）。</p>
+        </el-form-item>
+        <el-form-item label="报告名称" required>
+          <el-input v-model="wizard.name" maxlength="200" show-word-limit placeholder="如 Conformance Report 2027（封面用）" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="wizardOpen = false">取消</el-button>
+        <el-button type="primary" :loading="wizardSaving" @click="submitWizard">汇编并打开编辑</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 编辑/预览抽屉（L3〔三级〕页签承载） -->
+    <el-drawer v-model="editorOpen" size="78%" :with-header="true" class="cr-editor"
+      :title="detail ? `${detail.report.name}（${detail.report.periodCode} 第 ${detail.report.revisionNo} 修订 · ${detail.report.statusLabel}）` : '报告'">
+      <div v-if="editorLoading" class="pad"><el-skeleton :rows="8" animated /></div>
+      <template v-else-if="detail && preview">
+        <div class="editor-toolbar">
+          <el-alert v-if="!editable" type="info" :closable="false"
+            title="本修订只读（已定稿／历史／已被新修订替代的草稿）——内容冻结，源数据变化请新建修订。" />
+          <el-alert v-if="detail.templateHint" type="warning" :closable="false" :title="detail.templateHint" />
+          <div class="toolbar-actions">
+            <el-button v-if="editable" type="warning" size="small" :loading="diffLoading" @click="openRefreshDiff">刷新取数</el-button>
+            <span class="muted">取数参数：目标版本 {{ detail.params.standardVersionCode }}、专业 {{ disciplineText(detail.params.disciplines) }}、截止日 {{ detail.params.cutoffOn }}、问题状态取数时间 {{ formatChinaTime(detail.report.issueStateCapturedAt) }}</span>
+          </div>
+        </div>
+        <el-tabs v-model="editorTab" class="editor-tabs">
+          <!-- 章节预览（CR-09：八章节照模板快照渲染） -->
+          <el-tab-pane label="章节预览" name="preview">
+            <div v-for="section in visibleSections" :key="section.key" class="preview-section">
+              <h4 class="section-title">{{ section.label }}</h4>
+              <!-- 封面 -->
+              <template v-if="section.key === 'cover'">
+                <el-descriptions :column="2" border size="small">
+                  <el-descriptions-item label="报告名称">{{ preview.cover.reportName }}</el-descriptions-item>
+                  <el-descriptions-item label="注册期">{{ preview.cover.periodCode }}（{{ preview.cover.periodName }}）</el-descriptions-item>
+                  <el-descriptions-item label="注册期区间">{{ preview.cover.startsOn }} 至 {{ preview.cover.endsOn }}</el-descriptions-item>
+                  <el-descriptions-item label="目标标准版本">{{ preview.cover.standardVersionCode }}</el-descriptions-item>
+                  <el-descriptions-item label="报告语言">{{ languageText(preview.cover.language) }}</el-descriptions-item>
+                  <el-descriptions-item label="修订与状态">第 {{ preview.cover.revisionNo }} 修订 · {{ preview.cover.statusLabel }}</el-descriptions-item>
+                  <el-descriptions-item label="统计截止日">{{ preview.cover.assessmentCutoffOn }}</el-descriptions-item>
+                  <el-descriptions-item label="定稿信息">
+                    {{ preview.cover.finalizedAt ? `${formatChinaTime(preview.cover.finalizedAt)} 由 ${preview.cover.finalizedBy} 定稿` : '（占位——定稿后补齐）' }}
+                  </el-descriptions-item>
+                  <el-descriptions-item label="公司资料" :span="2">
+                    <pre class="company-pre">{{ companyText(preview.cover.company) }}</pre>
+                  </el-descriptions-item>
+                </el-descriptions>
+              </template>
+              <!-- 符合性声明 -->
+              <template v-else-if="section.key === 'declaration'">
+                <p class="declaration-text">{{ preview.declaration.text ?? '（声明正文未填写——正文编辑页签可补）' }}</p>
+                <p class="muted">{{ preview.declaration.note }}</p>
+              </template>
+              <!-- 审计员名册（有效授权者；等级仅档案展示） -->
+              <template v-else-if="section.key === 'roster'">
+                <el-table :data="preview.roster" border size="small" empty-text="没有有效授权的审计员（名册只列在有效期内且状态有效的授权持有人）">
+                  <el-table-column label="姓名" width="110">
+                    <template #default="{ row }">{{ (row as CrRosterRow).displayName }}</template>
+                  </el-table-column>
+                  <el-table-column label="单位" min-width="140">
+                    <template #default="{ row }">{{ (row as CrRosterRow).organizationName ?? '—' }}</template>
+                  </el-table-column>
+                  <el-table-column label="岗位" min-width="140">
+                    <template #default="{ row }">{{ (row as CrRosterRow).jobTitle ?? '—' }}</template>
+                  </el-table-column>
+                  <el-table-column label="资质等级（仅档案）" width="130">
+                    <template #default="{ row }">{{ (row as CrRosterRow).auditorGrade ?? '未登记' }}</template>
+                  </el-table-column>
+                  <el-table-column label="有效授权（专业·有效期）" min-width="280">
+                    <template #default="{ row }">
+                      <span v-for="a in (row as CrRosterRow).authorizations" :key="a.disciplineCode" class="auth-chip">
+                        {{ DISCIPLINE_NAMES[a.disciplineCode] ?? a.disciplineCode }}（{{ a.validFrom }} 至 {{ a.validUntil }}）
+                      </span>
+                    </template>
+                  </el-table-column>
+                </el-table>
+              </template>
+              <!-- 运行概况与机队 -->
+              <template v-else-if="section.key === 'overview'">
+                <p class="declaration-text">{{ preview.overview.overviewText ?? '（运行概况正文未填写——正文编辑页签可补）' }}</p>
+                <el-table v-if="preview.overview.fleet.length" :data="preview.overview.fleet.map((f, i) => ({ index: i + 1, text: f }))" border size="small">
+                  <el-table-column label="序号" width="60" prop="index" />
+                  <el-table-column label="机队条目" prop="text" />
+                </el-table>
+                <p v-else class="muted">（机队列表为空——正文编辑页签可增删）</p>
+              </template>
+              <!-- 参考文件（汇聚去重） -->
+              <template v-else-if="section.key === 'references'">
+                <p v-if="preview.references.length === 0" class="muted">（各条款暂无参考文件）</p>
+                <ol v-else class="reference-list">
+                  <li v-for="ref in preview.references" :key="ref">{{ ref }}</li>
+                </ol>
+              </template>
+              <!-- 逐条 ISARP（IOSA 标准与建议措施）表 -->
+              <template v-else-if="section.key === 'assessments'">
+                <el-table :data="preview.assessments" border size="small" max-height="420">
+                  <el-table-column label="条款" width="120">
+                    <template #default="{ row }">{{ (row as CrPreviewEntry).entryKey }}</template>
+                  </el-table-column>
+                  <el-table-column label="性质" width="60">
+                    <template #default="{ row }">{{ (row as CrPreviewEntry).nature }}</template>
+                  </el-table-column>
+                  <el-table-column label="审计日期" width="110">
+                    <template #default="{ row }">{{ (row as CrPreviewEntry).assessedOn ?? '—（缺口）' }}</template>
+                  </el-table-column>
+                  <el-table-column label="审计员" width="100">
+                    <template #default="{ row }">{{ (row as CrPreviewEntry).assigneeName ?? '—' }}</template>
+                  </el-table-column>
+                  <el-table-column label="符合性状态" width="120">
+                    <template #default="{ row }">
+                      <el-tag size="small" :type="conclusionTagType((row as CrPreviewEntry).conclusionLabel)">
+                        {{ (row as CrPreviewEntry).conclusionLabel ?? '未覆盖' }}
+                      </el-tag>
+                    </template>
+                  </el-table-column>
+                  <el-table-column label="不符合描述或不适用原因" min-width="200" show-overflow-tooltip>
+                    <template #default="{ row }">
+                      {{ (row as CrPreviewEntry).comment ?? (row as CrPreviewEntry).notApplicableReason ?? '—' }}
+                    </template>
+                  </el-table-column>
+                  <el-table-column label="参考文件" min-width="160" show-overflow-tooltip>
+                    <template #default="{ row }">{{ (row as CrPreviewEntry).referenceDocuments.join('；') || '—' }}</template>
+                  </el-table-column>
+                  <el-table-column label="补充说明" min-width="160" show-overflow-tooltip>
+                    <template #default="{ row }">{{ (row as CrPreviewEntry).supplementalNote ?? '—' }}</template>
+                  </el-table-column>
+                  <el-table-column label="未关闭问题" width="90">
+                    <template #default="{ row }">{{ (row as CrPreviewEntry).openIssueCount > 0 ? (row as CrPreviewEntry).openIssueCount : '—' }}</template>
+                  </el-table-column>
+                  <el-table-column label="数据库引用" width="190">
+                    <template #default="{ row }">{{ (row as CrPreviewEntry).dbReference ?? '—' }}</template>
+                  </el-table-column>
+                </el-table>
+              </template>
+              <!-- 问题与整改状态 -->
+              <template v-else-if="section.key === 'issues'">
+                <el-table :data="preview.issues" border size="small" empty-text="没有关联未关闭问题（最新评估为符合时未关闭问题仍在此展示）">
+                  <el-table-column label="问题编号" width="150">
+                    <template #default="{ row }">{{ row.number }}</template>
+                  </el-table-column>
+                  <el-table-column label="类别" width="90">
+                    <template #default="{ row }">{{ issueCategoryText(row.category) }}</template>
+                  </el-table-column>
+                  <el-table-column label="发现日期" width="110">
+                    <template #default="{ row }">{{ row.discoveredOn }}</template>
+                  </el-table-column>
+                  <el-table-column label="完成期限" width="110">
+                    <template #default="{ row }">{{ row.dueOn ?? '—' }}</template>
+                  </el-table-column>
+                  <el-table-column label="办理状态" width="110">
+                    <template #default="{ row }">{{ row.status }}</template>
+                  </el-table-column>
+                  <el-table-column label="关联条款" min-width="200" show-overflow-tooltip>
+                    <template #default="{ row }">{{ row.targetCodes.join('、') }}</template>
+                  </el-table-column>
+                </el-table>
+              </template>
+              <!-- 覆盖校验 -->
+              <template v-else-if="section.key === 'coverage'">
+                <template v-if="preview.coverage">
+                  <el-descriptions :column="4" border size="small" class="coverage-desc">
+                    <el-descriptions-item label="条款总数">{{ preview.coverage.overall.totalTargets }}</el-descriptions-item>
+                    <el-descriptions-item label="有效不适用（双排除）">{{ preview.coverage.overall.validNotApplicable }}</el-descriptions-item>
+                    <el-descriptions-item label="已审适用">{{ preview.coverage.overall.auditedApplicable }}</el-descriptions-item>
+                    <el-descriptions-item label="未覆盖">{{ preview.coverage.overall.uncovered }}</el-descriptions-item>
+                    <el-descriptions-item label="不符合数">{{ preview.coverage.overall.nonconforming }}</el-descriptions-item>
+                    <el-descriptions-item label="覆盖率" :span="3">{{ preview.coverage.overall.coverageLabel }}</el-descriptions-item>
+                  </el-descriptions>
+                  <el-table :data="(preview.coverage.groups as { disciplineCode: string; disciplineName: string; totalTargets: number; auditedApplicable: number; uncovered: number; coverageLabel: string }[])" border size="small" class="coverage-groups">
+                    <el-table-column label="专业" width="160">
+                      <template #default="{ row }">{{ row.disciplineName }}（{{ row.disciplineCode }}）</template>
+                    </el-table-column>
+                    <el-table-column label="条款总数" width="100" prop="totalTargets" />
+                    <el-table-column label="已审适用" width="100" prop="auditedApplicable" />
+                    <el-table-column label="未覆盖" width="100" prop="uncovered" />
+                    <el-table-column label="覆盖率" prop="coverageLabel" />
+                  </el-table>
+                  <p class="muted">覆盖口径：有效不适用从分子分母均排除；有效不符合也属已审（已审不等于符合）；适用条款数为 0 时显示「—（无适用条款）」。当前标准库仅 ORG（组织）分册——覆盖率非全专业口径。</p>
+                </template>
+                <p v-else class="muted">（无覆盖快照）</p>
+              </template>
+            </div>
+          </el-tab-pane>
+
+          <!-- 逐条评估（候选下钻＋补充说明编辑） -->
+          <el-tab-pane label="逐条评估" name="entries">
+            <el-alert type="info" :closable="false" class="source-readonly-note"
+              title="评估源字段（结论、实际日期、审计员、参考文件、成熟度）只读——本报告不改动评估事实，确需修正请回来源办理（退回补充等既有链路）。"
+              description="补充说明是报告侧的附注（与源评估分开）；「候选」可下钻该条款的全部候选评估与排除原因（取数轨迹）。" />
+            <el-table :data="detail.entries" border size="small" max-height="520">
+              <el-table-column label="条款" width="120">
+                <template #default="{ row }">{{ row.entryKey }}</template>
+              </el-table-column>
+              <el-table-column label="符合性状态" width="110">
+                <template #default="{ row }">
+                  <el-tag size="small" :type="conclusionTagType(row.source.conclusionLabel)">{{ row.source.conclusionLabel ?? '未覆盖' }}</el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column label="审计日期" width="105">
+                <template #default="{ row }">{{ row.source.assessedOn ?? '—（缺口）' }}</template>
+              </el-table-column>
+              <el-table-column label="审计员" width="95">
+                <template #default="{ row }">{{ row.source.assigneeName ?? '—' }}</template>
+              </el-table-column>
+              <el-table-column label="成熟度" width="90">
+                <template #default="{ row }">{{ row.source.maturity ? '有记录' : '—' }}</template>
+              </el-table-column>
+              <el-table-column label="补充说明（报告侧附注）" min-width="220">
+                <template #default="{ row }">
+                  <el-input v-if="editable" v-model="notesPatch[row.entryKey]" size="small" maxlength="500"
+                    placeholder="与源评估分开的报告补充说明（保存正文时一并提交）" />
+                  <span v-else>{{ row.supplementalNote ?? '—' }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column label="操作" width="90" fixed="right">
+                <template #default="{ row }">
+                  <el-button link type="primary" @click="openCandidates(row.entryKey)">候选</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+          </el-tab-pane>
+
+          <!-- 正文编辑（CR-10） -->
+          <el-tab-pane label="正文编辑" name="body" :disabled="!editable">
+            <el-form label-width="130px" class="body-form">
+              <el-form-item label="符合性声明正文">
+                <el-input v-model="bodyForm.declarationText" type="textarea" :rows="5" maxlength="5000" show-word-limit
+                  placeholder="定稿前必填（定稿完整性校验在后续工单）——声明图片作为独立附件随后续工单接入" />
+              </el-form-item>
+              <el-form-item label="运行概况正文">
+                <el-input v-model="bodyForm.overviewText" type="textarea" :rows="5" maxlength="5000" show-word-limit placeholder="运行概况章节的正文" />
+              </el-form-item>
+              <el-form-item label="公司资料快照">
+                <el-input v-model="bodyForm.companyText" type="textarea" :rows="5"
+                  placeholder='JSON（JavaScript 对象表示法）对象——从注册期公司信息带入，可改（封面用）' />
+              </el-form-item>
+              <el-form-item label="机队列表">
+                <div class="fleet-editor">
+                  <div v-for="(_, index) in bodyForm.fleet" :key="index" class="fleet-row">
+                    <el-input v-model="bodyForm.fleet[index]" maxlength="200" placeholder="如 B737-800／B-20DE（一架或一型一条，可增删）" />
+                    <el-button link type="danger" @click="removeFleetRow(index)">删除</el-button>
+                  </div>
+                  <el-button size="small" @click="addFleetRow">添加机队条目</el-button>
+                </div>
+              </el-form-item>
+              <el-form-item label="输出参数">
+                <el-checkbox v-model="bodyForm.applyCurrentOutput">保存时套用当前 report_output（报告输出参数）配置（草稿可显式套用；已定稿报告不受全局配置变化影响）</el-checkbox>
+                <p class="muted form-hint">当前快照：{{ JSON.stringify(detail.outputParameters) }}</p>
+              </el-form-item>
+              <el-form-item>
+                <el-button type="primary" :loading="bodySaving" @click="saveBody">保存正文（带修订版本乐观校验）</el-button>
+                <span class="muted">当前第 {{ detail.report.updatedRevision }} 版；冲突时提示并需刷新。</span>
+              </el-form-item>
+            </el-form>
+          </el-tab-pane>
+        </el-tabs>
+      </template>
+    </el-drawer>
+
+    <!-- 刷新取数差异确认（CR-11：先提示、确认后应用） -->
+    <el-dialog v-model="diffOpen" title="刷新取数·变更影响确认" width="720px" :close-on-click-modal="false">
+      <template v-if="diff">
+        <el-alert type="warning" :closable="false" class="diff-note"
+          title="确认后才应用本次刷新；人工正文与逐条补充说明按条目键保留（不提示不覆盖）。" />
+        <el-descriptions :column="3" border size="small" class="diff-desc">
+          <el-descriptions-item label="条款行数">{{ diff.rowChanges.before.total }} → {{ diff.rowChanges.after.total }}</el-descriptions-item>
+          <el-descriptions-item label="被采用">{{ diff.rowChanges.before.adopted }} → {{ diff.rowChanges.after.adopted }}</el-descriptions-item>
+          <el-descriptions-item label="缺口">{{ diff.rowChanges.before.gaps }} → {{ diff.rowChanges.after.gaps }}</el-descriptions-item>
+        </el-descriptions>
+        <p v-if="diff.rowChanges.addedTargets.length" class="diff-line">新增条款行：{{ diff.rowChanges.addedTargets.join('、') }}</p>
+        <p v-if="diff.rowChanges.removedTargets.length" class="diff-line">移除条款行：{{ diff.rowChanges.removedTargets.join('、') }}</p>
+        <p v-if="diffEmpty" class="muted">源数据与当前采用行一致——刷新无变化。</p>
+        <template v-if="diff.conclusionChanges.length">
+          <h5 class="diff-title">结论变化（{{ diff.conclusionChanges.length }} 条）</h5>
+          <el-table :data="diff.conclusionChanges" border size="small" max-height="180">
+            <el-table-column label="条款" width="120" prop="entryKey" />
+            <el-table-column label="原结论">
+              <template #default="{ row }">{{ row.fromLabel ?? '（缺口）' }}</template>
+            </el-table-column>
+            <el-table-column label="新结论">
+              <template #default="{ row }">{{ row.toLabel ?? '（缺口）' }}</template>
+            </el-table-column>
+          </el-table>
+        </template>
+        <p v-if="diff.newGaps.length" class="diff-line diff-warn">新增缺口：{{ diff.newGaps.join('、') }}（原有有效评估重跑后不再满足门槛）</p>
+        <template v-if="diff.issueChanges.length">
+          <h5 class="diff-title">关联问题状态变化（{{ diff.issueChanges.length }} 条）</h5>
+          <el-table :data="diff.issueChanges" border size="small" max-height="180">
+            <el-table-column label="条款" width="120" prop="entryKey" />
+            <el-table-column label="问题" width="140" prop="number" />
+            <el-table-column label="变化" width="100" prop="kind" />
+            <el-table-column label="说明" prop="detail" />
+          </el-table>
+        </template>
+        <p class="muted">问题状态取数时间：{{ formatChinaTime(diff.issueStateCapturedAt.current) }} → {{ formatChinaTime(diff.issueStateCapturedAt.after) }}（与评估截止日分别表示）</p>
+      </template>
+      <template #footer>
+        <el-button @click="diffOpen = false">取消</el-button>
+        <el-button type="warning" :loading="applying" :disabled="diffEmpty" @click="applyRefresh">确认应用刷新</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 候选下钻（CR-03/07） -->
+    <el-dialog v-model="candidatesOpen" :title="candidateTrace ? `条款 ${candidateTrace.targetItemCode} 的候选评估与排除原因` : '候选评估'" width="860px">
+      <el-skeleton v-if="candidatesLoading" :rows="4" animated />
+      <template v-else-if="candidateTrace">
+        <el-alert :type="candidateTrace.adopted ? 'success' : 'warning'" :closable="false" class="diff-note"
+          :title="candidateTrace.adopted
+            ? `被采用：评估 ${candidateTrace.adopted.assessmentId}（${candidateTrace.adopted.assessedOn}，${candidateTrace.adopted.source.assigneeName}，${candidateTrace.adopted.conclusionLabel}${candidateTrace.adopted.mappingId !== null ? `，经映射 ${candidateTrace.adopted.mappingId} 沿用` : ''}）`
+            : '未覆盖：没有通过五门槛的候选（缺口条款）——补审经计划编制新建专项条目，不自动生成任务'" />
+        <el-table :data="candidateTrace.candidates" border size="small" max-height="320">
+          <el-table-column label="实际日期" width="105">
+            <template #default="{ row }">{{ row.assessedOn ?? '（未填）' }}</template>
+          </el-table-column>
+          <el-table-column label="复核时间" width="150">
+            <template #default="{ row }">{{ row.reviewedAt ? formatChinaTime(row.reviewedAt) : '—' }}</template>
+          </el-table-column>
+          <el-table-column label="任务" width="130">
+            <template #default="{ row }">{{ row.taskCode ?? '—' }}</template>
+          </el-table-column>
+          <el-table-column label="评估标识／实例" width="130">
+            <template #default="{ row }">{{ row.assessmentId }}／{{ row.executionId }}</template>
+          </el-table-column>
+          <el-table-column label="审计员" width="95">
+            <template #default="{ row }">{{ row.assigneeName }}</template>
+          </el-table-column>
+          <el-table-column label="结论" width="110">
+            <template #default="{ row }">{{ row.conclusion ?? '（未填）' }}</template>
+          </el-table-column>
+          <el-table-column label="是否采用" width="80">
+            <template #default="{ row }">
+              <el-tag size="small" :type="row.adopted ? 'success' : 'info'">{{ row.adopted ? '采用' : '排除' }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="排除原因（原因×明细）" min-width="240">
+            <template #default="{ row }">
+              <template v-if="(row as CrCandidateRow).exclusionEntries.length">
+                <div v-for="group in groupedExclusions((row as CrCandidateRow).exclusionEntries)" :key="group.reason" class="exclusion-group">
+                  <b>{{ group.reason }}</b>
+                  <div v-for="d in group.details" :key="d" class="muted">{{ d }}</div>
+                </div>
+              </template>
+              <span v-else>通过五门槛{{ row.mappingId !== null ? `（经映射 ${row.mappingId} 沿用）` : '' }}</span>
+            </template>
+          </el-table-column>
+        </el-table>
+        <template v-if="candidateTrace.relatedIssues.length">
+          <h5 class="diff-title">关联未关闭问题（最新评估为符合时仍展示）</h5>
+          <el-table :data="candidateTrace.relatedIssues" border size="small">
+            <el-table-column label="问题编号" width="150" prop="number" />
+            <el-table-column label="类别" width="90">
+              <template #default="{ row }">{{ issueCategoryText(row.category) }}</template>
+            </el-table-column>
+            <el-table-column label="发现日期" width="110" prop="discoveredOn" />
+            <el-table-column label="办理状态" width="110" prop="status" />
+            <el-table-column label="完成期限" width="110">
+              <template #default="{ row }">{{ row.dueOn ?? '—' }}</template>
+            </el-table-column>
+          </el-table>
+        </template>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -281,10 +1035,32 @@ async function archiveRow(row: PeriodListRow) {
 .head-note { margin-bottom: 10px; flex: none; }
 .pane-title-row { display: flex; align-items: center; gap: 12px; margin: 4px 0 8px; flex: none; }
 .pane-title { font-size: 13px; font-weight: 600; color: #303133; }
-.table-pane { flex: none; min-height: 180px; max-height: 340px; display: flex; flex-direction: column; margin-bottom: 12px; }
-.cr-list { min-height: 140px; max-height: 200px; }
+.table-pane { flex: none; min-height: 180px; max-height: 320px; display: flex; flex-direction: column; margin-bottom: 12px; }
+.reports-pane { min-height: 200px; max-height: 360px; }
 .muted { color: #909399; font-size: 12px; }
 .form-hint { margin: 2px 0 0; }
 .range-sep { margin: 0 8px; color: #606266; }
 .pad { padding: 12px; }
+.wizard-hint { margin-top: 6px; }
+.editor-toolbar { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+.toolbar-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.editor-tabs { flex: 1; min-height: 0; }
+.preview-section { margin-bottom: 18px; }
+.section-title { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: #006da6; border-left: 3px solid #006da6; padding-left: 8px; }
+.company-pre { margin: 0; white-space: pre-wrap; font-size: 12px; }
+.declaration-text { white-space: pre-wrap; margin: 0 0 8px; font-size: 13px; }
+.reference-list { margin: 0; padding-left: 20px; font-size: 13px; }
+.auth-chip { display: inline-block; margin-right: 10px; font-size: 12px; }
+.coverage-desc { margin-bottom: 8px; }
+.coverage-groups { margin-bottom: 8px; }
+.source-readonly-note { margin-bottom: 8px; }
+.body-form { max-width: 760px; }
+.fleet-editor { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+.fleet-row { display: flex; gap: 8px; align-items: center; }
+.diff-note { margin-bottom: 8px; }
+.diff-desc { margin-bottom: 8px; }
+.diff-line { margin: 4px 0; font-size: 13px; }
+.diff-warn { color: #b45200; }
+.diff-title { margin: 10px 0 6px; font-size: 13px; font-weight: 600; color: #303133; }
+.exclusion-group { margin-bottom: 4px; }
 </style>
