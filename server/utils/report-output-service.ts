@@ -903,6 +903,7 @@ async function generateAndArchive(
       usage: 'attachment',
       contentRevision: row.revisionNo,
       objectNoun: '报告',
+      duplicateAction: '导出',
       fileNoun: '报告文件',
       logTag: '[报告输出]',
       actorId: actor.id,
@@ -1058,7 +1059,7 @@ export async function exportAnalysisExcel(db: Dbx, actor: ReportActor, sheet: An
       reject(`明细列第 ${index + 1} 项必须是 { key, header }（键与列头都是非空文本）`)
   }
   const workbook = new ExcelJS.Workbook()
-  const worksheet = workbook.addWorksheet(sheet.panelTitle.slice(0, 31)) // Excel 工作表名上限 31 字符
+  const worksheet = workbook.addWorksheet(sheet.panelTitle.slice(0, 31)) // Excel（表格软件格式）工作表名上限 31 字符
   // 口径说明头（EXPORT-04）
   worksheet.addRow([`${sheet.panelTitle}——明细导出`])
   worksheet.addRow([`统计条件：${sheet.caliber.condition}`])

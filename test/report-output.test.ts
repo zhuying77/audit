@@ -547,6 +547,40 @@ describe('看板明细 Excel 导出（exceljs）：口径说明头、防公式�
     expect(details.rowCount).toBe(4)
   })
 
+  it('长文本、换行与特殊字符完整呈现不截断（R17（第 17 轮）缺失①补齐——票面要求三形态各验一，Excel（表格软件格式）侧）', async () => {
+    // 构造：300+ 字长文本（含中英混排、括号引号、连接符）与多行换行文本
+    const longText = `长文本样本（${'符合性说明：'.repeat(1)}The finding was verified against ISM（IOSA 标准手册）Ed 18 Rev 1 clause ORG 1.5.1 —「证据链」完整、（括号）"引号"、连字符-与全角——…${'重复段。'.repeat(40)}）`
+    const multilineText = '第一行：整改已完成\n第二行：证据见附件（图片）\n第三行：—（无适用条款）'
+    const result = await exportAnalysisExcel(db, ACTOR, {
+      panelTitle: '长文本形态',
+      caliber: { condition: '构造', method: '长文本与换行完整性', asOf: '2027-07-03', source: '构造数据' },
+      columns: [
+        { key: 'number', header: '编号' },
+        { key: 'note', header: '说明' },
+      ],
+      rows: [
+        { number: 'LT-001', note: longText },
+        { number: 'LT-002', note: multilineText },
+      ],
+    }, EXPORT_NOW)
+    expect(result.rowCount).toBe(2)
+    const workbook = new ExcelJS.Workbook()
+    await workbook.xlsx.load(result.data)
+    const sheet = workbook.worksheets[0]!
+    // 长文本逐字完整（不截断）——含首尾与中段样本
+    const cellLong = String(sheet.getRow(8).getCell(2).value)
+    expect(cellLong).toContain('The finding was verified against ISM（IOSA 标准手册）')
+    expect(cellLong).toContain('（括号）"引号"')
+    expect(cellLong).toContain('重复段。')
+    expect(cellLong.startsWith('长文本样本（')).toBe(true)
+    expect(cellLong.endsWith('）')).toBe(true)
+    // 换行文本保留换行符（Excel（表格软件格式）单元格内换行）
+    const cellMulti = String(sheet.getRow(9).getCell(2).value)
+    expect(cellMulti).toContain('第一行：整改已完成')
+    expect(cellMulti).toContain('第二行：证据见附件（图片）')
+    expect(cellMulti).toContain('\n')
+  })
+
   it('sanitizeCellText 单元：注入前缀与数字保真的口径', () => {
     expect(sanitizeCellText('=1+1')).toBe("'=1+1")
     expect(sanitizeCellText('+x')).toBe("'+x")

@@ -161,6 +161,8 @@ export interface SaveArchiveFileSpec {
   contentRevision: number
   /** 同内容二传守卫文案里的对象称呼（「检查项」「确认单」「措施」） */
   objectNoun: string
+  /** 同内容守卫的动作动词（默认「上传」——导出等非上传场景可传「导出」，R17（第 17 轮）判断题②参数化） */
+  duplicateAction?: string
   /** 文件称呼（「证据」「附件」——归位失败撤销文案用） */
   fileNoun: string
   /** 失败日志的前缀（「[证据]」「[确认单]」「[措施]」） */
@@ -204,7 +206,7 @@ export function saveArchiveFile(db: Dbx, spec: SaveArchiveFileSpec, file: Archiv
     .from(storedFile).where(eq(storedFile.storagePath, storagePath)).limit(1).all()
   if (dupe) {
     rmSync(tempPath, { force: true })
-    throw new spec.rejected(`相同内容的文件已上传过（首次上传的文件名「${dupe.originalName}」）——同一${spec.objectNoun}当天重复上传同内容不另存一份`)
+    throw new spec.rejected(`相同内容的文件已${spec.duplicateAction ?? '上传'}过（首次${spec.duplicateAction ?? '上传'}的文件名「${dupe.originalName}」）——同一${spec.objectNoun}当天重复${spec.duplicateAction ?? '上传'}同内容不另存一份`)
   }
 
   let committedFileId: number
