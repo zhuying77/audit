@@ -534,6 +534,27 @@ describe('基础字段缺失逐项报出（公司资料/名称各缺一）与被
     }
   })
 
+  it('公司资料有键但缺公司名（companyName 为空——R11（第 11 轮）存疑②收紧的断言）：400 可读且只报该项', () => {
+    const created = createCrDraft(db, ACTOR, {
+      periodId: ids.periodId, templateId: ids.templateOk,
+      assessmentCutoffOn: '2027-06-30', name: 'Conformance Report 2027（缺公司名）',
+    }, CREATE_NOW)
+    updateCrBody(db, ACTOR, created.reportId, {
+      updatedRevision: getCrReportDetail(db, created.reportId).report.updatedRevision,
+      declarationText: '声明已填（公司名缺）。',
+      companySnapshot: { certificate: 'AOC（航空运营人合格证）演示（但没有公司名）' },
+    }, CREATE_NOW)
+    try {
+      finalizeCrReport(db, ACTOR, created.reportId, { updatedRevision: getCrReportDetail(db, created.reportId).report.updatedRevision }, T1)
+      expect.unreachable('缺公司名应被拒')
+    } catch (e) {
+      expect(e).toBeInstanceOf(CrReportRejected)
+      expect(caughtReason(e)).toContain('缺少公司名')
+      expect(caughtReason(e)).not.toContain('声明正文为空') // 逐项报出：只报真缺的
+      expect(caughtReason(e)).not.toContain('快照为空') // 有键不算空——报的是缺公司名
+    }
+  })
+
   it('报告名称为空（构造直改）：400 可读且只报该项', () => {
     const created = createCrDraft(db, ACTOR, {
       periodId: ids.periodNameId, templateId: ids.templateOk,

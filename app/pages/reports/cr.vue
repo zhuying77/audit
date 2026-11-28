@@ -774,8 +774,8 @@ const companyText = (company: Record<string, unknown>) =>
             :description="detail.report.warnings.notes.length > 0 ? detail.report.warnings.notes.join('；') : '定稿时无缺口与源变化提示'" />
           <el-alert v-if="detail.templateHint" type="warning" :closable="false" :title="detail.templateHint" />
           <div class="toolbar-actions">
-            <el-tag v-if="detail.report.status === 'historical'" type="info" size="small">历史修订 R{{ detail.report.revisionNo }}</el-tag>
-            <el-tag v-else-if="detail.report.status === 'final'" type="success" size="small">有效修订 R{{ detail.report.revisionNo }}（已定稿）</el-tag>
+            <el-tag v-if="detail.report.status === 'historical'" type="info" size="small">历史修订 R{{ detail.report.revisionNo }}（第 {{ detail.report.revisionNo }} 修订）</el-tag>
+            <el-tag v-else-if="detail.report.status === 'final'" type="success" size="small">有效修订 R{{ detail.report.revisionNo }}（第 {{ detail.report.revisionNo }} 修订，已定稿）</el-tag>
             <el-button v-if="editable" type="warning" size="small" :loading="diffLoading" @click="openRefreshDiff">刷新取数</el-button>
             <el-button v-if="editable && canFinalize" type="success" size="small" :loading="finalizeChecking" @click="openFinalize">定稿</el-button>
             <span v-else-if="editable" class="muted">定稿需 report.finalize（质量审计管理人员）权限。</span>
