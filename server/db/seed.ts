@@ -7,7 +7,7 @@
 // report_workflow、report_output 两个配置）：
 // 组织树、审计员名册、业务角色与权限、用户角色绑定、专业字典与整专业授权、十三类配置、2026 年工作日历。
 // 来源与边界：
-// - 审计员名册逐行取自符合性报告（CR）样例 `materials/sample/IOSAConformanceReport (2025年).pdf` 第 3 页
+// - 审计员名册逐行取自 CR（符合性报告）样例 `materials/sample/IOSAConformanceReport (2025年).pdf` 第 3 页
 //   （姓名去掉排版空格）。样例没有「等级」与所属部门：等级留空、全部挂公司根节点，不替真人编造。
 // - 业务角色取自需求说明书 4.1 节；权限集合按 M1（里程碑 1）规格「按人授权」的矩阵随工单 02 一次装齐
 //   （八个权限码，中文名定义在 server/utils/permission-service.ts 一处）；用户角色绑定也随工单 02 装入

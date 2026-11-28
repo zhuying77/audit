@@ -13,7 +13,7 @@
 // - 本票只落注册期维护区块（页面 app/pages/reports/cr.vue），CR（符合性报告）本体是工单 03；
 //   报告行一行不写（audit_report 由工单 03 起）。
 // 报错走共用映射口径：被拒绝 400（PeriodRejected）、找不到 404（PeriodNotFound）；原因放消息。
-import { and, desc, eq, ne, sql } from 'drizzle-orm'
+import { and, desc, eq, isNotNull, ne, sql } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import { auditReport, businessEvent, registrationPeriod, standardVersion } from '../db/schema'
 import { DISCIPLINE_CODES } from './disciplines'
@@ -30,12 +30,7 @@ function reject(message: string): never {
   throw new PeriodRejected(message)
 }
 
-/** 服务层操作人（报告侧各服务共用；接口层从会话用户组装） */
-export interface ReportActor {
-  id: number
-  account: string
-  displayName?: string | null
-}
+import type { ReportActor } from './report-http'
 
 /** 适用专业（货运七专业——CAB（客舱）不适用，ITEM-05 口径）：注册期专业范围的候选集。
  *  模块内私有——plan-service.ts 已有一份同名的适用专业清单（PLAN-03 全面审计联动用），导出重名会被

@@ -17,7 +17,7 @@ export default defineEventHandler((event) => {
   const actor = requireReportActor(event, 'report.template.manage')
   const db = useDb()
   const now = new Date().toISOString()
-  const file = domainResult(() => buildReportTemplateExport(db, id, actor.displayName ?? actor.account, now), {
+  const file = domainResult(() => buildReportTemplateExport(db, id, actor, now), {
     rejected: ReportTemplateRejected,
     missing: ReportTemplateNotFound,
     missingMessage: `报告模板修订 ${id} 不存在`,

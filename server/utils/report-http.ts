@@ -5,7 +5,14 @@
 import { getRouterParam, type H3Event } from 'h3'
 import { requirePermission, type PermissionCode } from './permission-service'
 import { badRequest } from './http-errors'
-import type { ReportActor } from './registration-period-service'
+
+/** 服务层操作人（报告侧各服务共用；接口层从会话用户组装——R04（第 4 轮）判断题②挪到本共用入口处定义，
+ *  工单 03—05 的服务与接口都从这一处取，避免反向依赖具体服务） */
+export interface ReportActor {
+  id: number
+  account: string
+  displayName?: string | null
+}
 
 /** 「id」路径参数取正整数：注册期或模板修订的标识。非法给 400（原因放响应体 message） */
 export function requireReportId(event: H3Event, noun: string): number {

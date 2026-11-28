@@ -1,5 +1,5 @@
 // 报告地基的服务层测试（M4（里程碑 4，报告）工单 01）。覆盖票面验收里服务层能验的各条：
-// - 种子幂等两遍 NO-DIFF（含五个报告侧权限码并入角色矩阵、report_workflow 与 report_output 两配置装入修订号 1、
+// - 种子幂等两遍无差异（含五个报告侧权限码并入角色矩阵、report_workflow 与 report_output 两配置装入修订号 1、
 //   numbering kinds 不扩〔AR（审计报告）键自 M0（里程碑 0，地基）即有〕）；
 // - 注册期：新建（编码唯一、起止倒挂被拒可读、目标版本限已发布）、期间重叠校验（与在用期重叠被拒、
 //   与历史期重叠同样被拒）、编辑（未被引用时可改）、已被报告引用后编辑被拒（纠错另建新期）、转历史、
@@ -241,7 +241,7 @@ describe('权限矩阵（permissionsOf 的服务层判定）', () => {
 describe('注册期管理（CR-01：新建、重叠校验、引用只读、转历史）', () => {
   it('新建：编码唯一、目标版本限已发布、专业范围拒 CAB（客舱）；记 created 业务事件', () => {
     const created = createRegistrationPeriod(db, ACTOR, {
-      code: 'RP-2026', name: '2026—2027 年度注册期',
+      code: 'RP-2026', name: '2026—2027 注册期',
       startsOn: '2026-01-01', endsOn: '2027-12-31',
       standardVersionId: publishedVersionId,
     }, NOW)
@@ -478,6 +478,15 @@ describe('报告模板管理（REPORT-01—03：两类、章节、修订发布�
     expect(() => disableReportTemplate(db, ACTOR, source.templateId, '', LATER)).toThrow(/停用原因必填/)
     // 全停用后再停给可读拒绝
     expect(() => disableReportTemplate(db, ACTOR, copied.templateId, '再停一次', LATER)).toThrow(/无需停用/)
+    // 已停用编码不能再挂新修订（绕道修订复活被拒——R04（第 4 轮）存疑①补闸）；复制为新编码仍可行
+    expect(() => createReportTemplate(db, ACTOR, {
+      name: '停用后试图修订', source: { type: 'report_template', id: copied.templateId }, asNewRevision: true,
+    }, LATER)).toThrow(/已停用，不能在其下创建新修订/)
+    const revivedAsCopy = createReportTemplate(db, ACTOR, {
+      name: '停用编码复制沿用', source: { type: 'report_template', id: copied.templateId },
+    }, LATER)
+    expect(revivedAsCopy.code).not.toBe(copied.code)
+    expect(templateRow(revivedAsCopy.templateId).status).toBe('draft')
   })
 
   it('查询与详情：按编码汇总（最新修订为代表、已发布修订另列）、修订详情章节按显示序排好', () => {
@@ -520,7 +529,12 @@ describe('报告模板 JSON（JavaScript 对象表示法）导入导出（EXPORT
     }, NOW)
     publishReportTemplate(db, ACTOR, created.templateId, NOW)
     sourceId = created.templateId
-    exported = buildReportTemplateExport(db, sourceId, '演示管理员', NOW)
+    exported = buildReportTemplateExport(db, sourceId, ACTOR, NOW)
+  })
+
+  it('导出记业务事件（R04（第 4 轮）缺失①补落的断言）：对象类型 report_template、动作 exported、修订号绑内容版本', () => {
+    const events = eventsOf('report_template', sourceId)
+    expect(events.some((e) => e.action === 'exported' && e.contentRevision === 1)).toBe(true)
   })
 
   it('导出文件形状：格式标记、结构版本、适用版本按编码（不带库内标识）、章节八项', () => {

@@ -35,7 +35,7 @@ const TEMPLATE_STATUS: Record<string, { label: string; type: 'success' | 'info' 
 }
 const statusLabel = (status: string) => TEMPLATE_STATUS[status]?.label ?? status
 const statusTag = (status: string) => TEMPLATE_STATUS[status]?.type ?? 'info'
-const typeLabel = (type: string) => (type === 'conformance' ? '符合性报告（CR）' : type === 'task' ? '任务报告（AR，审计报告）' : type)
+const typeLabel = (type: string) => (type === 'conformance' ? 'CR（符合性报告）' : type === 'task' ? 'AR（审计报告）' : type)
 
 function buildQuery(): string {
   const qp = new URLSearchParams()
@@ -393,7 +393,7 @@ async function onImportFile(event: Event) {
     <h2>报告模板</h2>
     <!-- 页头说明：两类模板与校核说明的边界（REPORT-01—03） -->
     <el-alert type="info" :closable="false" class="head-note"
-      title="报告模板分两类：符合性报告（CR）模板与任务报告（AR，审计报告）模板。"
+      title="报告模板分两类：CR（符合性报告）模板与 AR（审计报告）模板。"
       description="模板经发布后供汇编选用；对已发布模板的修改走「修订」＝生成新修订号草稿，发布后旧版自动转历史。校核说明是内部校核记录，非 IATA（国际航协）格式认证。" />
 
     <div class="filterbar">
@@ -554,8 +554,8 @@ async function onImportFile(event: Event) {
         <template v-if="createForm.sourceType === 'blank'">
           <el-form-item label="模板种类" required>
             <el-radio-group v-model="createForm.reportType">
-              <el-radio value="conformance">符合性报告（CR）</el-radio>
-              <el-radio value="task">任务报告（AR，审计报告）</el-radio>
+              <el-radio value="conformance">CR（符合性报告）</el-radio>
+              <el-radio value="task">AR（审计报告）</el-radio>
             </el-radio-group>
           </el-form-item>
           <el-form-item label="适用标准版本">

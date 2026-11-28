@@ -245,7 +245,7 @@ async function archiveRow(row: PeriodListRow) {
           <el-input v-model="form.code" maxlength="60" :disabled="editingId !== null" placeholder="如 RP-2026（编码唯一，创建后不可改）" />
         </el-form-item>
         <el-form-item label="名称" required>
-          <el-input v-model="form.name" maxlength="100" show-word-limit placeholder="如 2026—2027 年度注册期" />
+          <el-input v-model="form.name" maxlength="100" show-word-limit placeholder="如 2026—2027 注册期（二十四个月周期）" />
         </el-form-item>
         <el-form-item label="起止日期" required>
           <el-date-picker v-model="form.startsOn" type="date" value-format="YYYY-MM-DD" placeholder="起始日期" />

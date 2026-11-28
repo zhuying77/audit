@@ -25,7 +25,7 @@
 import { and, asc, eq, inArray, like } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import { appUser, businessEvent, reportTemplate, standardVersion } from '../db/schema'
-import type { ReportActor } from './registration-period-service'
+import type { ReportActor } from './report-http'
 
 /** 数据库句柄（普通连接）。事务句柄与之同构，事务回调里用 asDb 收窄后同样按 Dbx 使用（照检查单模板服务） */
 type Dbx = BetterSQLite3Database<typeof import('../db/schema')>
@@ -295,14 +295,17 @@ export function createReportTemplate(db: Dbx, actor: ReportActor, input: CreateR
       if (input.validationNote === undefined) validationNote = base.validationNote
       if (input.applicableStandardVersionId === undefined) applicableStandardVersionId = base.applicableStandardVersionId
       if (input.asNewRevision) {
-        // 修订：同一编码、修订号加一（不给修订号以已发布修订为底）；该编码已有草稿修订时拒绝
+        // 修订：同一编码、修订号加一（不给修订号以已发布修订为底）；该编码已有草稿修订时拒绝；
+        // 已停用的编码不能再挂新修订（停用后不能再编辑、发布——绕道修订复活属越权，R04（第 4 轮）存疑①补闸）
         code = row.code
+        if (revisions.some((r) => r.status === 'inactive'))
+          reject(`模板 ${code} 已停用，不能在其下创建新修订；如需沿用内容请复制为新编码`)
         const draft = revisions.find((r) => r.status === 'draft')
         if (draft) reject(`模板 ${code} 已有草稿修订（第 ${draft.revisionNo} 修订），同一时刻只允许一个草稿修订`)
         revisionNo = Math.max(...revisions.map((r) => r.revisionNo)) + 1
         sourceSnapshot = { kind: 'template_revision', basedOnTemplateId: base.id, code: base.code, revisionNo: base.revisionNo }
       } else {
-        // 复制：新编码、修订号 1
+        // 复制：新编码、修订号 1（已停用编码允许作为复制来源——沿用内容建新编码不算复活原编码）
         sourceSnapshot = { kind: 'template_copy', basedOnTemplateId: base.id, code: base.code, revisionNo: base.revisionNo }
       }
     } else {
@@ -632,8 +635,9 @@ export interface ExportedReportTemplateFile {
 const EXPORT_FILE_KEYS = ['format', 'version', 'template', 'exportedAt', 'exportedBy'] as const
 const EXPORT_TEMPLATE_KEYS = ['name', 'reportType', 'applicableStandardVersionCode', 'sections', 'validationNote'] as const
 
-/** 把一个模板修订组装成导出文件：适用标准版本按「版本编码」写（不带库内标识） */
-export function buildReportTemplateExport(db: Dbx, templateId: number, exportedBy: string, now: string): ExportedReportTemplateFile {
+/** 把一个模板修订组装成导出文件：适用标准版本按「版本编码」写（不带库内标识）；
+ *  导出记业务事件（规格「报告地基」节：模板动作含导出——R04（第 4 轮）缺失①补落，对象类型 report_template） */
+export function buildReportTemplateExport(db: Dbx, templateId: number, actor: ReportActor, now: string): ExportedReportTemplateFile {
   const row = loadTemplateOrThrow(db, templateId)
   let applicableStandardVersionCode: string | null = null
   if (row.applicableStandardVersionId !== null) {
@@ -642,6 +646,15 @@ export function buildReportTemplateExport(db: Dbx, templateId: number, exportedB
     if (!version) reject(`${row.code} 第 ${row.revisionNo} 修订的适用标准版本 ${row.applicableStandardVersionId} 已不在版本表里，无法导出`)
     applicableStandardVersionCode = version.code
   }
+  // 导出属模板动作（规格「报告地基」节）——记业务事件（对象类型 report_template、修订号绑内容版本）；
+  // 操作日志 template.export 由导出接口在发送前另记（两份记录的分工沿既有口径）
+  recordReportTemplateEvent(db, {
+    objectId: row.id,
+    action: 'exported',
+    revisionNo: row.revisionNo,
+    actor,
+    now,
+  })
   return {
     format: REPORT_TEMPLATE_EXPORT_FORMAT,
     version: REPORT_TEMPLATE_EXPORT_VERSION,
@@ -653,7 +666,7 @@ export function buildReportTemplateExport(db: Dbx, templateId: number, exportedB
       validationNote: row.validationNote,
     },
     exportedAt: now,
-    exportedBy,
+    exportedBy: actor.displayName ?? actor.account,
   }
 }
 
