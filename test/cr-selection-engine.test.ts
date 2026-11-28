@@ -517,25 +517,25 @@ describe('五门槛过滤与排除原因（CR-03，逐门槛断言文案）', ()
 
   it('门槛④复核通过：填充中（未提交）实例的候选被排除，原因文案「未通过复核」', () => {
     const filled = candidate(itemRow(ids.ex5_15, 'S:ORG 1.5.1').id) // 任务五 1.5.1：资料齐、在范围内、未复核
-    expect(filled.exclusionReasons).toEqual([CR_EXCLUSION_REASONS.review])
-    expect(filled.exclusionDetails[0]).toContain('未复核通过')
+    expect(filled.exclusionEntries.map((e) => e.reason)).toEqual([CR_EXCLUSION_REASONS.review])
+    expect(filled.exclusionEntries[0]?.detail).toContain('未复核通过')
   })
 
-  it('门槛⑤必要字段完整：结论与日期全空／只有结论没有日期——「缺少必要资料」逐条可读', () => {
+  it('门槛⑤必要字段完整：结论与日期全空／只有结论没有日期——「缺少必要资料」逐条可读（R07〔第 7 轮〕判断题①改对式结构：同类原因可多条明细）', () => {
     const untouched = candidate(itemRow(ids.ex5_11, 'S:ORG 1.1.1').id)
-    expect(untouched.exclusionReasons).toContain(CR_EXCLUSION_REASONS.fields)
-    expect(untouched.exclusionReasons).toContain(CR_EXCLUSION_REASONS.review) // 同时候选还未复核——多原因并存
-    expect(untouched.exclusionDetails).toContain('未填写结论')
-    expect(untouched.exclusionDetails).toContain('未填实际评估日期')
+    expect(untouched.exclusionEntries.map((e) => e.reason)).toContain(CR_EXCLUSION_REASONS.fields)
+    expect(untouched.exclusionEntries.map((e) => e.reason)).toContain(CR_EXCLUSION_REASONS.review) // 同时候选还未复核——多原因并存
+    expect(untouched.exclusionEntries.map((e) => e.detail)).toContain('未填写结论')
+    expect(untouched.exclusionEntries.map((e) => e.detail)).toContain('未填实际评估日期')
     const conclusionOnly = candidate(itemRow(ids.ex5_11, 'S:ORG 1.1.2').id)
-    expect(conclusionOnly.exclusionDetails).toContain('未填实际评估日期')
-    expect(conclusionOnly.exclusionDetails).not.toContain('未填写结论')
+    expect(conclusionOnly.exclusionEntries.map((e) => e.detail)).toContain('未填实际评估日期')
+    expect(conclusionOnly.exclusionEntries.map((e) => e.detail)).not.toContain('未填写结论')
   })
 
   it('门槛⑤引擎复查：不符合但派生问题行被删——「缺少必要资料」且明细点名问题行缺失', () => {
     const orphan = candidate(itemRow(ids.ex1_15, 'S:ORG 1.5.1').id) // 任务一 1.5.1：neither（均未落实）、问题行已删
-    expect(orphan.exclusionReasons).toEqual([CR_EXCLUSION_REASONS.fields])
-    expect(orphan.exclusionDetails).toContain('结论为不符合但没有派生问题行')
+    expect(orphan.exclusionEntries.map((e) => e.reason)).toEqual([CR_EXCLUSION_REASONS.fields])
+    expect(orphan.exclusionEntries.map((e) => e.detail)).toContain('结论为不符合但没有派生问题行')
   })
 
   it('门槛⑤库约束兜底：不适用结论直清理由被库拒绝（引擎复查之外的第二道闸）', () => {
@@ -547,11 +547,33 @@ describe('五门槛过滤与排除原因（CR-03，逐门槛断言文案）', ()
 
   it('门槛③时间：晚于统计截止日与早于注册期起两种形态——「时间超出范围」明细分别点名', () => {
     const afterCutoff = candidate(itemRow(ids.ex4_15, 'S:ORG 1.5.6').id) // 2027-09-01：期内但晚于截止日
-    expect(afterCutoff.exclusionReasons).toEqual([CR_EXCLUSION_REASONS.time])
-    expect(afterCutoff.exclusionDetails[0]).toContain('晚于统计截止日 2027-06-30')
+    expect(afterCutoff.exclusionEntries.map((e) => e.reason)).toEqual([CR_EXCLUSION_REASONS.time])
+    expect(afterCutoff.exclusionEntries[0]?.detail).toContain('晚于统计截止日 2027-06-30')
     const beforePeriod = candidate(itemRow(ids.ex4_15, 'S:ORG 1.5.7').id) // 2026-12-15：早于注册期起
-    expect(beforePeriod.exclusionReasons).toEqual([CR_EXCLUSION_REASONS.time])
-    expect(beforePeriod.exclusionDetails[0]).toContain('不在注册期')
+    expect(beforePeriod.exclusionEntries.map((e) => e.reason)).toEqual([CR_EXCLUSION_REASONS.time])
+    expect(beforePeriod.exclusionEntries[0]?.detail).toContain('不在注册期')
+  })
+
+  it('R07（第 7 轮）存疑①收口：失效评估行（is_active=0——换版/撤回重建的残留）不入候选与轨迹', () => {
+    const stale = itemRow(ids.ex2_11, 'S:ORG 1.1.1') // 任务二 1.1.1：此前在候选里（57 项之一）
+    const before = flat()
+    expect(before.find((c) => c.assessmentId === stale.id)).toBeDefined()
+    db.update(assessment).set({ isActive: false }).where(eq(assessment.id, stale.id)).run()
+    try {
+      const after = flat()
+      expect(after.find((c) => c.assessmentId === stale.id)).toBeUndefined()
+      expect(after).toHaveLength(before.length - 1)
+    } finally {
+      db.update(assessment).set({ isActive: true }).where(eq(assessment.id, stale.id)).run()
+    }
+  })
+
+  it('R07（第 7 轮）存疑②收口：取数专业只能收窄不能扩大——超出注册期范围的可读拒绝', () => {
+    // CAB（客舱）是已知专业但不在适用集（注册期缺省范围）——须拒且不产结果
+    expect(() => aggregateCoverage(db, { ...baseParams(), disciplines: ['CAB'] }))
+      .toThrow(/超出注册期.*只能收窄不能扩大/)
+    // 收窄到 ORG（组织）照常（既有用例的口径不变）
+    expect(aggregateCoverage(db, { ...baseParams(), disciplines: ['ORG'] }).items.length).toBeGreaterThan(0)
   })
 })
 
@@ -599,7 +621,7 @@ describe('跨版映射：已确认计入、未确认不计且轨迹注明、原�
       assessmentId: srcRow.id, mappingId: ids.mapConfirmed, link: 'mapping',
       conclusion: 'documented_implemented', assessedOn: '2027-04-10',
     })
-    expect(x.candidates.find((c) => c.assessmentId === srcRow.id)!.exclusionReasons).toEqual([])
+    expect(x.candidates.find((c) => c.assessmentId === srcRow.id)!.exclusionEntries).toEqual([])
   })
 
   it('未确认映射（实质变化不得沿用）：候选不计入、轨迹注明「版本不匹配」且带映射标识', () => {
@@ -608,9 +630,9 @@ describe('跨版映射：已确认计入、未确认不计且轨迹注明、原�
     expect(y.adopted).toBeNull() // 未覆盖
     const candidate = y.candidates.find((c) => c.assessmentId === srcRow.id)!
     expect(candidate).toBeDefined()
-    expect(candidate.exclusionReasons).toEqual([CR_EXCLUSION_REASONS.version])
+    expect(candidate.exclusionEntries.map((e) => e.reason)).toEqual([CR_EXCLUSION_REASONS.version])
     expect(candidate.mappingId).toBe(ids.mapUnconfirmed)
-    expect(candidate.exclusionDetails[0]).toContain('未确认沿用')
+    expect(candidate.exclusionEntries[0]?.detail).toContain('未确认沿用')
   })
 
   it('沿用不改原评估来源：评估行的条款引用仍是源版本条款（引擎纯读不回写）', () => {

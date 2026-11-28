@@ -35,7 +35,7 @@ import {
   appSetting, appUser, auditPlanBatch, auditPlanEntry, auditTask, businessEvent, checklist,
   checklistExecution, checklistTemplate, checklistVersion, organization, planChange, planChecklist, role, userRole,
 } from '../db/schema'
-import { DISCIPLINE_CODES } from './disciplines'
+import { APPLICABLE_DISCIPLINES, DISCIPLINE_CODES } from './disciplines'
 import { todayInChina } from '#shared/utils/china-date'
 import { activeRoleBindingConditions } from './role-binding'
 import { insertWithCodeRetry, nextBatchCode, nextEntryCode } from './numbering-service'
@@ -60,9 +60,6 @@ export type AuditType = (typeof AUDIT_TYPES)[number]
 export const AUDIT_TYPE_NAMES: Record<AuditType, string> = {
   FA: '全面审计（FA）', SA: '系统审计（SA）', SP: '专项审计（SP）', AO: '航站外委审计（AO）', AI: '驻站机构审计（AI）',
 }
-
-/** 适用专业：七专业（CAB（客舱）对本航司不适用——专业字典 not_applicable，预挂与条目都不收） */
-export const APPLICABLE_DISCIPLINES = DISCIPLINE_CODES.filter((code) => code !== 'CAB')
 
 /** 名称上限：批次与条目名称必填且不超过 100 字（与检查单、模板同一口径） */
 const NAME_MAX = 100

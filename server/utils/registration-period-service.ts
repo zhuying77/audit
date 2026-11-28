@@ -16,7 +16,7 @@
 import { and, desc, eq, isNotNull, ne, sql } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import { auditReport, businessEvent, registrationPeriod, standardVersion } from '../db/schema'
-import { DISCIPLINE_CODES } from './disciplines'
+import { APPLICABLE_DISCIPLINES, DISCIPLINE_CODES } from './disciplines'
 import type { ReportActor } from './report-http'
 
 type Dbx = BetterSQLite3Database<typeof import('../db/schema')>
@@ -30,11 +30,6 @@ export class PeriodNotFound extends Error {}
 function reject(message: string): never {
   throw new PeriodRejected(message)
 }
-
-/** 适用专业（货运七专业——CAB（客舱）不适用，ITEM-05 口径）：注册期专业范围的候选集。
- *  模块内私有——plan-service.ts 已有一份同名的适用专业清单（PLAN-03 全面审计联动用），导出重名会被
- *  Nuxt（Vue（渐进式前端框架）官方全栈框架）自动导入静默取其一；页面的显示副本自带（app/pages/reports/cr.vue） */
-const APPLICABLE_DISCIPLINES = DISCIPLINE_CODES.filter((code) => code !== 'CAB') as readonly string[]
 
 /** 注册期编码与名称的长度上限 */
 const CODE_MAX = 60

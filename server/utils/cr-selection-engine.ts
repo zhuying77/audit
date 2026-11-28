@@ -37,7 +37,7 @@ import {
   issue, registrationPeriod, standardItemMapping, standardVersion,
 } from '../db/schema'
 import { CONCLUSION_LABELS, isProblemConclusion } from './execution-service'
-import { DISCIPLINE_CODES, DISCIPLINE_NAMES, type DisciplineCode } from './disciplines'
+import { APPLICABLE_DISCIPLINES, DISCIPLINE_CODES, DISCIPLINE_NAMES, type DisciplineCode } from './disciplines'
 import { isValidCalendarDate } from '#shared/utils/china-date'
 
 type Dbx = BetterSQLite3Database<typeof import('../db/schema')>
@@ -50,11 +50,6 @@ export class CrEngineNotFound extends Error {}
 function reject(message: string): never {
   throw new CrEngineRejected(message)
 }
-
-/** 适用专业（货运七专业——CAB（客舱）不适用，ITEM-05 口径）：注册期专业范围缺省时的兜底清单。
- *  与 registration-period-service 的缺省口径一致（那边不导出——重名导出会被 Nuxt（Vue（渐进式前端
- *  框架）官方全栈框架）自动导入静默取其一） */
-const APPLICABLE_DISCIPLINES = DISCIPLINE_CODES.filter((code) => code !== 'CAB') as readonly string[]
 
 /** 排除原因的四类文案（CR-03；取数轨迹逐候选给出——与规格「未通过复核／时间超出范围／版本不匹配／
  *  缺少必要资料」逐字对齐，测试按这份常量断言） */
@@ -115,6 +110,9 @@ function resolveContext(db: Dbx, params: CrSelectionParams): CrSelectionContext 
   if (!version) throw new CrEngineNotFound(`目标标准版本 ${versionId} 不存在`)
   // 不校验版本状态：注册期建好后目标版本可能已转 historical（历史）——旧期重算/新修订仍须可取数
 
+  // 注册期 scope_json 的形状与 registration-period-service 一致：{ disciplines: [...] }；缺省范围＝注册期范围（空则全部适用专业）
+  const scope = JSON.parse(period.scopeJson) as { disciplines?: string[] }
+  const periodScope = scope.disciplines && scope.disciplines.length > 0 ? [...new Set(scope.disciplines)] : [...APPLICABLE_DISCIPLINES]
   let disciplines: string[]
   if (params.disciplines !== undefined) {
     if (!Array.isArray(params.disciplines) || params.disciplines.length === 0)
@@ -122,12 +120,13 @@ function resolveContext(db: Dbx, params: CrSelectionParams): CrSelectionContext 
     for (const code of params.disciplines) {
       if (typeof code !== 'string' || !DISCIPLINE_CODES.includes(code as DisciplineCode))
         reject(`专业范围里的「${String(code)}」不是已知专业（候选：${DISCIPLINE_CODES.join('、')}）`)
+      // R07（第 7 轮）存疑②收口：取数参数只能收窄不能扩大——传入专业必须在注册期范围内
+      if (!periodScope.includes(code))
+        reject(`专业范围里的「${code}」超出注册期 ${period.code} 的范围（注册期：${periodScope.join('、')}）——取数参数只能收窄不能扩大`)
     }
     disciplines = [...new Set(params.disciplines)]
   } else {
-    // 注册期 scope_json 的形状与 registration-period-service 一致：{ disciplines: [...] }
-    const scope = JSON.parse(period.scopeJson) as { disciplines?: string[] }
-    disciplines = scope.disciplines && scope.disciplines.length > 0 ? [...new Set(scope.disciplines)] : [...APPLICABLE_DISCIPLINES]
+    disciplines = periodScope
   }
 
   return {
@@ -144,7 +143,7 @@ function resolveContext(db: Dbx, params: CrSelectionParams): CrSelectionContext 
 
 // ---------- 轨迹与结果的类型（工单 03 的 selection_trace_json / related_issues_snapshot_json 原料） ----------
 
-/** 一条候选在取数轨迹里的条目（逐条款候选清单的一行；exclusion_reasons 空数组＝通过五门槛） */
+/** 一条候选在取数轨迹里的条目（逐条款候选清单的一行；exclusionEntries 空数组＝通过五门槛） */
 export interface CrCandidateTrace {
   /** 候选挂靠的目标条款（直连或经映射） */
   targetItemId: number
@@ -164,10 +163,9 @@ export interface CrCandidateTrace {
   assigneeName: string
   /** 是否被采用为本目标条款的最近一次有效评估 */
   adopted: boolean
-  /** 排除原因文案（CR-03 四类；空数组＝通过五门槛） */
-  exclusionReasons: string[]
-  /** 排除原因的可读明细（与 exclusionReasons 一一对应，下钻展示用） */
-  exclusionDetails: string[]
+  /** 排除条目（原因文案×可读明细成对——R07（第 7 轮）判断题①改对式结构：同类原因可对应多条明细，
+   *  下钻展示不靠两个数组的索引对齐；空数组＝通过五门槛） */
+  exclusionEntries: Array<{ reason: string; detail: string }>
   /** 映射依据（经 standard_item_mapping 沿用时记映射行标识；直连目标版本为 null） */
   mappingId: number | null
   /** 与目标条款的挂靠方式：direct（直连目标版本）/ mapping（经映射） */
@@ -308,6 +306,7 @@ function runEngine(db: Dbx, params: CrSelectionParams): CrSelectionResult {
       .leftJoin(auditTask, eq(checklistExecution.taskId, auditTask.id))
       .where(and(
         eq(assessment.sourceType, 'standard'),
+        eq(assessment.isActive, true), // R07（第 7 轮）存疑①收口：换版/撤回重建产生的失效空行（is_active=0）不是有效评估位置——不入候选与轨迹（M2（里程碑 2，计划与执行）机制保证失效行无实质内容——未填写才重建）
         isNotNull(assessment.standardItemId),
         inArray(assessment.standardItemId, sourceIds),
       ))
@@ -348,12 +347,10 @@ function runEngine(db: Dbx, params: CrSelectionParams): CrSelectionResult {
   }): CandidateEval => {
     const approved = approvedByExecution.get(row.executionId)
     const derivedIssue = issueByAssessment.get(row.id)
-    const reasons: string[] = []
-    const details: string[] = []
-    /** 记一类排除原因＋一条可读明细（同类原因只记一次——多处子检查命中同一类时原因去重、明细逐条保留） */
+    const entries: Array<{ reason: string; detail: string }> = []
+    /** 记一条排除（原因×明细成对——R07（第 7 轮）判断题①：同类原因可多条明细，消费方按 reason 分组） */
     const pushReason = (reason: string, detail: string) => {
-      if (!reasons.includes(reason)) reasons.push(reason)
-      details.push(detail)
+      entries.push({ reason, detail })
     }
     // 门槛②版本匹配：直连目标版本，或经已确认（allow_reuse＝1）映射沿用；未确认映射挂靠进轨迹并注明
     if (link.kind === 'mapping' && !link.reusable) {
@@ -398,11 +395,10 @@ function runEngine(db: Dbx, params: CrSelectionParams): CrSelectionResult {
       assigneeId: row.assigneeId,
       assigneeName: nameById.get(row.assigneeId) ?? `用户 ${row.assigneeId}`,
       adopted: false,
-      exclusionReasons: reasons,
-      exclusionDetails: details,
+      exclusionEntries: entries,
       mappingId: link.mappingId,
       link: link.kind,
-      eligible: reasons.length === 0,
+      eligible: entries.length === 0,
     }
   }
 
