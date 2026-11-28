@@ -138,18 +138,48 @@ function runSelection(db: Dbx, params: CrSelectionParams): CrSelectionResult {
 
 // ---------- 源指纹（对采用行集合的稳定哈希——条款集＋结论＋日期＋审计员＋关联问题状态摘要） ----------
 
-/** 源指纹：对采用行集合做稳定哈希（刷新与定稿时更新；已定稿报告此后现算比对提示源数据变化）。
+/** 源指纹条目（稳定序列化的最小字段集）：引擎结果与已存采用行都能折成这一形状——同一份哈希 */
+interface FingerprintEntry {
+  code: string
+  conclusion: string | null
+  assessedOn: string | null
+  assigneeId: number | null
+  issues: Array<[number, string]>
+}
+
+/** 源指纹哈希（唯一实现——工单 03 创建/刷新与工单 04 定稿/比对共用，不写第二套）：
  *  输入只取「源事实」字段（条款、结论、实际日期、审计员、关联问题状态摘要），人工编辑（正文、
  *  补充说明）不参与——人工编辑不该触发「源数据已变化」 */
+const fingerprintHash = (entries: FingerprintEntry[]): string =>
+  createHash('sha256').update(JSON.stringify(entries), 'utf8').digest('hex')
+
+/** 引擎结果 → 源指纹（创建与刷新时写入 source_fingerprint〔源指纹〕列） */
 function fingerprintOf(targets: CrTargetSelection[]): string {
-  const payload = targets.map((t) => ({
+  return fingerprintHash(targets.map((t) => ({
     code: t.targetItemCode,
     conclusion: t.adopted?.conclusion ?? null,
     assessedOn: t.adopted?.assessedOn ?? null,
     assigneeId: t.adopted?.source.assigneeId ?? null,
     issues: t.relatedIssues.map((i) => [i.issueId, i.status]),
+  })))
+}
+
+/** 已存采用行 → 源指纹（定稿时从行集重算定格——与创建/刷新同一份哈希；行按条目键升序，
+ *  与引擎目标条款的排序同序〔entryKey＝条款编号〕，源无变化时两值相等） */
+function fingerprintOfRows(rows: Pick<typeof reportAssessment.$inferSelect,
+  'entryKey' | 'sourceSnapshotJson' | 'relatedIssuesSnapshotJson'>[]): string {
+  const sorted = [...rows].sort((a, z) => (a.entryKey < z.entryKey ? -1 : a.entryKey > z.entryKey ? 1 : 0))
+  return fingerprintHash(sorted.map((row) => {
+    const source = JSON.parse(row.sourceSnapshotJson) as CrSourceSnapshot
+    const issues = JSON.parse(row.relatedIssuesSnapshotJson) as CrRelatedIssueSnapshot[]
+    return {
+      code: row.entryKey,
+      conclusion: source.conclusion ?? null,
+      assessedOn: source.assessedOn ?? null,
+      assigneeId: source.assigneeId ?? null,
+      issues: issues.map((i) => [i.issueId, i.status]),
+    }
   }))
-  return createHash('sha256').update(JSON.stringify(payload), 'utf8').digest('hex')
 }
 
 // ---------- 业务事件（对象类型 audit_report——义务⑨；contentRevision 记报告修订号） ----------
@@ -328,6 +358,10 @@ export interface CreatedCrDraft {
   revisionNo: number
   /** 模板适用版本与注册期目标版本不一致的提示（null＝一致或模板不限版本） */
   templateHint: string | null
+  /** 新建修订时的源指纹比对（CR-14「新建修订时现算比对」）：该期已有 final（有效）时，按 final 的
+   *  取数参数现算与其行内指纹比对——true＝定稿后源数据已变化（新修订已采用现数据，旧定稿需对照）；
+   *  首次汇编（无 final）或比对失败（如直插行的参数快照坏形状）为 null */
+  previousFinal: { revisionNo: number; sourceChanged: boolean } | null
   totals: {
     totalTargets: number
     validNotApplicable: number
@@ -458,8 +492,20 @@ export function createCrDraft(db: Dbx, actor: ReportActor, input: CreateCrDraftI
         totals: coverage.overall,
       },
     })
+    // 新建修订时的源指纹比对（CR-14）：该期已有 final（有效）时，按 final 自己的取数参数快照现算
+    // （同一口径才可比）与其行内指纹比对——比新草稿的参数更诚实（用户本次改了截止日也不会误报）。
+    // 比对失败（如直插构造行的参数快照坏形状）不拦汇编——提示降级为 null
+    let previousFinal: { revisionNo: number; sourceChanged: boolean } | null = null
+    try {
+      const [existingFinal] = revisionsOfPeriod(d, periodId).filter((r) => r.status === 'final')
+      if (existingFinal) {
+        const finalParams = parseStoredParameters(existingFinal)
+        const current = fingerprintOf(runSelection(d, engineParamsOf(finalParams, now)).targets)
+        previousFinal = { revisionNo: existingFinal.revisionNo, sourceChanged: current !== existingFinal.sourceFingerprint }
+      }
+    } catch { /* 提示降级为 null——汇编本体不受影响 */ }
     return {
-      reportId, periodId, revisionNo, templateHint,
+      reportId, periodId, revisionNo, templateHint, previousFinal,
       totals: {
         totalTargets: coverage.overall.totalTargets,
         validNotApplicable: coverage.overall.validNotApplicable,
@@ -497,6 +543,8 @@ export interface CrReportListRow {
   entryCount: number
   adoptedCount: number
   gapCount: number
+  /** 源指纹现算比对（CR-14，仅已定稿形态现算）：true＝源数据已变化、false＝一致、null＝草稿或无法现算 */
+  sourceChanged: boolean | null
 }
 
 /** 状态显示名（草稿细分「当前草稿／已废弃草稿」由 isCurrentDraft 派生） */
@@ -507,8 +555,9 @@ function statusLabelOf(status: string): string {
   return status
 }
 
-/** CR（符合性报告）列表：按注册期＋修订号排序（新期在前、同期修订新在前），带采用/缺口计数 */
-export function listCrReports(db: Dbx): CrReportListRow[] {
+/** CR（符合性报告）列表：按注册期＋修订号排序（新期在前、同期修订新在前），带采用/缺口计数。
+ *  已定稿行现算源指纹比对（CR-14 提示条）；now 可传参固定时刻（测试用，缺省当前时刻） */
+export function listCrReports(db: Dbx, now: string = new Date().toISOString()): CrReportListRow[] {
   const rows = db.select({ report: auditReport, period: registrationPeriod })
     .from(auditReport)
     .innerJoin(registrationPeriod, eq(auditReport.registrationPeriodId, registrationPeriod.id))
@@ -544,6 +593,24 @@ export function listCrReports(db: Dbx): CrReportListRow[] {
     const finals = list.filter((r) => r.report.status === 'final').map((r) => r.report.revisionNo)
     finalOf.set(periodId, finals.length ? Math.max(...finals) : null)
   }
+  // 源比对现算的备忘录（一次列表调用内同参数共用一次引擎结果——缓存的是现算指纹，逐行对各自
+  // 行内指纹比对；现算失败〔如直插行的参数快照坏形状〕按 null：提示条是增强信息，不拖垮列表）
+  const currentFingerprintCache = new Map<string, string>()
+  const sourceChangeMemo = (report: typeof auditReport.$inferSelect): boolean | null => {
+    if (report.status !== 'final' && report.status !== 'historical') return null
+    try {
+      const params = parseStoredParameters(report)
+      const key = `${params.periodId}|${params.standardVersionId}|${params.disciplines.join(',')}|${params.cutoffOn}`
+      let current = currentFingerprintCache.get(key)
+      if (current === undefined) {
+        current = fingerprintOf(runSelection(db, engineParamsOf(params, now)).targets)
+        currentFingerprintCache.set(key, current)
+      }
+      return current !== report.sourceFingerprint
+    } catch {
+      return null
+    }
+  }
   const items = rows.map(({ report, period }) => {
     const count = counts.get(String(report.id)) ?? { total: 0, adopted: 0 }
     const isDraft = report.status === 'draft'
@@ -569,6 +636,9 @@ export function listCrReports(db: Dbx): CrReportListRow[] {
       entryCount: count.total,
       adoptedCount: count.adopted,
       gapCount: count.total - count.adopted,
+      // 源比对现算（CR-14「列表给提示条」）：同参数的修订共用一次引擎结果（备忘录去重）；
+      // 现算失败（如直插行的参数快照坏形状）按 null——提示条是增强信息，不拖垮整个列表
+      sourceChanged: sourceChangeMemo(report),
     }
   })
   items.sort((a, z) => (a.periodCode === z.periodCode
@@ -633,6 +703,12 @@ export interface CrReportDetail {
     sourceFingerprint: string | null
     updatedRevision: number
     finalizedAt: string | null
+    /** 定稿人姓名（final〔有效〕与 historical〔历史〕态；草稿为 null） */
+    finalizedByName: string | null
+    /** 定稿时定格的警示快照（缺口清单与源变化提示的回显；未定稿为 null） */
+    warnings: CrWarningsSnapshot | null
+    /** 源指纹现算比对（CR-14：仅已定稿形态现算；草稿为 null——草稿的源变化走刷新差异预览） */
+    sourceChange: CrSourceChange | null
   }
   params: CrSelectionParameters
   template: {
@@ -653,12 +729,17 @@ export interface CrReportDetail {
   coverage: { overall: Record<string, unknown>; groups: unknown[] } | null
 }
 
-/** 取一份报告的详情（编辑页数据源；任何状态可读——final〔有效〕与历史行只读展示） */
-export function getCrReportDetail(db: Dbx, reportId: number): CrReportDetail {
+/** 取一份报告的详情（编辑页数据源；任何状态可读——final〔有效〕与历史行只读展示）。
+ *  已定稿形态现算源指纹比对（CR-14「打开时现算」——不一致提示需新修订，不改写内容）；
+ *  now 可传参固定时刻（测试用，缺省当前时刻） */
+export function getCrReportDetail(db: Dbx, reportId: number, now: string = new Date().toISOString()): CrReportDetail {
   const row = loadCrReportOrThrow(db, reportId)
   const params = parseStoredParameters(row)
   const [period] = db.select().from(registrationPeriod).where(eq(registrationPeriod.id, row.registrationPeriodId as number)).limit(1).all()
   const creator = db.select({ displayName: appUser.displayName }).from(appUser).where(eq(appUser.id, row.createdBy)).limit(1).all()[0]
+  const finalizer = row.finalizedBy !== null
+    ? db.select({ displayName: appUser.displayName }).from(appUser).where(eq(appUser.id, row.finalizedBy)).limit(1).all()[0]
+    : undefined
   const template = JSON.parse(row.templateSnapshotJson) as CrReportDetail['template']
   const entries = db.select().from(reportAssessment).where(eq(reportAssessment.reportId, row.id)).orderBy(asc(reportAssessment.id)).all()
   const isDraft = row.status === 'draft'
@@ -686,6 +767,9 @@ export function getCrReportDetail(db: Dbx, reportId: number): CrReportDetail {
       sourceFingerprint: row.sourceFingerprint,
       updatedRevision: row.updatedRevision,
       finalizedAt: row.finalizedAt,
+      finalizedByName: finalizer?.displayName ?? null,
+      warnings: parseWarnings(row.warningsSnapshotJson),
+      sourceChange: sourceChangeOf(db, row, now),
     },
     params,
     template,
@@ -931,6 +1015,190 @@ export function applyCrRefresh(db: Dbx, actor: ReportActor, reportId: number, no
       },
     })
     return { updatedRevision: row.updatedRevision + 1, diff }
+  })
+}
+
+// ---------- 定稿（CR-12/15、CR-13/14：唯一全列处在规格「CR（符合性报告）定稿与历史版本（工单 04）」节） ----------
+
+/** 定稿入参（接口层透传 body；只有乐观锁一个键） */
+export interface FinalizeCrInput {
+  /** 乐观锁：调用方看到的修订版本号；与当前不符给可读冲突（接口 400） */
+  updatedRevision?: unknown
+}
+
+/** warnings_snapshot_json（警示快照）在定稿后定格的形状（创建时写 '[]'——解析须宽松，坏形状按无快照处理） */
+export interface CrWarningsSnapshot {
+  finalizedAt: string
+  finalizedBy: { id: number; account: string; displayName: string }
+  /** 覆盖缺口清单（定稿时点的缺口条款编号——不拦截，仅定格提示） */
+  gapEntryKeys: string[]
+  /** 源指纹比对：定稿时现算与报告指纹不一致为 true（不拦截——确认记录第 15 项） */
+  sourceChanged: boolean
+  /** 定稿时刻按取数参数现算的指纹（与行内 source_fingerprint〔源指纹〕分别表示——后者从采用行重算定格） */
+  fingerprintAtFinalize: string | null
+  /** 可读提示条目（缺口与源变化的定稿时刻文案——页面据此回显「当时提示了什么」） */
+  notes: string[]
+}
+
+/** 解析警示快照；非定稿形状（创建时的 '[]' 或坏值）返回 null */
+function parseWarnings(json: string): CrWarningsSnapshot | null {
+  try {
+    const parsed = JSON.parse(json) as Partial<CrWarningsSnapshot>
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      && typeof parsed.finalizedAt === 'string' && parsed.finalizedBy !== null && typeof parsed.finalizedBy === 'object'
+      && Array.isArray(parsed.gapEntryKeys) && typeof parsed.sourceChanged === 'boolean') {
+      return {
+        finalizedAt: parsed.finalizedAt,
+        finalizedBy: parsed.finalizedBy,
+        gapEntryKeys: parsed.gapEntryKeys.filter((k): k is string => typeof k === 'string'),
+        sourceChanged: parsed.sourceChanged,
+        fingerprintAtFinalize: typeof parsed.fingerprintAtFinalize === 'string' ? parsed.fingerprintAtFinalize : null,
+        notes: Array.isArray(parsed.notes) ? parsed.notes.filter((n): n is string => typeof n === 'string') : [],
+      }
+    }
+  } catch { /* 宽松：坏形状按无警示快照处理 */ }
+  return null
+}
+
+/** 源指纹比对结果（CR-14：已定稿报告打开与新建修订时现算——不一致提示，不改写内容） */
+export interface CrSourceChange {
+  /** true＝现算指纹与报告指纹不一致（源数据已变化）；null＝无法现算（原因见 note） */
+  changed: boolean | null
+  /** 报告行内定格的指纹 */
+  stored: string | null
+  /** 现算指纹（比对失败为 null） */
+  current: string | null
+  /** 提示文案（changed 为 true 或比对失败时有值） */
+  note: string | null
+}
+
+/** 现算源指纹并与报告行内指纹比对（CR-14）：只对已定稿形态（final〔有效〕与 historical〔历史〕）现算——
+ *  草稿的源变化走刷新取数的差异预览；比对按报告自己的取数参数快照跑引擎（同一口径才可比）。
+ *  现算失败不抛（读模型不因比对故障打不开）——changed 置 null、原因放 note */
+function sourceChangeOf(db: Dbx, row: typeof auditReport.$inferSelect, now: string): CrSourceChange | null {
+  if (row.status !== 'final' && row.status !== 'historical') return null
+  try {
+    const params = parseStoredParameters(row)
+    const current = fingerprintOf(runSelection(db, engineParamsOf(params, now)).targets)
+    return current === row.sourceFingerprint
+      ? { changed: false, stored: row.sourceFingerprint, current, note: null }
+      : {
+        changed: true, stored: row.sourceFingerprint, current,
+        note: '源数据已变化，需新修订或重新汇编（已定稿内容不改写）',
+      }
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    return { changed: null, stored: row.sourceFingerprint, current: null, note: `无法现算源比对：${reason}` }
+  }
+}
+
+/** 定稿结果（接口响应与测试断言用） */
+export interface FinalizedCrReport {
+  reportId: number
+  revisionNo: number
+  finalizedAt: string
+  /** 本次定稿把哪一修订从 final（有效）转成了 historical（历史）；该期首次定稿为 null */
+  previousFinalRevisionNo: number | null
+  /** 定稿时定格的警示快照（缺口清单与源变化提示的回显） */
+  warnings: CrWarningsSnapshot
+}
+
+/**
+ * 定稿 CR（符合性报告）（工单 04 验收「定稿事务」条，CR-12/15、设计 8.3 与第 10 节事务边界）：
+ * 乐观锁核对（事务外先核、事务内复核——跨进程并发时第一道闸）→基础字段完整性（报告名称、公司资料、
+ * 声明正文非空——缺项逐项报出、400 可读；覆盖缺口与源变化不在此列，只进警示快照、不拦截）→
+ * 缺口清单与源指纹比对定格 warnings_snapshot_json（警示快照：缺口条款、比对提示、定稿人、时间）→
+ * 写 finalized_by/finalized_at→原 final（有效）修订转 historical（历史）→当前草稿转 final（有效），
+ * **同一事务**；uq_report_period_final 部分唯一索引兜底并发（两个连接同时定稿同注册期，后到者被索引
+ * 拒绝并收到可读错误——ck_report_final_complete 库层兜底定稿人时间齐写）。定稿不改采用行与正文
+ * （内容冻结），source_fingerprint（源指纹）从采用行重算定格（行集是定稿内容的真源）。
+ * 定稿记业务事件（对象类型 audit_report，动作 finalized）。
+ */
+export function finalizeCrReport(db: Dbx, actor: ReportActor, reportId: number, input: FinalizeCrInput, now: string): FinalizedCrReport {
+  const updatedRevision = Number(input.updatedRevision)
+  if (!Number.isInteger(updatedRevision) || updatedRevision <= 0)
+    reject(`修订版本号（updated_revision）必须是正整数，收到「${String(input.updatedRevision)}」`)
+  const row = loadCrReportOrThrow(db, reportId)
+  assertEditableDraft(db, row) // 非草稿（已定稿/历史）与已废弃草稿都给可读拒绝（400）
+  if (updatedRevision !== row.updatedRevision)
+    reject(`内容已被他人更新（你看到的是第 ${updatedRevision} 版，当前已是第 ${row.updatedRevision} 版）——请刷新后重试`)
+
+  return db.transaction((tx) => {
+    const d = asDb(tx)
+    // 事务内复核：状态、当前草稿与乐观锁（同进程串行打不到这里，跨进程并发时第一道闸；
+    // 即便绕过，uq_report_period_final 部分唯一索引兜底第二道）
+    const [fresh] = d.select().from(auditReport).where(eq(auditReport.id, reportId)).limit(1).all()
+    if (!fresh) throw new CrReportNotFound(`报告 ${reportId} 不存在`)
+    assertEditableDraft(d, fresh)
+    if (fresh.updatedRevision !== updatedRevision)
+      reject(`报告状态已变化（你看到的是第 ${updatedRevision} 版，当前已是第 ${fresh.updatedRevision} 版）——请刷新后重试`)
+
+    // 基础字段完整性（设计 8.3「基础正文、公司和声明仍需完整」）：缺项逐项报出、不拼接后续步骤；
+    // 覆盖缺口与源变化不拦截（确认记录第 15 项）——它们只进警示快照
+    const body = parseBody(fresh.bodyJson)
+    const company = JSON.parse(fresh.companySnapshotJson) as Record<string, unknown>
+    const missing: string[] = []
+    if (!fresh.name.trim()) missing.push('报告名称为空')
+    if (Object.keys(company).length === 0) missing.push('公司资料快照为空（封面公司资料——正文编辑页签可补）')
+    if (body.declarationText === null || !body.declarationText.trim()) missing.push('符合性声明正文为空（正文编辑页签可补）')
+    if (missing.length > 0) reject(`定稿前基础字段须完整——${missing.join('；')}`)
+
+    // 警示快照原料：缺口清单（当前采用行的三空行）＋源指纹比对（按取数参数快照现算引擎）
+    const entries = d.select().from(reportAssessment).where(eq(reportAssessment.reportId, reportId))
+      .orderBy(asc(reportAssessment.entryKey)).all()
+    const gapEntryKeys = entries.filter((e) => e.assessmentId === null).map((e) => e.entryKey)
+    let currentFingerprint: string | null = null
+    let sourceChanged = false
+    try {
+      currentFingerprint = fingerprintOf(runSelection(d, engineParamsOf(parseStoredParameters(fresh), now)).targets)
+      sourceChanged = currentFingerprint !== fresh.sourceFingerprint
+    } catch { /* 现算失败不拦截定稿——如实定格（fingerprintAtFinalize 为 null、sourceChanged 为 false） */ }
+    const notes: string[] = []
+    if (gapEntryKeys.length > 0)
+      notes.push(`覆盖缺口 ${gapEntryKeys.length} 条（仅提示不拦截）：${gapEntryKeys.join('、')}——补审经计划编制新建专项条目`)
+    if (sourceChanged)
+      notes.push('源数据已变化（定稿时现算指纹与报告指纹不一致）——本修订按当前采用行定稿，变化内容经新修订或重新汇编体现')
+    const warnings: CrWarningsSnapshot = {
+      finalizedAt: now,
+      finalizedBy: { id: actor.id, account: actor.account, displayName: actor.displayName ?? actor.account },
+      gapEntryKeys, sourceChanged, fingerprintAtFinalize: currentFingerprint, notes,
+    }
+
+    // 原 final（有效）修订转 historical（历史）——先降级再定稿（uq_report_period_final 要求
+    // 同注册期至多一份 final；两态转换同一事务，任一步失败整体回滚）
+    const [previousFinal] = d.select({ id: auditReport.id, revisionNo: auditReport.revisionNo }).from(auditReport)
+      .where(and(
+        eq(auditReport.registrationPeriodId, fresh.registrationPeriodId as number),
+        eq(auditReport.reportType, 'conformance'),
+        eq(auditReport.status, 'final'),
+      )).limit(1).all()
+    if (previousFinal) {
+      d.update(auditReport).set({ status: 'historical' }).where(eq(auditReport.id, previousFinal.id)).run()
+    }
+
+    // 当前草稿转 final（有效）：定稿人/时间齐写、警示快照定格、源指纹从采用行重算定格
+    d.update(auditReport).set({
+      status: 'final',
+      finalizedBy: actor.id,
+      finalizedAt: now,
+      warningsSnapshotJson: JSON.stringify(warnings),
+      sourceFingerprint: fingerprintOfRows(entries),
+    }).where(eq(auditReport.id, reportId)).run()
+
+    recordReportEvent(d, {
+      reportId, revisionNo: fresh.revisionNo, action: 'finalized', actor, now,
+      snapshot: {
+        previousFinalRevisionNo: previousFinal?.revisionNo ?? null,
+        gapCount: gapEntryKeys.length,
+        sourceChanged,
+        fingerprintAtFinalize: currentFingerprint,
+      },
+    })
+    return {
+      reportId, revisionNo: fresh.revisionNo, finalizedAt: now,
+      previousFinalRevisionNo: previousFinal?.revisionNo ?? null,
+      warnings,
+    }
   })
 }
 

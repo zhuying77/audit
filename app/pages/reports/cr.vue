@@ -26,6 +26,8 @@ const auth = useAuthStore()
 const canManage = computed(() => auth.can('report.template.manage'))
 /** CR（符合性报告）汇编与草稿编辑权（report.write——汇编、正文保存、刷新取数） */
 const canWrite = computed(() => auth.can('report.write'))
+/** CR（符合性报告）定稿权（report.finalize——归质量审计管理人员，D2） */
+const canFinalize = computed(() => auth.can('report.finalize'))
 
 // ---------- 专业字典（显示名：分册码表中文名——页面不导入服务端代码，抄显示副本） ----------
 
@@ -273,7 +275,7 @@ async function submitWizard() {
   }
   wizardSaving.value = true
   try {
-    const created = await $fetch<{ reportId: number; revisionNo: number; totals: { totalTargets: number; adoptedCount?: number; auditedApplicable: number; uncovered: number; validNotApplicable: number; coverageLabel: string } }>('/api/reports/cr', {
+    const created = await $fetch<{ reportId: number; revisionNo: number; previousFinal: { revisionNo: number; sourceChanged: boolean } | null; totals: { totalTargets: number; adoptedCount?: number; auditedApplicable: number; uncovered: number; validNotApplicable: number; coverageLabel: string } }>('/api/reports/cr', {
       method: 'POST',
       body: {
         periodId: wizard.periodId, templateId: wizard.templateId, language: wizard.language,
@@ -281,6 +283,10 @@ async function submitWizard() {
       },
     })
     ElMessage.success(`已汇编第 ${created.revisionNo} 修订草稿：条款 ${created.totals.totalTargets} 条、已审适用 ${created.totals.auditedApplicable}、未覆盖 ${created.totals.uncovered}、有效不适用 ${created.totals.validNotApplicable}、覆盖率 ${created.totals.coverageLabel}`)
+    // 新建修订时的源比对提示（CR-14）：定稿后源数据已变化——新修订已采用当前数据，旧定稿需对照
+    if (created.previousFinal?.sourceChanged) {
+      ElMessage.warning(`源数据已变化（第 ${created.previousFinal.revisionNo} 修订定稿后）——本新修订已采用当前数据，原定稿版需对照新修订或重新汇编`)
+    }
     wizardOpen.value = false
     await loadReports()
     await openEditor({ id: created.reportId } as CrReportListRow)
@@ -415,13 +421,15 @@ async function openRefreshDiff() {
   }
 }
 
-const diffEmpty = computed(() => {
-  const d = diff.value
+const diffEmpty = computed(() => diffIsEmptyOf(diff.value))
+
+/** 差异清单是否为空形态（刷新确认与定稿确认两处共用——同一份判定） */
+function diffIsEmptyOf(d: CrRefreshDiff | null): boolean {
   if (!d) return true
   return d.conclusionChanges.length === 0 && d.newGaps.length === 0 && d.issueChanges.length === 0
     && d.rowChanges.addedTargets.length === 0 && d.rowChanges.removedTargets.length === 0
     && d.rowChanges.before.total === d.rowChanges.after.total
-})
+}
 
 async function applyRefresh() {
   if (detail.value === null) return
@@ -435,6 +443,69 @@ async function applyRefresh() {
     ElMessage.error(errorReason(err, '应用刷新失败，请稍后重试'))
   } finally {
     applying.value = false
+  }
+}
+
+// ---------- 定稿（CR-12/15，工单 04：缺口与源变化仅定格提示、不拦截；每期仅一份有效修订） ----------
+
+const finalizeOpen = ref(false)
+const finalizeChecking = ref(false)
+const finalizeSubmitting = ref(false)
+/** 定稿确认对话框里展示的源变化提示（复用 CR-11 的只读差异预览〔GET 不写行〕——展示「将定格的源变化」） */
+const finalizeDiff = ref<CrRefreshDiff | null>(null)
+
+/** 基础字段完整性（定稿前置——名称/公司资料/声明正文；服务端是权威，这里先逐项报出避免白跑） */
+const finalizeMissing = computed(() => {
+  if (detail.value === null) return [] as string[]
+  const missing: string[] = []
+  if (!detail.value.report.name.trim()) missing.push('报告名称为空')
+  if (Object.keys(detail.value.companySnapshot).length === 0) missing.push('公司资料快照为空（正文编辑页签可补）')
+  if (!detail.value.body.declarationText || !detail.value.body.declarationText.trim()) missing.push('符合性声明正文为空（正文编辑页签可补）')
+  return missing
+})
+
+/** 定稿将定格的缺口清单（当前采用行的三空行——覆盖缺口不拦截，确认记录第 15 项） */
+const finalizeGaps = computed(() =>
+  (detail.value?.entries ?? []).filter((e) => e.source.gap).map((e) => e.entryKey))
+
+async function openFinalize() {
+  if (detail.value === null) return
+  if (finalizeMissing.value.length > 0) {
+    ElMessage.error(`定稿前基础字段须完整——${finalizeMissing.value.join('；')}`)
+    return
+  }
+  finalizeDiff.value = null
+  finalizeChecking.value = true
+  try {
+    finalizeDiff.value = await $fetch<CrRefreshDiff>(`/api/reports/cr/${detail.value.report.id}/refresh`)
+    finalizeOpen.value = true
+  } catch (err) {
+    ElMessage.error(errorReason(err, '定稿前源比对失败，请稍后重试'))
+  } finally {
+    finalizeChecking.value = false
+  }
+}
+
+async function submitFinalize() {
+  if (detail.value === null) return
+  finalizeSubmitting.value = true
+  try {
+    const res = await $fetch<{
+      revisionNo: number
+      finalizedAt: string
+      previousFinalRevisionNo: number | null
+      warnings: { gapEntryKeys: string[]; sourceChanged: boolean }
+    }>(`/api/reports/cr/${detail.value.report.id}/finalize`, {
+      method: 'POST',
+      body: { updatedRevision: detail.value.report.updatedRevision },
+    })
+    ElMessage.success(`第 ${res.revisionNo} 修订已定稿（缺口 ${res.warnings.gapEntryKeys.length} 条仅定格提示${res.warnings.sourceChanged ? '；定稿时源已变化' : ''}）${res.previousFinalRevisionNo !== null ? `；原第 ${res.previousFinalRevisionNo} 修订已转历史（只读保留）` : ''}`)
+    finalizeOpen.value = false
+    await reloadEditor()
+  } catch (err) {
+    ElMessage.error(errorReason(err, '定稿失败，请稍后重试'))
+  } finally {
+    finalizeSubmitting.value = false
   }
 }
 
@@ -581,6 +652,14 @@ const companyText = (company: Record<string, unknown>) =>
             <el-tag size="small" :type="statusTagType(row as CrReportListRow)">{{ (row as CrReportListRow).statusLabel }}</el-tag>
           </template>
         </el-table-column>
+        <el-table-column label="源比对" width="90">
+          <template #default="{ row }">
+            <!-- 已定稿行现算指纹比对（CR-14 提示条）：草稿与无法现算显示「—」 -->
+            <el-tag v-if="(row as CrReportListRow).sourceChanged === true" size="small" type="danger">源已变化</el-tag>
+            <span v-else-if="(row as CrReportListRow).sourceChanged === false" class="muted">一致</span>
+            <span v-else class="muted">—</span>
+          </template>
+        </el-table-column>
         <el-table-column label="截止日" width="110">
           <template #default="{ row }">{{ (row as CrReportListRow).assessmentCutoffOn }}</template>
         </el-table-column>
@@ -684,9 +763,26 @@ const companyText = (company: Record<string, unknown>) =>
         <div class="editor-toolbar">
           <el-alert v-if="!editable" type="info" :closable="false"
             title="本修订只读（已定稿／历史／已被新修订替代的草稿）——内容冻结，源数据变化请新建修订。" />
+          <!-- 源变化提示条（CR-14：已定稿形态打开时现算指纹比对——不一致提示需新修订，不改写内容） -->
+          <el-alert v-if="detail.report.sourceChange?.changed === true" type="warning" :closable="false"
+            :title="detail.report.sourceChange.note ?? '源数据已变化，需新修订或重新汇编'" />
+          <el-alert v-else-if="detail.report.status !== 'draft' && detail.report.sourceChange?.changed === null" type="info" :closable="false"
+            :title="detail.report.sourceChange.note ?? '无法现算源比对'" />
+          <!-- 定稿时定格的提示回显（缺口清单与源变化提示——「当时提示了什么」可追溯） -->
+          <el-alert v-if="detail.report.warnings" type="info" :closable="false" class="warnings-note"
+            :title="`定稿时定格的提示（${formatChinaTime(detail.report.warnings.finalizedAt)} 由 ${detail.report.warnings.finalizedBy.displayName} 定稿）`"
+            :description="detail.report.warnings.notes.length > 0 ? detail.report.warnings.notes.join('；') : '定稿时无缺口与源变化提示'" />
           <el-alert v-if="detail.templateHint" type="warning" :closable="false" :title="detail.templateHint" />
           <div class="toolbar-actions">
+            <el-tag v-if="detail.report.status === 'historical'" type="info" size="small">历史修订 R{{ detail.report.revisionNo }}</el-tag>
+            <el-tag v-else-if="detail.report.status === 'final'" type="success" size="small">有效修订 R{{ detail.report.revisionNo }}（已定稿）</el-tag>
             <el-button v-if="editable" type="warning" size="small" :loading="diffLoading" @click="openRefreshDiff">刷新取数</el-button>
+            <el-button v-if="editable && canFinalize" type="success" size="small" :loading="finalizeChecking" @click="openFinalize">定稿</el-button>
+            <span v-else-if="editable" class="muted">定稿需 report.finalize（质量审计管理人员）权限。</span>
+            <!-- 导出入口占位（工单 06 文档输出——本票只留入口与标识，文件生成后续工单接入） -->
+            <el-tooltip content="文档输出在后续工单（06）接入：Word（微软文字格式）/PDF（便携文档格式）生成、水印与导出留痕" placement="top">
+              <span><el-button size="small" disabled>导出报告（后续工单）</el-button></span>
+            </el-tooltip>
             <span class="muted">取数参数：目标版本 {{ detail.params.standardVersionCode }}、专业 {{ disciplineText(detail.params.disciplines) }}、截止日 {{ detail.params.cutoffOn }}、问题状态取数时间 {{ formatChinaTime(detail.report.issueStateCapturedAt) }}</span>
           </div>
         </div>
@@ -967,6 +1063,30 @@ const companyText = (company: Record<string, unknown>) =>
       </template>
     </el-dialog>
 
+    <!-- 定稿确认（CR-12/15：缺口与源变化将定格进警示快照、不拦截；每期仅一份有效修订） -->
+    <el-dialog v-model="finalizeOpen" title="定稿 CR（符合性报告）确认" width="720px" :close-on-click-modal="false">
+      <template v-if="detail">
+        <el-alert type="warning" :closable="false" class="diff-note"
+          title="定稿即冻结本修订全部快照（正文、模板、源评估、问题状态、输出参数）；覆盖缺口与源变化仅定格提示、不拦截。每注册期仅一份有效修订——本修订定稿后，原有效修订自动转历史（只读保留）。" />
+        <el-descriptions :column="2" border size="small" class="diff-desc">
+          <el-descriptions-item label="修订与状态">第 {{ detail.report.revisionNo }} 修订 · {{ detail.report.statusLabel }}</el-descriptions-item>
+          <el-descriptions-item label="覆盖缺口">{{ finalizeGaps.length }} 条（仅定格提示，不拦截）</el-descriptions-item>
+        </el-descriptions>
+        <p v-if="finalizeGaps.length" class="diff-line">将定格的缺口条款：{{ finalizeGaps.join('、') }}</p>
+        <template v-if="finalizeDiff">
+          <p v-if="diffIsEmptyOf(finalizeDiff)" class="muted">源数据与当前采用行一致——无源变化提示。</p>
+          <p v-else class="diff-line diff-warn">
+            将定格的源变化提示：结论变化 {{ finalizeDiff.conclusionChanges.length }} 条、新增缺口 {{ finalizeDiff.newGaps.length }} 条、关联问题变化 {{ finalizeDiff.issueChanges.length }} 条——不拦截，本修订按当前采用行定稿（变化内容经新修订体现）。
+          </p>
+        </template>
+        <p class="muted">定稿人：{{ auth.user?.displayName ?? auth.user?.account ?? '—' }}；定稿后内容冻结，源数据再有变化经新建修订体现。</p>
+      </template>
+      <template #footer>
+        <el-button @click="finalizeOpen = false">取消</el-button>
+        <el-button type="success" :loading="finalizeSubmitting" @click="submitFinalize">确认定稿</el-button>
+      </template>
+    </el-dialog>
+
     <!-- 候选下钻（CR-03/07） -->
     <el-dialog v-model="candidatesOpen" :title="candidateTrace ? `条款 ${candidateTrace.targetItemCode} 的候选评估与排除原因` : '候选评估'" width="860px">
       <el-skeleton v-if="candidatesLoading" :rows="4" animated />
@@ -1070,6 +1190,7 @@ const companyText = (company: Record<string, unknown>) =>
 .fleet-editor { display: flex; flex-direction: column; gap: 6px; width: 100%; }
 .fleet-row { display: flex; gap: 8px; align-items: center; }
 .diff-note { margin-bottom: 8px; }
+.warnings-note :deep(.el-alert__description) { max-height: 96px; overflow: auto; white-space: pre-wrap; }
 .diff-desc { margin-bottom: 8px; }
 .diff-line { margin: 4px 0; font-size: 13px; }
 .diff-warn { color: #b45200; }
