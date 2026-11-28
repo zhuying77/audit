@@ -335,7 +335,7 @@ describe('创建与编号：任务门槛、模板门槛、取号写 name、分�
 
 // ———————————————— 自动预填（AR-01/02） ————————————————
 
-describe('自动预填：任务与条目信息、已实施范围、检查统计（M2 直连）、关联问题', () => {
+describe('自动预填：任务与条目信息、已实施范围、检查统计（M2（里程碑 2，计划与执行）直连）、关联问题', () => {
   it('任务与条目信息齐：计划背景、被审计单位、审计类型、专业范围（任务→条目同源取数）', () => {
     const detail = getArReportDetail(db, ids.arA1)
     expect(detail.prefill.task).toMatchObject({ taskId: ids.tA, statusLabel: '进行中', leaderName: '史国向' })
@@ -354,7 +354,7 @@ describe('自动预填：任务与条目信息、已实施范围、检查统计�
     expect(detail.prefill.executions.map((e) => e.checklistCode)).toContain('ORG 1.1')
   })
 
-  it('检查统计与 M2 推导函数直连结果一致（completionRateByEntry 该条目行——不另写第二套口径）', () => {
+  it('检查统计与 M2（里程碑 2，计划与执行）推导函数直连结果一致（completionRateByEntry 该条目行——不另写第二套口径）', () => {
     const detail = getArReportDetail(db, ids.arA1)
     const direct = completionRateByEntry(db, {}, CREATE_NOW).find((r) => r.entryCode === detail.prefill.entry.entryCode)!
     expect(detail.prefill.stats).toEqual({ numerator: direct.numerator, denominator: direct.denominator, rateLabel: '100%' })

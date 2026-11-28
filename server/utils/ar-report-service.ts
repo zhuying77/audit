@@ -26,7 +26,7 @@
 //   修改重提（回 under_review、新一次审核事件）；审核人与起草人可为同一人（不设回避——D6）；
 // - 重新汇总（AR-03）：对草稿（draft/returned〔已退回〕的当前修订）重跑预填→变更提示（差异现算展示
 //   不入库）→确认后更新；body_json 正文编辑保留、采用行补充说明按 entry_key（条目键＝评估标识）保留；
-//   已办结报告只读、源变化经指纹比对提示新修订（复用工单 04 的指纹哈希函数 stableFingerprint——AR 条目
+//   已办结报告只读、源变化经指纹比对提示新修订（复用工单 04 的指纹哈希函数 stableFingerprint——AR（审计报告）条目
 //   形状不同、哈希实现同一份）；审批历史与正文保留（业务事件不删不改）。
 // 汇编、刷新、提交审核、审核退回、办结记业务事件（对象类型 audit_report——白名单见
 // report-object-types.ts）；正文保存不记（分工沿 CR〔符合性报告〕）。报错走共用映射口径：被拒绝 400
@@ -114,7 +114,7 @@ const revisionsOfTask = (db: Dbx, taskId: number) =>
     .where(and(eq(auditReport.taskId, taskId), eq(auditReport.reportType, 'task')))
     .orderBy(asc(auditReport.revisionNo)).all()
 
-/** 该任务当前修订号（全部修订里最大者——AR 的「当前」按最大修订号判定，草稿/退回件都在其上编辑） */
+/** 该任务当前修订号（全部修订里最大者——AR（审计报告）的「当前」按最大修订号判定，草稿/退回件都在其上编辑） */
 function currentRevisionOf(db: Dbx, taskId: number): number {
   const rows = revisionsOfTask(db, taskId)
   return rows.length ? Math.max(...rows.map((r) => r.revisionNo)) : 0
@@ -374,7 +374,7 @@ function prefillOf(db: Dbx, taskId: number, now: string): { prefill: ArPrefill, 
   return { prefill, task, entry }
 }
 
-// ---------- 源指纹（复用工单 04 的哈希实现 stableFingerprint——AR 条目形状，哈希同一份） ----------
+// ---------- 源指纹（复用工单 04 的哈希实现 stableFingerprint——AR（审计报告）条目形状，哈希同一份） ----------
 
 /** AR（审计报告）源指纹的条目形状：实例（状态与首次提交）、评估（结论/日期/分工）、问题（办理状态） */
 interface ArFingerprintFact {
@@ -683,7 +683,7 @@ export function createArDraft(db: Dbx, actor: ReportActor, input: CreateArDraftI
         applicableStandardVersionId: template.applicableStandardVersionId,
         applicableStandardVersionCode: template.applicableStandardVersionCode,
       }),
-      assessmentCutoffOn: todayInChina(new Date(now)), // 列非空：记创建日（AR 按当前状态快照、不按截止日过滤——取舍见工单 Comments）
+      assessmentCutoffOn: todayInChina(new Date(now)), // 列非空：记创建日（AR（审计报告）按当前状态快照、不按截止日过滤——取舍见工单 Comments）
       issueStateCapturedAt: now,
       selectionParametersJson: JSON.stringify({
         taskId, taskCode: prefill.task.taskCode, entryId: entry.id, entryCode: prefill.entry.entryCode,
@@ -1494,8 +1494,9 @@ export function reviewAr(db: Dbx, actor: ReportActor, reportId: number, input: A
     )).run()
 
     if (decision === 'return') {
-      d.update(auditReport).set({ status: 'returned' })
+      const returnedRun = d.update(auditReport).set({ status: 'returned' })
         .where(and(eq(auditReport.id, row.id), eq(auditReport.status, 'under_review'))).run()
+      if (returnedRun.changes === 0) reject('报告状态刚被他人改动，请刷新后重试')
       recordArEvent(d, {
         reportId: row.id, revisionNo: row.revisionNo, action: 'returned', actor, now,
         state: 'pending',
@@ -1523,11 +1524,12 @@ export function reviewAr(db: Dbx, actor: ReportActor, reportId: number, input: A
       signedRevisionNo: row.revisionNo,
       signedBodyHash: stableFingerprint([{ bodyJson: row.bodyJson, revisionNo: row.revisionNo }]),
     }
-    d.update(auditReport).set({
+    const finalizedRun = d.update(auditReport).set({
       status: 'final',
       finalizedBy: actor.id,
       finalizedAt: now,
     }).where(and(eq(auditReport.id, row.id), eq(auditReport.status, 'under_review'))).run()
+    if (finalizedRun.changes === 0) reject('报告状态刚被他人改动，请刷新后重试')
     recordArEvent(d, {
       reportId: row.id, revisionNo: row.revisionNo, action: 'finalized', actor, now,
       snapshot: { decision: 'pass', ...signedSnapshot, previousFinalRevisionNo: previousFinal?.revisionNo ?? null },

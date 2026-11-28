@@ -467,7 +467,7 @@ const eventTagType = (action: string) =>
             <el-tag v-if="detail.report.status === 'final'" type="success" size="small">有效修订 R{{ detail.report.revisionNo }}（已办结）</el-tag>
             <el-tag v-else-if="detail.report.status === 'historical'" type="info" size="small">历史修订 R{{ detail.report.revisionNo }}</el-tag>
             <el-button v-if="editable" type="warning" size="small" :loading="diffLoading" @click="openRefreshDiff">重新汇总</el-button>
-            <el-button v-if="editable && (canWrite || detail.report.status === 'returned')" type="primary" size="small" :loading="submitting" @click="submitReview">提交审核</el-button>
+            <el-button v-if="editable" type="primary" size="small" :loading="submitting" @click="submitReview">提交审核</el-button>
             <el-button v-if="detail.report.status === 'under_review' && canReview" type="success" size="small" @click="openReview">审核办理</el-button>
             <span v-if="detail.report.status === 'under_review' && !canReview" class="muted">审核与办结需 report.review 权限。</span>
             <el-tooltip content="文档输出在后续工单（06）接入：Word（微软文字格式）/PDF（便携文档格式）生成、水印与导出留痕" placement="top">
@@ -696,22 +696,22 @@ const eventTagType = (action: string) =>
 .ar-page { display: flex; flex-direction: column; gap: 10px; height: 100%; }
 .head-note { flex: none; }
 .pane-title-row { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
-.pane-title { font-size: 14px; font-weight: 600; color: var(--audit-text); }
+.pane-title { font-size: 14px; font-weight: 600; color: #303133; }
 .table-pane {
   flex: none; min-height: 180px; max-height: 300px; overflow: hidden;
-  border: 1px solid var(--audit-border); border-radius: 4px; background: #fff;
+  border: 1px solid var(--audit-line); border-radius: 4px; background: #fff;
 }
 .reports-pane { flex: 1 1 auto; min-height: 220px; max-height: none; }
 .pad { padding: 12px; }
-.muted { color: var(--audit-muted); font-size: 12px; }
+.muted { color: #909399; font-size: 12px; }
 .form-hint { margin: 4px 0 0; }
 .range-sep { margin: 0 6px; }
 .editor-toolbar { display: flex; flex-direction: column; gap: 8px; margin-bottom: 6px; }
 .toolbar-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .editor-tabs { flex: 1; }
 .preview-section { margin-bottom: 18px; }
-.section-title { margin: 0 0 8px; font-size: 13px; color: var(--audit-text); border-left: 3px solid var(--audit-primary, #087faa); padding-left: 8px; }
-.unimplemented { border: 1px dashed var(--audit-border); border-radius: 4px; padding: 10px; background: var(--audit-bg-soft, #f7fafc); }
+.section-title { margin: 0 0 8px; font-size: 13px; color: #303133; border-left: 3px solid #006da6; padding-left: 8px; }
+.unimplemented { border: 1px dashed var(--audit-line); border-radius: 4px; padding: 10px; background: #f7fafc; }
 .body-note { margin-bottom: 12px; }
 .body-actions { display: flex; align-items: center; gap: 10px; padding-left: 110px; }
 .event-comment { margin: 4px 0 0; font-size: 12px; }
