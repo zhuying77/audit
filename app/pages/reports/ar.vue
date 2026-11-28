@@ -27,6 +27,28 @@ const auth = useAuthStore()
 const canWrite = computed(() => auth.can('report.write'))
 /** AR（审计报告）审核与办结权（report.review——流程节点权限，归质量审计管理人员，D1） */
 const canReview = computed(() => auth.can('report.review'))
+/** 报告文件导出权（report.export——质量审计管理人员与管理层/查询人员持有，D3） */
+const canExport = computed(() => auth.can('report.export'))
+
+// ---------- 文档导出（工单 06：Word〔微软文字格式〕/PDF〔便携文档格式〕生成→受控下载） ----------
+
+const exporting = ref<'word' | 'pdf' | null>(null)
+async function exportReport(format: 'word' | 'pdf') {
+  if (!detail.value) return
+  exporting.value = format
+  try {
+    const res = await $fetch<{ fileId: number; fileName: string }>(`/api/reports/ar/${detail.value.report.id}/export`, {
+      method: 'POST',
+      body: { format },
+    })
+    ElMessage.success(`已生成「${res.fileName}」，开始下载`)
+    window.open(`/api/reports/files/${res.fileId}`, '_blank') // 受控下载（对象归属校验＋下载留痕）
+  } catch (err) {
+    ElMessage.error(errorReason(err, '导出失败，请稍后重试'))
+  } finally {
+    exporting.value = null
+  }
+}
 
 // ---------- 台账与可起草任务 ----------
 
@@ -470,9 +492,12 @@ const eventTagType = (action: string) =>
             <el-button v-if="editable" type="primary" size="small" :loading="submitting" @click="submitReview">提交审核</el-button>
             <el-button v-if="detail.report.status === 'under_review' && canReview" type="success" size="small" @click="openReview">审核办理</el-button>
             <span v-if="detail.report.status === 'under_review' && !canReview" class="muted">审核与办结需 report.review 权限。</span>
-            <el-tooltip content="文档输出在后续工单（06）接入：Word（微软文字格式）/PDF（便携文档格式）生成、水印与导出留痕" placement="top">
-              <span><el-button size="small" disabled>导出报告（后续工单）</el-button></span>
-            </el-tooltip>
+            <!-- 文档导出（工单 06）：Word（微软文字格式）/PDF（便携文档格式）生成→受控下载；审核中/已退回的修订服务端拒（待办结或修改重提） -->
+            <template v-if="canExport">
+              <el-button size="small" :loading="exporting === 'word'" @click="exportReport('word')">导出 Word（微软文字格式）</el-button>
+              <el-button size="small" :loading="exporting === 'pdf'" @click="exportReport('pdf')">导出 PDF（便携文档格式）</el-button>
+            </template>
+            <span v-else class="muted">导出需 report.export 权限。</span>
             <span class="muted">问题状态取数时间 {{ formatChinaTime(detail.report.issueStateCapturedAt) }}</span>
           </div>
         </div>

@@ -22,12 +22,16 @@
     "@pinia/nuxt": "^1.0.3",
     "@vue/devtools-api": "^8.2.1",
     "better-sqlite3": "^13.2.0",
+    "docx": "^9.16.1",
     "drizzle-orm": "^0.44.2",
     "element-plus": "^2.10.4",
+    "exceljs": "^4.4.0",
     "fast-xml-parser": "^5.12.1",
     "jszip": "^3.10.2",
     "nuxt": "^4.0.0",
+    "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^6.5.438",
+    "pdfmake": "^0.3.15",
     "pinia": "^4.1.0"
   },
   "devDependencies": {

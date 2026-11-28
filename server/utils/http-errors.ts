@@ -57,6 +57,29 @@ export function missingTableReason(error: unknown): string | null {
   return table ? `数据库里没有数据表「${table}」：这个库可能还没有执行迁移，或者连接的不是预期的库` : null
 }
 
+/**
+ * domainResult 的异步版（M4（里程碑 4，报告）工单 06 加）：映射口径与同步版逐字一致，只是把回调的
+ * await 纳入 try——同步版的 catch 只拦回调同步抛出的异常，异步回调的拒绝会逃逸成 500（工单 06 的
+ * 导出接口在真实冒烟里实测踩中）。既有同步调用方不受影响。
+ */
+export async function domainResultAsync<T>(run: () => Promise<T>, errors: {
+  rejected?: new (message: string) => Error
+  missing: new (message: string) => Error
+  missingMessage: string
+  forbidden?: new (message: string) => Error
+}): Promise<T> {
+  try {
+    const result = await run()
+    if (result === null) throw notFound(errors.missingMessage)
+    return result
+  } catch (e) {
+    if (errors.rejected && e instanceof errors.rejected) throw badRequest(e.message)
+    if (errors.forbidden && e instanceof errors.forbidden) throw forbidden(e.message)
+    if (e instanceof errors.missing) throw notFound(e.message)
+    throw e
+  }
+}
+
 /** 执行一段读库操作：库里没有表时，把错误换成带可读原因的 500（仍按服务端故障返回），其余错误原样抛出。
  *  库还没有执行迁移（或连错了库）时，读基础身份各表的接口报的就是它；登录页据此如实说明为什么列不出账号 */
 export function withMissingTableReason<T>(run: () => T): T {

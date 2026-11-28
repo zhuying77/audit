@@ -28,6 +28,28 @@ const canManage = computed(() => auth.can('report.template.manage'))
 const canWrite = computed(() => auth.can('report.write'))
 /** CR（符合性报告）定稿权（report.finalize——归质量审计管理人员，D2） */
 const canFinalize = computed(() => auth.can('report.finalize'))
+/** 报告文件导出权（report.export——质量审计管理人员与管理层/查询人员持有，D3） */
+const canExport = computed(() => auth.can('report.export'))
+
+// ---------- 文档导出（工单 06：Word〔微软文字格式〕/PDF〔便携文档格式〕生成→受控下载） ----------
+
+const exporting = ref<'word' | 'pdf' | null>(null)
+async function exportReport(format: 'word' | 'pdf') {
+  if (!detail.value) return
+  exporting.value = format
+  try {
+    const res = await $fetch<{ fileId: number; fileName: string }>(`/api/reports/cr/${detail.value.report.id}/export`, {
+      method: 'POST',
+      body: { format },
+    })
+    ElMessage.success(`已生成「${res.fileName}」，开始下载`)
+    window.open(`/api/reports/files/${res.fileId}`, '_blank') // 受控下载（对象归属校验＋下载留痕）
+  } catch (err) {
+    ElMessage.error(errorReason(err, '导出失败，请稍后重试'))
+  } finally {
+    exporting.value = null
+  }
+}
 
 // ---------- 专业字典（显示名：分册码表中文名——页面不导入服务端代码，抄显示副本） ----------
 
@@ -779,10 +801,12 @@ const companyText = (company: Record<string, unknown>) =>
             <el-button v-if="editable" type="warning" size="small" :loading="diffLoading" @click="openRefreshDiff">刷新取数</el-button>
             <el-button v-if="editable && canFinalize" type="success" size="small" :loading="finalizeChecking" @click="openFinalize">定稿</el-button>
             <span v-else-if="editable" class="muted">定稿需 report.finalize（质量审计管理人员）权限。</span>
-            <!-- 导出入口占位（工单 06 文档输出——本票只留入口与标识，文件生成后续工单接入） -->
-            <el-tooltip content="文档输出在后续工单（06）接入：Word（微软文字格式）/PDF（便携文档格式）生成、水印与导出留痕" placement="top">
-              <span><el-button size="small" disabled>导出报告（后续工单）</el-button></span>
-            </el-tooltip>
+            <!-- 文档导出（工单 06）：Word（微软文字格式）/PDF（便携文档格式）生成→受控下载；权限 report.export（服务端闸权威） -->
+            <template v-if="canExport">
+              <el-button size="small" :loading="exporting === 'word'" @click="exportReport('word')">导出 Word（微软文字格式）</el-button>
+              <el-button size="small" :loading="exporting === 'pdf'" @click="exportReport('pdf')">导出 PDF（便携文档格式）</el-button>
+            </template>
+            <span v-else class="muted">导出需 report.export 权限。</span>
             <span class="muted">取数参数：目标版本 {{ detail.params.standardVersionCode }}、专业 {{ disciplineText(detail.params.disciplines) }}、截止日 {{ detail.params.cutoffOn }}、问题状态取数时间 {{ formatChinaTime(detail.report.issueStateCapturedAt) }}</span>
           </div>
         </div>
