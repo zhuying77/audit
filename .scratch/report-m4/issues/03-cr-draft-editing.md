@@ -9,7 +9,7 @@
 Spec: `.scratch/report-m4/spec.md`（「CR（符合性报告）生成与编辑（工单 03）」节、义务③④、待用户裁定 D4/D5、「字段撑不住」清单第 3 条；每张票的共同约定在 Further Notes）
 
 Category: enhancement
-Status: ready-for-agent
+Status: done
 
 - [ ] 创建草稿（CR-01）：注册期限 active（有效）、模板限 conformance（符合性报告）且 published（已发布）、语言 zh/en（中文/英文，默认 en〔英文〕——D4）、截止日默认今天可改；**汇编向导对模板适用版本与注册期目标版本不一致给出提示、不拦截**（REPORT-01「记录来源和适用版本」的提示落点——判定函数在工单 01 的模板服务）；`selection_parameters_json` 快照当时参数；同注册期已有 final（有效）时新建＝修订号递增的新草稿、原草稿保留为已废弃历史不覆盖（`uq_report_period_revision` 与 `ck_report_conformance_no_review` 库层兜底）（证据：服务层测试——重复创建递增、CR〔符合性报告〕提交审批态被库约束拒绝、模板版本不一致时提示出现）
 - [ ] 采用行写入：`entry_key`＝目标条款编号、`target_item_id`、`assessment_id`＋`submission_id` 成对或三空（缺口条款——`ck_report_assessment_pair`）、`mapping_id`、`source_snapshot_json`（条款正文、结论、实际日期、审计员、参考文件、成熟度）、`related_issues_snapshot_json`、`supplemental_note`（证据：服务层测试——缺口条款三空行落库、被采用行四键齐）
@@ -99,3 +99,10 @@ Status: ready-for-agent
 
 - **接口路由直改**：实施者把八个接口建在了 `server/api/reports/cr/reports/` 下（实际路径 `/api/reports/cr/reports`，多嵌一层「reports」——与 registration-periods/templates 的平铺惯例不一致，页面虽自洽调用但路径冗余）。窗口已上移一层至 `server/api/reports/cr/`（index/[id]/[id]/*，相对导入深度同步）并改页面九处调用为 `/api/reports/cr…`——属机械路由归位，非行为变更。
 - 窗口独立验证：typecheck（类型检查）退出码 0（警告 0）、**39 个文件 856 项全过**（基线 839，＋17）、真实库一族 md5（信息摘要）前后一致（`a7c21e01…`）；隔离库独立端口 3921 探针十项全过——汇编提示（模板 Ed19P〔探针新版〕对注册期 Ed18P〔探针已发布版本〕不一致、不拦截）、建草稿（修订 1＋提示回执）、详情（草稿态、空目标集、覆盖「—（无适用条款）」）、预览八章节齐（cover/declaration/roster/overview/references/assessments/issues/coverage）、正文保存出修订 2、旧修订保存 400 可读（「你看到的是第 1 版，当前已是第 2 版」）、刷新差异预览与确认应用（修订 3）、审计员 403（可读权限名）、未登录 401、页面 200。探针服务按 PID（进程标识符）25564 终止、探针库已清。
+
+### 关票记录（2026-11-28）
+
+- **R10（第 10 轮）复轮两轴通过**（规范轴「到位＋无发现」、规格轴「到位＋无发现——CR-07 跳转判满足、不构成绕权」），链条 R09（第 9 轮）有条件通过＋处置（8a5a8a3）→ R10 通过——按 v0.4（第 4 版）分级计数达成低风险票关票口径；票面置 done。
+- 评审全程：R09 首审（规范轴零硬违规＋三判断题、规格轴一缺失〔候选跳转〕＋四存疑〔派生标识与名册口径两条经核成立〕）→ 处置三件（跳转列＋台账页深链初始化、修订递增证据补据、裸 JSON 文案括注）→ R10 复轮通过。
+- 留档不阻塞：判断题2（sum case when——评审自判符合 ORM〔对象关系映射〕口径）、判断题3（finalizedBy 二次回查冗余——工单 04 定稿落地时自然收口）、issues 深链初始化双取数（幂等读）。
+- 取舍八条（实施者）＋处置三条（窗口）登账待汇总；测试基线 39 个文件 857 项（839→857，＋18）。
