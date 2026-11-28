@@ -912,7 +912,7 @@ const companyText = (company: Record<string, unknown>) =>
               </el-form-item>
               <el-form-item label="输出参数">
                 <el-checkbox v-model="bodyForm.applyCurrentOutput">保存时套用当前 report_output（报告输出参数）配置（草稿可显式套用；已定稿报告不受全局配置变化影响）</el-checkbox>
-                <p class="muted form-hint">当前快照：{{ JSON.stringify(detail.outputParameters) }}</p>
+                <p class="muted form-hint">当前快照（JSON（JavaScript 对象表示法））：{{ JSON.stringify(detail.outputParameters) }}</p>
               </el-form-item>
               <el-form-item>
                 <el-button type="primary" :loading="bodySaving" @click="saveBody">保存正文（带修订版本乐观校验）</el-button>
@@ -1010,6 +1010,13 @@ const companyText = (company: Record<string, unknown>) =>
               <span v-else>通过五门槛{{ row.mappingId !== null ? `（经映射 ${row.mappingId} 沿用）` : '' }}</span>
             </template>
           </el-table-column>
+          <!-- 跳转（CR-07／票面验收：可跳转有权限的实施或整改记录——R09〔第 9 轮〕缺失①补落） -->
+          <el-table-column label="跳转" width="150">
+            <template #default="{ row }">
+              <NuxtLink :to="`/execution/assessment?id=${row.executionId}`" target="_blank" class="link">实施记录</NuxtLink>
+              <NuxtLink :to="`/issues?clauseNo=${encodeURIComponent(candidateTrace.targetItemCode)}`" target="_blank" class="link issue-jump">按条款查问题</NuxtLink>
+            </template>
+          </el-table-column>
         </el-table>
         <template v-if="candidateTrace.relatedIssues.length">
           <h5 class="diff-title">关联未关闭问题（最新评估为符合时仍展示）</h5>
@@ -1022,6 +1029,11 @@ const companyText = (company: Record<string, unknown>) =>
             <el-table-column label="办理状态" width="110" prop="status" />
             <el-table-column label="完成期限" width="110">
               <template #default="{ row }">{{ row.dueOn ?? '—' }}</template>
+            </el-table-column>
+            <el-table-column label="跳转" width="90">
+              <template #default>
+                <NuxtLink :to="`/issues?clauseNo=${encodeURIComponent(candidateTrace.targetItemCode)}`" target="_blank" class="link">台账</NuxtLink>
+              </template>
             </el-table-column>
           </el-table>
         </template>
@@ -1063,4 +1075,6 @@ const companyText = (company: Record<string, unknown>) =>
 .diff-warn { color: #b45200; }
 .diff-title { margin: 10px 0 6px; font-size: 13px; font-weight: 600; color: #303133; }
 .exclusion-group { margin-bottom: 4px; }
+.link { color: var(--el-color-primary); text-decoration: none; }
+.issue-jump { margin-left: 8px; }
 </style>

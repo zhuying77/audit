@@ -369,7 +369,16 @@ function resetFilter() {
 }
 
 watch(() => ({ ...filterForm }), () => { void loadIssues() })
-onMounted(() => { void loadIssues() })
+// 深链初始化（M4（里程碑 4，报告）工单 03 R09（第 9 轮）缺失①补落——CR-07 的「跳转整改记录」落点）：
+// 支持 ?clauseNo=（条款编号——来源快照检索）与 ?taskId=（任务标识）两个查询参数，进入页面即带上筛选取数
+const route = useRoute()
+onMounted(() => {
+  const qClause = typeof route.query.clauseNo === 'string' ? route.query.clauseNo.trim() : ''
+  if (qClause) filterForm.clauseNo = qClause
+  const qTask = typeof route.query.taskId === 'string' && /^\d+$/.test(route.query.taskId) ? Number(route.query.taskId) : null
+  if (qTask !== null) filterForm.taskId = qTask
+  void loadIssues()
+})
 
 // ---------- 筛选候选（单位与任务） ----------
 

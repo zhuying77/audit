@@ -657,3 +657,22 @@ describe('刷新取数（CR-11）：变更清单正确、正文与补充说明�
     expect(diff.disciplines).toHaveLength(7)
   })
 })
+
+describe('已有 final（有效定稿）时的新修订（R09（第 9 轮）存疑①补据——放文件末尾：不搅动前面对第 2 修订草稿的用例）', () => {
+  it('直插定稿行后再建草稿＝修订号在最大修订之上递增（定稿属工单 04，此处构造场景）', () => {
+    // ck_report_final_complete 要求 final 行定稿人/时间齐写（直插构造「同注册期已有有效定稿」）
+    db.insert(auditReport).values({
+      reportType: 'conformance', registrationPeriodId: ids.periodId, taskId: null,
+      revisionNo: 3, name: 'Conformance Report 2027（直插定稿 R3）', language: 'en',
+      templateId: ids.templateOk, templateSnapshotJson: '{}',
+      assessmentCutoffOn: '2027-06-30', issueStateCapturedAt: CREATE_NOW, selectionParametersJson: '{}',
+      status: 'final', createdBy: ACTOR.id, createdAt: CREATE_NOW,
+      finalizedBy: ACTOR.id, finalizedAt: CREATE_NOW,
+    }).run()
+    const fourth = createCrDraft(db, ACTOR, {
+      periodId: ids.periodId, templateId: ids.templateOk,
+      assessmentCutoffOn: '2027-06-30', name: 'Conformance Report 2027（定稿后新修订）',
+    }, CREATE_NOW)
+    expect(fourth.revisionNo).toBe(4)
+  })
+})
