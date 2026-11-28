@@ -2,8 +2,8 @@
 // 「返回工作台/通知中心」条（M4（里程碑 4，报告）工单 07，PORTAL-04）：待办的直达入口带
 // returnUrl（返回工作台参数）跳进业务页时，业务页顶部识别并显示本条——回 Portal（门户）入口由参数
 // 指定（工作台或通知中心），没有参数时不渲染（业务页既有版面零变化）。注：通知直达入口当前未拼
-// returnUrl（R19（第 19 轮）存疑④如实口径——PORTAL-04 仅要求待办带返回；要通知也带回程，在
-// portal-bell.vue 的 openItem 与 notifications.vue 的 openSource 补 query 即可）。回程不缓存当前业务页状态，
+// returnUrl（返回工作台参数——R20（第 20 轮）规范轴补注；PORTAL-04（门户需求第 4 条）仅要求待办带返回；
+// 要通知也带回程，在 portal-bell.vue 的 openItem 与 notifications.vue 的 openSource 补 query 即可）。回程不缓存当前业务页状态，
 // 回到门户后各区块按最新数据重载（待办办结后自然消失——PORTAL-05）。
 const route = useRoute()
 
