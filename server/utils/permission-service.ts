@@ -4,6 +4,8 @@
 // evidence.download），矩阵见 .scratch/plan-m2/spec.md「权限与菜单」。
 // M3（里程碑 3，整改闭环）工单 01 起扩为十八个：新增整改侧六个（confirmation.write、confirmation.sign、
 // rectify.execute、rectify.approve、rectify.verify、ledger.manage），矩阵见 .scratch/rect-m3/spec.md「权限与菜单」。
+// M4（里程碑 4，报告）工单 01 起扩为二十三个：新增报告侧五个（report.template.manage、report.write、
+// report.review、report.finalize、report.export），矩阵见 .scratch/report-m4/spec.md「权限与菜单」。
 // 判定口径（规格同节）：只认「在用的绑定＋当天在有效期内＋角色在用」——绑定已撤销、不在有效期内（生效日与截止日
 // 当天都算在内）、角色已停用，都不计入；绑定上的数据范围与专业授权不参与判断（规格待用户裁定 D7，2026-11-25 裁定同意）。
 // 库里还没有任何在用的角色绑定（开发库尚未重跑种子）时，受控操作一律 403 并在原因里提示重跑种子
@@ -23,8 +25,9 @@ import { todayInChina } from '#shared/utils/china-date'
 
 type Db = BetterSQLite3Database<typeof import('../db/schema')>
 
-/** 十八个权限码与中文名（M1（里程碑 1）「按人授权」八个＋M2（里程碑 2，计划与执行）工单 01 四个＋
- *  M3（里程碑 3，整改闭环）工单 01 六个；种子的角色权限集合与 403 原因文案都用这一份） */
+/** 二十三个权限码与中文名（M1（里程碑 1）「按人授权」八个＋M2（里程碑 2，计划与执行）工单 01 四个＋
+ *  M3（里程碑 3，整改闭环）工单 01 六个＋M4（里程碑 4，报告）工单 01 五个；种子的角色权限集合与
+ *  403 原因文案都用这一份） */
 export const PERMISSIONS = {
   'standard.import.write': '标准导入的上传、校核、发布与交叉校验',
   'standard.archive.download': '下载标准导入批次原件',
@@ -44,6 +47,11 @@ export const PERMISSIONS = {
   'rectify.approve': '根因整体审批与延期审批',
   'rectify.verify': '验证办理（默认带出原发现审计员）',
   'ledger.manage': '台账管理动作：受控撤销、观察项处置、催办、SMS（安全管理体系）推送',
+  'report.template.manage': '注册期维护、报告模板管理与输出参数配置',
+  'report.write': 'CR（符合性报告）汇编与草稿编辑、AR（审计报告）起草与提交（AR 另开放任务组长——任务角色）',
+  'report.review': 'AR（审计报告）审核与办结',
+  'report.finalize': 'CR（符合性报告）定稿',
+  'report.export': '报告文件（Word（微软文字处理格式）/PDF（便携文档格式））与看板明细导出',
 } as const
 
 /** 权限码：PERMISSIONS 的键。种子里的角色权限集合以此为准，写错编码类型检查会拦 */

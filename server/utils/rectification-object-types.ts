@@ -1,6 +1,8 @@
 // 对象类型登记（M3（里程碑 3，整改闭环）工单 01，规格必列义务⑩与「数据约定（跨工单）」节）：
 // 本切片在五处既有对象类型清单里扩取值，这一份是整改侧的登记处——工单 02—08 的服务从这里取类型与取值，
 // 不各自发明编码；登记的清单内容由 test/issue-ledger-service.test.ts 核对（登记处测试）。
+// M4（里程碑 4，报告）工单 01 起：业务事件白名单（十七→二十）与 notification 对象类型（＋audit_report）
+// 在本文件就地扩展（整册登记保持一处定义——M4 侧新增清单见 report-object-types.ts）。
 // 五处登记的落位：
 // - 操作日志对象类型：operation-log-service.ts 的 OperationObjectType（本票加 problem_confirmation、
 //   corrective_action、problem_verification 三个，登记后连同 M2（里程碑 2，计划与执行）的 offline_transfer、
@@ -17,8 +19,9 @@
 // 这些清单做登记与类型收拢（写错编码类型检查会拦），不做运行时拦截——各表的对象类型列没有库级白名单约束，
 // 实际写入方是工单 02—08 的服务层；本票（工单 01）只登记不使用。
 
-/** 业务事件对象类型白名单（十七个）：M1（里程碑 1，检查单）的 checklist、checklist_version、checklist_template
- *  三个＋M2（里程碑 2，计划与执行）的八个＋M3（里程碑 3，整改闭环）的六个（RECTIFICATION_EVENT_OBJECT_TYPES）。
+/** 业务事件对象类型白名单（二十个）：M1（里程碑 1，检查单）的 checklist、checklist_version、checklist_template
+ *  三个＋M2（里程碑 2，计划与执行）的八个＋M3（里程碑 3，整改闭环）的六个（RECTIFICATION_EVENT_OBJECT_TYPES）
+ *  ＋M4（里程碑 4，报告）的三个（REPORT_EVENT_OBJECT_TYPES——registration_period、report_template、audit_report）。
  *  各服务实际写入时用自己的联合类型（如 recordExecutionEvent 的三种），这一份是整册登记——
  *  SMS（安全管理体系）推送事件挂在 issue 上、快照带集成行标识，不新增集成对象类型 */
 export const BUSINESS_EVENT_OBJECT_TYPES = [
@@ -30,6 +33,8 @@ export const BUSINESS_EVENT_OBJECT_TYPES = [
   // M3（里程碑 3，整改闭环）
   'problem_confirmation', 'root_cause', 'corrective_action', 'problem_verification',
   'verification_record', 'extension_request',
+  // M4（里程碑 4，报告）
+  'registration_period', 'report_template', 'audit_report',
 ] as const
 
 /** 业务事件对象类型（十七个白名单的联合类型） */
@@ -57,8 +62,9 @@ export const FILE_LINK_RECTIFICATION_USAGES = {
 export type FileLinkRectificationObjectType = keyof typeof FILE_LINK_RECTIFICATION_USAGES
 
 /** notification 已登记的对象类型：M2（里程碑 2，计划与执行）的任务催办（audit_task）＋本切片的问题（issue，
- *  工单 07 的整改预警与催办通知行） */
-export const NOTIFICATION_OBJECT_TYPES = ['audit_task', 'issue'] as const
+ *  工单 07 的整改预警与催办通知行）＋M4（里程碑 4，报告）的审计报告（audit_report——工单 05 的 AR
+ *  （审计报告）提审通知行） */
+export const NOTIFICATION_OBJECT_TYPES = ['audit_task', 'issue', 'audit_report'] as const
 
 /** notification 已登记对象类型（联合类型） */
 export type NotificationObjectType = typeof NOTIFICATION_OBJECT_TYPES[number]

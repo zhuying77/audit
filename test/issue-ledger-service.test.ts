@@ -561,10 +561,10 @@ describe('工单 01：编号服务扩展（CF（现场问题确认单）/VR（�
 
 // ———————————————— 对象类型登记处（义务⑩：登记处测试） ————————————————
 
-describe('工单 01：对象类型登记处（业务事件白名单十七、file_link 三类、notification 加 issue、集成取值）', () => {
-  it('业务事件对象类型白名单十七个：M1（里程碑 1，检查单）三个＋M2（里程碑 2，计划与执行）八个＋本切片六个', () => {
-    expect(BUSINESS_EVENT_OBJECT_TYPES).toHaveLength(17)
-    expect(new Set(BUSINESS_EVENT_OBJECT_TYPES).size).toBe(17) // 无重复
+describe('工单 01：对象类型登记处（业务事件白名单二十、file_link 三类、notification 加 issue 与 audit_report、集成取值）', () => {
+  it('业务事件对象类型白名单二十个：M1（里程碑 1，检查单）三个＋M2（里程碑 2，计划与执行）八个＋M3（里程碑 3，整改闭环）六个＋M4（里程碑 4，报告）工单 01 三个', () => {
+    expect(BUSINESS_EVENT_OBJECT_TYPES).toHaveLength(20)
+    expect(new Set(BUSINESS_EVENT_OBJECT_TYPES).size).toBe(20) // 无重复
     expect(RECTIFICATION_EVENT_OBJECT_TYPES).toEqual([
       'problem_confirmation', 'root_cause', 'corrective_action', 'problem_verification',
       'verification_record', 'extension_request',
@@ -584,7 +584,7 @@ describe('工单 01：对象类型登记处（业务事件白名单十七、file
       corrective_action: 'evidence',
       problem_verification: 'evidence',
     })
-    expect(NOTIFICATION_OBJECT_TYPES).toEqual(['audit_task', 'issue'])
+    expect(NOTIFICATION_OBJECT_TYPES).toEqual(['audit_task', 'issue', 'audit_report'])
     expect(INTEGRATION_SYSTEM_CODES).toEqual({ SMS: '安全管理体系' })
     expect(INTEGRATION_ISSUE_OBJECT_TYPE).toBe('issue')
   })

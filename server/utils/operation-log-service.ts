@@ -16,7 +16,10 @@ type Db = BetterSQLite3Database<typeof import('../db/schema')>
 /** 动作清单与中文名，在这里定义一处（规格「操作日志」一节）。查询接口的动作筛选只认清单内的值；
  *  页面动作下拉的中文名是照这份清单独立抄录的显示副本（页面不导入服务端代码）。
  *  M2（里程碑 2，计划与执行）：工单 06 接入 evidence.download，工单 08 接入 offline.export 与
- *  offline.return（规格登记 M2（里程碑 2，计划与执行）侧三个动作，登记后共十个） */
+ *  offline.return（规格登记 M2（里程碑 2，计划与执行）侧三个动作，登记后共十个）。
+ *  M4（里程碑 4，报告）工单 01 登记三个：report.export（报告文件导出，工单 06 接入）、
+ *  analysis.export（看板明细导出，工单 08 接入）、config.update（输出参数配置修改——仓库首个配置
+ *  写入口的留痕，D8；本票接入）——登记后共十三个 */
 export const OPERATION_ACTIONS = {
   'login.success': '登录成功',
   'login.failure': '登录失败',
@@ -28,6 +31,9 @@ export const OPERATION_ACTIONS = {
   'evidence.download': '证据附件下载（含预览）', // 工单 06 接入
   'offline.export': '离线导出', // 工单 08 接入
   'offline.return': '离线回传', // 工单 08 接入
+  'report.export': '报告文件导出（Word（微软文字处理格式）/PDF（便携文档格式））', // M4（里程碑 4，报告）工单 01 登记，工单 06 接入
+  'analysis.export': '看板明细导出（Excel（表格软件格式））', // M4（里程碑 4，报告）工单 01 登记，工单 08 接入
+  'config.update': '配置修改', // M4（里程碑 4，报告）工单 01 接入：输出参数配置写新修订时留痕（对象配置编码记在详情，D8）
 } as const
 
 /** 动作码：OPERATION_ACTIONS 的键 */
@@ -36,10 +42,12 @@ export type OperationAction = keyof typeof OPERATION_ACTIONS
 /** 操作日志的对象类型白名单（M1（里程碑 1，检查单）两个＋工单 06 加 assessment（证据附件下载与被拒日志）
  *  ＋工单 08 加 offline_transfer（离线导出与回传的成功日志）＋M3（里程碑 3，整改闭环）工单 01 加
  *  problem_confirmation（确认单附件）、corrective_action（措施证据）、problem_verification（验证材料）
- *  三类——下载与预览沿用 evidence.download 动作；登记后连同 M2（里程碑 2，计划与执行）的 offline_transfer、
- *  assessment 共五类业务对象） */
+ *  三类——下载与预览沿用 evidence.download 动作；M4（里程碑 4，报告）工单 01 加 registration_period、
+ *  report_template、audit_report 三类——报告模板的 JSON（JavaScript 对象表示法）导出沿用 template.export
+ *  动作（对象类型 report_template）、报告文件导出用 report.export（工单 06 接入，对象类型 audit_report）） */
 export type OperationObjectType = 'import_batch' | 'checklist_template' | 'assessment' | 'offline_transfer'
   | 'problem_confirmation' | 'corrective_action' | 'problem_verification'
+  | 'registration_period' | 'report_template' | 'audit_report'
 
 /** 操作人快照：账号与姓名。登录失败取不到操作人时，account 记被尝试的账号（姓名缺省） */
 export interface OperationActorSnapshot {

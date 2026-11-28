@@ -318,8 +318,10 @@ describe('T5 标准检查单：组单列表与内容（D1 只读视图，22 组�
   })
 
   it('版本清单：已发布版本作为筛选下拉的数据源', async () => {
-    const res = await apiFetch<{ items: { code: string; name: string }[] }>('/api/standard/versions')
-    expect(res.items).toEqual([{ code: 'Ed18R1', name: 'ISM（IOSA 标准手册）Ed 18 Rev 1' }])
+    const res = await apiFetch<{ items: { id: number; code: string; name: string }[] }>('/api/standard/versions')
+    // M4（里程碑 4，报告）工单 01 起 items 附带行标识 id——注册期目标版本与报告模板适用版本的表单提交用；
+    // 既有消费方只读 code/name 不受影响
+    expect(res.items).toEqual([{ id: 1, code: 'Ed18R1', name: 'ISM（IOSA 标准手册）Ed 18 Rev 1' }])
   })
 })
 

@@ -114,6 +114,7 @@ describe('种子数据（M0（里程碑 0）工单 02）', () => {
       'standard.import.write', 'standard.archive.download', 'standard.checklist.sync',
       'checklist.custom.write', 'checklist.custom.disable', 'checklist.template.manage',
       'plan.write', 'offline.transfer', 'evidence.download', 'confirmation.write', 'ledger.manage',
+      'report.template.manage', 'report.write', 'report.review', 'report.finalize', 'report.export',
     ]))
     expect(one(sqlite, "select status from role where code = 'viewer'")?.status).toBe('inactive')
   })
@@ -191,7 +192,7 @@ describe('种子数据（M0（里程碑 0）工单 02）', () => {
     expect(roles.every((r) => r.status === 'active')).toBe(true)
   })
 
-  it('角色权限（M1（里程碑 1，检查单）工单 02 八个＋M2（里程碑 2，计划与执行）工单 01 四个＋M3（里程碑 3，整改闭环）工单 01 六个）：权限码按规格矩阵写进角色（矩阵独立抄录，不引用种子常量自推）', () => {
+  it('角色权限（M1（里程碑 1，检查单）工单 02 八个＋M2（里程碑 2，计划与执行）工单 01 四个＋M3（里程碑 3，整改闭环）工单 01 六个＋M4（里程碑 4，报告）工单 01 五个）：权限码按规格矩阵写进角色（矩阵独立抄录，不引用种子常量自推）', () => {
     const { sqlite } = buildSeededDb()
     // 规格矩阵的独立抄录（角色编码 → 该角色持有的权限码；「—」= 空）。
     // M2（里程碑 2，计划与执行）工单 01 并入四个计划侧码：plan.write 给质量审计管理人员与计划编制人员、
@@ -199,9 +200,12 @@ describe('种子数据（M0（里程碑 0）工单 02）', () => {
     // M3（里程碑 3，整改闭环）工单 01 并入六个整改侧码（.scratch/rect-m3/spec.md「权限与菜单」）：
     // confirmation.write 给质量审计管理人员与审计员、confirmation.sign 与 rectify.approve 给被审计单位授权签认人员、
     // rectify.execute 给整改责任人、rectify.verify 给审计员与验证人员、ledger.manage 给质量审计管理人员；
-    // evidence.download 持码角色扩为五类（质量审计管理人员、审计员、整改责任人、验证人员、被审计单位授权签认人员）
+    // evidence.download 持码角色扩为五类（质量审计管理人员、审计员、整改责任人、验证人员、被审计单位授权签认人员）；
+    // M4（里程碑 4，报告）工单 01 并入五个报告侧码（.scratch/report-m4/spec.md「权限与菜单」，D2/D3 已裁定）：
+    // report.template.manage/report.write/report.review/report.finalize 给质量审计管理人员、
+    // report.export 给质量审计管理人员与管理层/查询人员（导出不随查询自动获得，须显式持码）
     const MATRIX: Record<string, string[]> = {
-      qa_manager: ['standard.import.write', 'standard.archive.download', 'standard.checklist.sync', 'checklist.custom.write', 'checklist.custom.disable', 'checklist.template.manage', 'plan.write', 'offline.transfer', 'evidence.download', 'confirmation.write', 'ledger.manage'],
+      qa_manager: ['standard.import.write', 'standard.archive.download', 'standard.checklist.sync', 'checklist.custom.write', 'checklist.custom.disable', 'checklist.template.manage', 'plan.write', 'offline.transfer', 'evidence.download', 'confirmation.write', 'ledger.manage', 'report.template.manage', 'report.write', 'report.review', 'report.finalize', 'report.export'],
       planner: ['plan.write'],
       approver: ['checklist.custom.approve', 'plan.approve'],
       audit_lead: [],
@@ -209,7 +213,7 @@ describe('种子数据（M0（里程碑 0）工单 02）', () => {
       unit_signer: ['confirmation.sign', 'rectify.approve', 'evidence.download'],
       rectifier: ['rectify.execute', 'evidence.download'],
       verifier: ['rectify.verify', 'evidence.download'],
-      viewer: [],
+      viewer: ['report.export'],
       sys_admin: ['log.operation.view'],
     }
     const roles = rows(sqlite, 'role')
@@ -217,10 +221,10 @@ describe('种子数据（M0（里程碑 0）工单 02）', () => {
     for (const r of roles) {
       expect(JSON.parse(String(r.permissions_json)), String(r.code)).toEqual(MATRIX[String(r.code)] ?? [])
     }
-    // 十个角色合计写进的权限码正好十八个，与判权服务定义的十八个一致（中文名在服务里定义一处）——
+    // 十个角色合计写进的权限码正好二十三个，与判权服务定义的二十三个一致（中文名在服务里定义一处）——
     // 反向法：矩阵产生的每个权限码都在登记清单内、登记清单的每个码也都进了矩阵（不多不少）
     const codes = new Set(roles.flatMap((r) => JSON.parse(String(r.permissions_json)) as string[]))
-    expect(codes.size).toBe(18)
+    expect(codes.size).toBe(23)
     expect([...codes].sort()).toEqual(Object.keys(PERMISSIONS).sort())
     // evidence.download 的持码角色正好五类（义务⑧的本票部分）
     const evidenceHolders = roles.filter((r) => (JSON.parse(String(r.permissions_json)) as string[]).includes('evidence.download')).map((r) => r.code).sort()
@@ -255,11 +259,11 @@ describe('种子数据（M0（里程碑 0）工单 02）', () => {
     }
   })
 
-  it('十一类配置：键名与规格登记一致，各只有一个当前生效版本（修订号 1）', () => {
+  it('十三类配置：键名与规格登记一致，各只有一个当前生效版本（修订号 1）', () => {
     const { sqlite } = buildSeededDb()
     const settings = rows(sqlite, 'app_setting')
     expect([...new Set(settings.map((s) => s.code))].sort()).toEqual([...SEED_SETTING_CODES].sort())
-    expect(SEED_SETTING_CODES).toHaveLength(11)
+    expect(SEED_SETTING_CODES).toHaveLength(13)
     for (const code of SEED_SETTING_CODES) {
       const active = settings.filter((s) => s.code === code && s.status === 'active')
       expect(active, code).toHaveLength(1)

@@ -1648,17 +1648,18 @@ describe('工单 08＋10：离线导出与回传、全链串联与登记核对',
     expect(pending.items.some((r) => r.executionId === execT)).toBe(false)
   })
 
-  it('登记核对（工单 10 验收 6，R19（第 19 轮）补证据链）：配置十一类（M3（里程碑 3，整改闭环）工单 01 加两个流程配置）、权限码十八、日志动作十、事件对象类型十七、file_link assessment、键 T: 前缀——逐项与代码登记对上', async () => {
+  it('登记核对（工单 10 验收 6，R19（第 19 轮）补证据链）：配置十三类（M3（里程碑 3，整改闭环）工单 01 加两个流程配置、M4（里程碑 4，报告）工单 01 加两个报告侧配置）、权限码二十三、日志动作十三、事件对象类型二十、file_link assessment、键 T: 前缀——逐项与代码登记对上', async () => {
     await loginAs('admin')
-    // 配置十一类：种子后 app_setting 的 code 去重计数（M3（里程碑 3，整改闭环）工单 01 起 confirmation_workflow、rectify_workflow 并入）
+    // 配置十三类：种子后 app_setting 的 code 去重计数（M3（里程碑 3，整改闭环）工单 01 起 confirmation_workflow、rectify_workflow 并入；
+    // M4（里程碑 4，报告）工单 01 起 report_workflow、report_output 并入）
     const settings = await apiFetch<{ items: { code: string }[] }>('/api/settings?size=50')
     const codes = [...new Set(settings.items.map((s) => s.code))]
-    expect(codes.sort()).toEqual(['audit_frequency', 'calendar', 'checklist_workflow', 'company_profile', 'confirmation_workflow', 'deadline_rule', 'notification_thresholds', 'numbering', 'plan_workflow', 'rectify_workflow', 'risk_matrix'])
-    // 权限码十二：permission-service 的 PERMISSIONS 清单（经 403 文案间接可验——此处直读服务文件已由窗口核；端到端断言操作日志动作清单）
+    expect(codes.sort()).toEqual(['audit_frequency', 'calendar', 'checklist_workflow', 'company_profile', 'confirmation_workflow', 'deadline_rule', 'notification_thresholds', 'numbering', 'plan_workflow', 'rectify_workflow', 'report_output', 'report_workflow', 'risk_matrix'])
+    // 权限码二十三：permission-service 的 PERMISSIONS 清单（经 403 文案间接可验——此处直读服务文件已由窗口核；端到端断言操作日志动作清单）
     const logs = await apiFetch<{ items: { action: string }[] }>('/api/logs/operations?size=200')
     const actions = [...new Set(logs.items.map((l) => l.action))]
-    // 登记核对（反向形态）：本链产生过的每个日志动作都必须在十个登记动作之内——不在即代码与登记脱节
-    const registered = ['login.success', 'login.failure', 'logout', 'standard.publish', 'archive.download', 'permission.denied', 'template.export', 'evidence.download', 'offline.export', 'offline.return']
+    // 登记核对（反向形态）：本链产生过的每个日志动作都必须在十三个登记动作之内——不在即代码与登记脱节
+    const registered = ['login.success', 'login.failure', 'logout', 'standard.publish', 'archive.download', 'permission.denied', 'template.export', 'evidence.download', 'offline.export', 'offline.return', 'report.export', 'analysis.export', 'config.update']
     for (const action of actions) expect(registered).toContain(action)
     // 本链必触发的代表性动作（正向形态）
     for (const expected of ['login.success', 'permission.denied', 'offline.export', 'offline.return']) {

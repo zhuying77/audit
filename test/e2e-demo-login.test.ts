@@ -75,6 +75,7 @@ const SETTING_NAMES: Record<string, string> = {
   notification_thresholds: '通知阈值', calendar: '工作日历', company_profile: '公司资料',
   checklist_workflow: '自制检查单审批流程', plan_workflow: '计划审批流程（年度批次、专项立项与计划变更）',
   confirmation_workflow: '确认单流程（接口人核对与单位领导签认）', rectify_workflow: '根因与延期审批流程',
+  report_workflow: '任务报告审核流程', report_output: '报告输出参数',
 }
 /** 规格与种子票面列出的八个计划实证单位 */
 const UNITS = ['机务工程部', '飞机维修部', '飞行技术部', '飞行部', '运行控制中心', '网络保障部', '保卫部', '南京分公司']
@@ -253,17 +254,18 @@ describe('演示登录（M0（里程碑 0）工单 03）', () => {
     expect(currentSession()).toBe('zhangzhiming')
   })
 
-  it('演示管理员的角色与权限（M1（里程碑 1）工单 02，M2（里程碑 2）并入四码，M3（里程碑 3）并入六码与三个单位侧角色）：绑六个角色、并集持有全部十八个权限码；「当前用户」接口返回同一份', async () => {
+  it('演示管理员的角色与权限（M1（里程碑 1）工单 02，M2（里程碑 2）并入四码，M3（里程碑 3）并入六码与三个单位侧角色，M4（里程碑 4，报告）工单 01 并入五码）：绑六个角色、并集持有全部二十三个权限码；「当前用户」接口返回同一份', async () => {
     clearSession()
     const admin = (await (await postJson('/api/auth/login', { account: DEMO_ADMIN })).json()) as SessionUser
-    // 六个角色按绑定写入顺序；M3（里程碑 3，整改闭环）工单 01 起十八个权限码 =
-    // qa_manager（11 个）∪ approver（2 个）∪ sys_admin（1 个）∪ unit_signer（3 个）∪ rectifier（2 个）∪ verifier（2 个），恰好全表
+    // 六个角色按绑定写入顺序；M4（里程碑 4，报告）工单 01 起二十三个权限码 =
+    // qa_manager（16 个）∪ approver（2 个）∪ sys_admin（1 个）∪ unit_signer（3 个）∪ rectifier（2 个）∪ verifier（2 个），恰好全表（viewer 未绑定，其 report.export（报告导出）与 qa_manager 重复、不影响覆盖）
     expect(admin.roles).toEqual(['qa_manager', 'approver', 'sys_admin', 'unit_signer', 'rectifier', 'verifier'])
     expect([...admin.permissions].sort()).toEqual([
       'checklist.custom.approve', 'checklist.custom.disable', 'checklist.custom.write',
       'checklist.template.manage', 'confirmation.sign', 'confirmation.write', 'evidence.download',
       'ledger.manage', 'log.operation.view', 'offline.transfer', 'plan.approve', 'plan.write',
       'rectify.approve', 'rectify.execute', 'rectify.verify',
+      'report.export', 'report.finalize', 'report.review', 'report.template.manage', 'report.write',
       'standard.archive.download', 'standard.checklist.sync', 'standard.import.write',
     ])
     // 「当前用户」接口据此取到同一份角色与权限
@@ -642,9 +644,9 @@ describe('审计员名册（M0（里程碑 0）工单 03；M1（里程碑 1）�
 })
 
 describe('配置版本（M0（里程碑 0）工单 03）', () => {
-  it('十一个编码各一个版本，都是当前生效（修订号 1）；录入人与录入时间照种子；取值已解析成对象', async () => {
+  it('十三个编码各一个版本，都是当前生效（修订号 1）；录入人与录入时间照种子；取值已解析成对象', async () => {
     const items = await settings()
-    expect(items).toHaveLength(11)
+    expect(items).toHaveLength(13)
     expect([...new Set(items.map((s) => s.code))].sort()).toEqual(Object.keys(SETTING_NAMES).sort())
     for (const s of items) {
       expect([s.name, s.status, s.revisionNo], s.code).toEqual([SETTING_NAMES[s.code], 'active', 1])
@@ -671,17 +673,17 @@ describe('配置版本（M0（里程碑 0）工单 03）', () => {
               (select id from app_user where account = 'admin'), '2026-11-24T01:00:00.000Z')`)
     try {
       const items = await settings()
-      expect(items).toHaveLength(12)
+      expect(items).toHaveLength(14)
       const numbering = items.filter((s) => s.code === 'numbering')
       expect(numbering.map((s) => [s.revisionNo, s.status, s.effectiveAt])).toEqual([[2, 'draft', null], [1, 'active', '2026-01-01']])
       expect(numbering.map((s) => s.value)).toEqual([{ pattern: 'demo' }, expect.any(Object)])
       const active = items.filter((s) => s.status === 'active')
-      expect(active).toHaveLength(11)
-      expect(new Set(active.map((s) => s.code)).size).toBe(11)
+      expect(active).toHaveLength(13)
+      expect(new Set(active.map((s) => s.code)).size).toBe(13)
     } finally {
       testDb.run(sql`delete from app_setting where code = 'numbering' and revision_no = 2`)
     }
-    expect(await settings()).toHaveLength(11)
+    expect(await settings()).toHaveLength(13)
   })
 
   it('只读：配置接口没有写入口，写请求进不了任何处理器，版本列表不变', async () => {

@@ -10,10 +10,16 @@
 // 模式与问题编号同一套（规格「数据约定（跨工单）」编号条——.scratch/rect-m3/spec.md），序号分组键加种类
 // （「年月＋类型＋单位＋种类」）；TYPE＝问题所属条目审计类型、SITE＝被审计单位编码，与问题编号同源取数
 // （评估→实例→任务→条目，由调用方从问题链路取来）；延期单不编号。
+// M4（里程碑 4，报告）工单 01 接入 AR（审计报告）种类（nextAuditReportNumber——.scratch/report-m4/spec.md
+// 「数据约定（跨工单）」编号条为唯一全列处）：模式同一套 {YYYYMM}-{TYPE}-{KIND}-{SITE}-{SEQ}，TYPE＝任务所属
+// 条目审计类型、KIND＝AR（审计报告）、SITE＝被审计单位编码（同源取数：任务→条目→单位，由调用方取来）、
+// 序号按「年月＋类型＋单位＋种类」分组递增；numbering 种类键 AR 自 M0（里程碑 0，地基）种子即有、不扩 kinds；
+// 编号写 audit_report.name 列（audit_report 无独立编号列——「字段撑不住」清单第 1 条）；本票只做函数与测试，
+// 建单消费在工单 05。
 // 「今天」的年月一律可传参（shared/utils/china-date.ts 的时间偏移），测试里可给定时间。
 import { like } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
-import { appSetting, auditPlanBatch, auditPlanEntry, auditTask, issue, problemConfirmation, problemVerification } from '../db/schema'
+import { appSetting, auditPlanBatch, auditPlanEntry, auditReport, auditTask, issue, problemConfirmation, problemVerification } from '../db/schema'
 import { chinaDateOf } from '#shared/utils/china-date'
 
 type Dbx = BetterSQLite3Database<typeof import('../db/schema')>
@@ -188,6 +194,42 @@ export function nextDocumentNumber(db: Dbx, seedValue: DocumentNumberSeed, now: 
   const width = Number.isInteger(config.sequenceWidth) && (config.sequenceWidth as number) > 0 ? config.sequenceWidth as number : 3
   const prefix = `${chinaYearMonthPart(now)}-${seedValue.auditType}-${seedValue.kind}-${seedValue.siteCode}-`
   const numbers = existingDocumentNumbers(db, seedValue.kind, prefix)
+  const seq = maxSeqOf(numbers, prefix) + 1
+  return `${prefix}${String(seq).padStart(width, '0')}`
+}
+
+// ---------- AR（审计报告）编号（M4（里程碑 4，报告）工单 01——只做函数与测试，建单消费在工单 05） ----------
+
+/** AR（审计报告）编号的入参：与任务同源的 TYPE/SITE 段（任务→条目→单位取来） */
+export interface AuditReportNumberSeed {
+  /** 任务所属条目的审计类型（TYPE 段） */
+  auditType: string
+  /** 被审计单位编码（SITE 段） */
+  siteCode: string
+}
+
+/**
+ * 下一个 AR（审计报告）编号（M4（里程碑 4，报告）工单 01；规则唯一全列处＝.scratch/report-m4/spec.md
+ * 「数据约定（跨工单）」编号条）：按 numbering 配置的模式 {YYYYMM}-{TYPE}-{KIND}-{SITE}-{SEQ} 生成——
+ * 年月按中国时区取「今天」（可传参固定）；TYPE＝任务所属条目审计类型、KIND＝AR（审计报告，种子 M0
+ * （里程碑 0，地基）即有的种类键、不扩 kinds）、SITE＝被审计单位编码；序号 SEQ 按「年月＋类型＋单位＋种类」
+ * 分组递增（按 audit_report.name 同前缀已有最大序号加一——AR（审计报告）编号写 name 列，无独立编号列），
+ * 宽度取配置 sequenceWidth（默认 3）。种类码 AR 未在 kinds 登记（配置坏）时抛出带可读原因的错误
+ * （编号不能编出来——不伪造）。插入撞唯一索引时由调用方套 insertWithCodeRetry 重算一次。
+ */
+export function nextAuditReportNumber(db: Dbx, seedValue: AuditReportNumberSeed, now: string): string {
+  const loaded = loadNumberingConfig(db)
+  if ('error' in loaded) throw new Error(loaded.error)
+  const { config } = loaded
+  const pattern = typeof config.pattern === 'string' && config.pattern ? config.pattern : '{YYYYMM}-{TYPE}-{KIND}-{SITE}-{SEQ}'
+  if (pattern !== '{YYYYMM}-{TYPE}-{KIND}-{SITE}-{SEQ}')
+    throw new Error(`编号配置（numbering）的模式不是当前支持的 {YYYYMM}-{TYPE}-{KIND}-{SITE}-{SEQ}，无法生成审计报告编号（当前：${pattern}）`)
+  if (!config.kinds || typeof config.kinds !== 'object' || !('AR' in config.kinds))
+    throw new Error(`编号配置（numbering）的 kinds 里没有种类码「AR」：请重跑种子装入审计报告种类后再生成审计报告编号`)
+  const width = Number.isInteger(config.sequenceWidth) && (config.sequenceWidth as number) > 0 ? config.sequenceWidth as number : 3
+  const prefix = `${chinaYearMonthPart(now)}-${seedValue.auditType}-AR-${seedValue.siteCode}-`
+  const numbers = db.select({ name: auditReport.name }).from(auditReport)
+    .where(like(auditReport.name, `${prefix}%`)).all().map((r) => r.name)
   const seq = maxSeqOf(numbers, prefix) + 1
   return `${prefix}${String(seq).padStart(width, '0')}`
 }

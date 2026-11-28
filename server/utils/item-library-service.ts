@@ -302,9 +302,10 @@ export function getChecklistContent(target: { version: string; discipline: strin
   }
 }
 
-/** 已发布的标准版本（查询页版本下拉的选项来源） */
-export function listPublishedVersions(): { code: string; name: string }[] {
-  return useDb().select({ code: standardVersion.code, name: standardVersion.name })
+/** 已发布的标准版本（查询页版本下拉的选项来源；M4（里程碑 4，报告）工单 01 起附带行标识——
+ *  注册期目标版本与报告模板适用版本的表单提交用标识，既有消费方只读 code/name 不受影响） */
+export function listPublishedVersions(): { id: number; code: string; name: string }[] {
+  return useDb().select({ id: standardVersion.id, code: standardVersion.code, name: standardVersion.name })
     .from(standardVersion)
     .where(eq(standardVersion.status, 'published'))
     .orderBy(asc(standardVersion.code)).all()

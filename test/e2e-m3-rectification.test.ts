@@ -1157,7 +1157,7 @@ describe('M2（里程碑 2，计划与执行）落点消费核对汇总与登记
     for (const type of ['problem_confirmation', 'corrective_action', 'problem_verification', 'verification_record', 'extension_request']) {
       expect(produced, type).toContain(type)
     }
-    expect(BUSINESS_EVENT_OBJECT_TYPES).toHaveLength(17)
+    expect(BUSINESS_EVENT_OBJECT_TYPES).toHaveLength(20)
     expect(BUSINESS_EVENT_OBJECT_TYPES).toContain('root_cause')
     const rootActions = db.select({ a: businessEvent.action }).from(businessEvent)
       .where(and(eq(businessEvent.objectType, 'issue'), eq(businessEvent.objectId, issueA))).all()
@@ -1169,13 +1169,14 @@ describe('M2（里程碑 2，计划与执行）落点消费核对汇总与登记
     expect(basis.effectiveOn).toBe(chinaDateOf(new Date().toISOString()))
   })
 
-  it('登记核对：配置编码十一类、numbering 种类含 CF（现场问题确认单）/VR（整改验证单）、操作日志动作十个之内、'
-    + 'integration_record 取值、notification 的 issue、file_link 三对象；权限码十八经 403 文案与角色种子核对', async () => {
+  it('登记核对：配置编码十三类、numbering 种类含 CF（现场问题确认单）/VR（整改验证单）、操作日志动作十三个之内、'
+    + 'integration_record 取值、notification 的 issue、file_link 三对象；权限码二十三经 403 文案与角色种子核对', async () => {
     await loginAs('admin')
-    // 配置编码十一类（M3（里程碑 3，整改闭环）工单 01 起 confirmation_workflow、rectify_workflow 并入）
+    // 配置编码十三类（M3（里程碑 3，整改闭环）工单 01 起 confirmation_workflow、rectify_workflow 并入；
+    // M4（里程碑 4，报告）工单 01 起 report_workflow、report_output 并入）
     const settings = await apiFetch<{ items: { code: string; value: unknown }[] }>('/api/settings?size=50')
     const codes = [...new Set(settings.items.map((s) => s.code))]
-    expect(codes.sort()).toEqual(['audit_frequency', 'calendar', 'checklist_workflow', 'company_profile', 'confirmation_workflow', 'deadline_rule', 'notification_thresholds', 'numbering', 'plan_workflow', 'rectify_workflow', 'risk_matrix'])
+    expect(codes.sort()).toEqual(['audit_frequency', 'calendar', 'checklist_workflow', 'company_profile', 'confirmation_workflow', 'deadline_rule', 'notification_thresholds', 'numbering', 'plan_workflow', 'rectify_workflow', 'report_output', 'report_workflow', 'risk_matrix'])
     // numbering 修订号 1 的种类键就地扩 CF（现场问题确认单）/VR（整改验证单）——序号分组键加种类、延期单不在种类表
     const numbering = settings.items.find((s) => s.code === 'numbering' && s.value !== null)!
     const value = numbering.value as { pattern: string; kinds: Record<string, string>; auditTypes: string[] }
@@ -1183,9 +1184,10 @@ describe('M2（里程碑 2，计划与执行）落点消费核对汇总与登记
     expect(Object.keys(value.kinds).sort()).toEqual(['AR', 'CF', 'FO', 'VR'])
     expect(value.kinds.CF).toBe('现场问题确认单')
     expect(value.kinds.VR).toBe('整改验证单')
-    // 操作日志动作：本链产生过的每个动作都在十个登记动作之内（反向形态——不在即代码与登记脱节）
+    // 操作日志动作：本链产生过的每个动作都在十三个登记动作之内（反向形态——不在即代码与登记脱节；
+    // M4（里程碑 4，报告）工单 01 起登记 report.export、analysis.export、config.update 三个新动作）
     const logs = await apiFetch<{ items: { action: string }[] }>('/api/logs/operations?size=300')
-    const registered = ['login.success', 'login.failure', 'logout', 'standard.publish', 'archive.download', 'permission.denied', 'template.export', 'evidence.download', 'offline.export', 'offline.return']
+    const registered = ['login.success', 'login.failure', 'logout', 'standard.publish', 'archive.download', 'permission.denied', 'template.export', 'evidence.download', 'offline.export', 'offline.return', 'report.export', 'analysis.export', 'config.update']
     for (const action of [...new Set(logs.items.map((l) => l.action))]) expect(registered).toContain(action)
     // integration_record 取值：systemCode=SMS（安全管理体系）、objectType=issue、mode=simulated（模拟）
     const integrations = db.select().from(integrationRecord).all()

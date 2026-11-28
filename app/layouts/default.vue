@@ -60,6 +60,14 @@ const menus = computed<{ label: string; children: { label: string; to: string }[
       { label: '整改预警', to: '/issues/alerts' }, // 工单 07：登录即可（只读——打开即现算分级并同步站内通知）；催办按 ledger.manage 显示
     ],
   },
+  {
+    label: '符合性报告', // M4（里程碑 4，报告）工单 01 起：一级菜单名按 RULE-08 已确认口径；菜单项只列已落页面——「审计报告管理」随工单 05、「质量审计门户」一级菜单随工单 07/08 落地时再加（本票不加死链）
+    children: [
+      { label: 'CR（符合性报告）管理', to: '/reports/cr' }, // 工单 01 先落注册期维护区块＋CR 列表空态（CR 本体是工单 03）；注册期维护需 report.template.manage，汇编/编辑/定稿随工单 03/04 接入
+      { label: '报告模板', to: '/reports/templates' }, // 工单 01：登录即可（只读）；管理（新建/修订/发布/停用/导入导出）需 report.template.manage
+      { label: '输出参数配置', to: '/reports/output' }, // 工单 01：登录即可（只读）；修改需 report.template.manage（D8——写新修订号＋config.update 留痕）
+    ],
+  },
   { label: '审计员资质管理', children: [{ label: '审计员档案', to: '/auditors' }] },
   {
     label: '系统管理',

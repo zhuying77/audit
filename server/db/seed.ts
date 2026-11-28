@@ -1,8 +1,11 @@
 // 幂等种子数据（M0（里程碑 0）工单 02；角色权限与绑定、checklist_workflow 配置、配置键改名随 M1（里程碑 1）工单 02；
 // M2（里程碑 2，计划与执行）工单 01 并入四个计划侧权限码与 plan_workflow 配置；M3（里程碑 3，整改闭环）工单 01
 // 并入六个整改侧权限码、evidence.download 持码角色扩展、演示管理员追加三个单位侧角色绑定、
-// confirmation_workflow 与 rectify_workflow 两个配置、numbering 修订号 1 就地扩 CF（现场问题确认单）/VR（整改验证单）种类键）：
-// 组织树、审计员名册、业务角色与权限、用户角色绑定、专业字典与整专业授权、十一类配置、2026 年工作日历。
+// confirmation_workflow 与 rectify_workflow 两个配置、numbering 修订号 1 就地扩 CF（现场问题确认单）/VR（整改验证单）种类键；
+// M4（里程碑 4，报告）工单 01 并入五个报告侧权限码（report.template.manage/report.write/report.review/
+// report.finalize 归质量审计管理人员，report.export 归质量审计管理人员与管理层/查询人员）与
+// report_workflow、report_output 两个配置）：
+// 组织树、审计员名册、业务角色与权限、用户角色绑定、专业字典与整专业授权、十三类配置、2026 年工作日历。
 // 来源与边界：
 // - 审计员名册逐行取自符合性报告（CR）样例 `materials/sample/IOSAConformanceReport (2025年).pdf` 第 3 页
 //   （姓名去掉排版空格）。样例没有「等级」与所属部门：等级留空、全部挂公司根节点，不替真人编造。
@@ -11,7 +14,10 @@
 //   （演示管理员绑三个角色、22 名审计员各绑审计员，其余六个角色不绑人）；M3（里程碑 3，整改闭环）工单 01 起
 //   六个整改侧权限码按 .scratch/rect-m3/spec.md「权限与菜单」的矩阵并入（evidence.download 的持码角色同步扩为
 //   质量审计管理人员、审计员、整改责任人、验证人员、被审计单位授权签认人员五类），演示管理员追加绑定
-//   unit_signer、rectifier、verifier 三个单位侧角色（兼演单位领导、整改责任人与验证人员，不替真人指派）。
+//   unit_signer、rectifier、verifier 三个单位侧角色（兼演单位领导、整改责任人与验证人员，不替真人指派）；
+//   M4（里程碑 4，报告）工单 01 起五个报告侧权限码按 .scratch/report-m4/spec.md「权限与菜单」的矩阵并入
+//   （report.template.manage/report.write/report.review/report.finalize 归质量审计管理人员；report.export 归
+//   质量审计管理人员与管理层/查询人员——导出权不随查询自动获得，须显式持码，D3）。
 // - 配置取值是演示默认值（需求说明书 1.5 节：演示默认值不作为正式制度），正式值由公司维护。
 // - 2026 年日历按国务院办公厅节假日安排摘录，只记例外日（工作日放假、非工作日补班）。
 // 幂等：全部按稳定业务键写入——组织编码、账号、角色编码、专业编码、配置编码+修订号、日历日期；
@@ -91,9 +97,12 @@ const DEMO_ADMIN = { account: 'admin', name: '演示管理员', jobTitle: '系�
  *  M3（里程碑 3，整改闭环）工单 01 并入六个——confirmation.write 给质量审计管理人员与审计员、confirmation.sign
  *  与 rectify.approve 给被审计单位授权签认人员、rectify.execute 给整改责任人、rectify.verify 给审计员与验证人员、
  *  ledger.manage 给质量审计管理人员；evidence.download 的持码角色扩为五类（质量审计管理人员、审计员、整改责任人、
- *  验证人员、被审计单位授权签认人员）；中文名与判定口径在 server/utils/permission-service.ts 定义一处，写错编码这里类型检查会拦） */
+ *  验证人员、被审计单位授权签认人员）；M4（里程碑 4，报告）工单 01 并入五个——report.template.manage、
+ *  report.write、report.review、report.finalize 给质量审计管理人员（D2），report.export 给质量审计管理人员
+ *  与管理层/查询人员（D3——导出不随查询自动获得）；中文名与判定口径在 server/utils/permission-service.ts
+ *  定义一处，写错编码这里类型检查会拦） */
 export const SEED_ROLES = [
-  { code: 'qa_manager', name: '质量审计管理人员', permissions: ['standard.import.write', 'standard.archive.download', 'standard.checklist.sync', 'checklist.custom.write', 'checklist.custom.disable', 'checklist.template.manage', 'plan.write', 'offline.transfer', 'evidence.download', 'confirmation.write', 'ledger.manage'] },
+  { code: 'qa_manager', name: '质量审计管理人员', permissions: ['standard.import.write', 'standard.archive.download', 'standard.checklist.sync', 'checklist.custom.write', 'checklist.custom.disable', 'checklist.template.manage', 'plan.write', 'offline.transfer', 'evidence.download', 'confirmation.write', 'ledger.manage', 'report.template.manage', 'report.write', 'report.review', 'report.finalize', 'report.export'] },
   { code: 'planner', name: '计划编制人员', permissions: ['plan.write'] },
   { code: 'approver', name: '审批人员', permissions: ['checklist.custom.approve', 'plan.approve'] },
   { code: 'audit_lead', name: '审计组长', permissions: [] },
@@ -101,11 +110,11 @@ export const SEED_ROLES = [
   { code: 'unit_signer', name: '被审计单位授权签认人员', permissions: ['confirmation.sign', 'rectify.approve', 'evidence.download'] },
   { code: 'rectifier', name: '整改责任人', permissions: ['rectify.execute', 'evidence.download'] },
   { code: 'verifier', name: '验证人员', permissions: ['rectify.verify', 'evidence.download'] },
-  { code: 'viewer', name: '管理层 / 查询人员', permissions: [] },
+  { code: 'viewer', name: '管理层 / 查询人员', permissions: ['report.export'] },
   { code: 'sys_admin', name: '系统管理员', permissions: ['log.operation.view'] },
 ] as const satisfies readonly { code: string; name: string; permissions: readonly PermissionCode[] }[]
 
-/** 十一类配置（键名在规格登记，后续模块统一引用）：修订号 1、当前生效；值为演示默认值 */
+/** 十三类配置（键名在规格登记，后续模块统一引用）：修订号 1、当前生效；值为演示默认值 */
 const SEED_SETTINGS = [
   {
     code: 'risk_matrix', name: '风险矩阵',
@@ -223,9 +232,35 @@ const SEED_SETTINGS = [
     // （「字段撑不住」清单第 9 条；工单 03、04 提交时落地）
     value: { nodes: [{ code: 'approve', name: '审批', permission: 'rectify.approve' }] },
   },
+  {
+    code: 'report_workflow', name: '任务报告审核流程',
+    // M4（里程碑 4，报告）工单 01 新增（配置编码从此十三类）。任务审计报告（AR）的审核流程配置驱动
+    // （ADR-0001（架构决策记录第 1 号）裁剪 2 与 checklist_workflow/plan_workflow/confirmation_workflow/
+    // rectify_workflow 先例；D1，2026-11-28 裁定同意）：单节点 review（审核）——提交审核 → 审核人
+    // 通过即办结（办结＝签署留痕）或退回（意见必填）；审核权限由本配置指定（质量审计管理人员持有的
+    // report.review）。CR（符合性报告）无流程（库层 ck_report_conformance_no_review 禁止进审批态）。
+    // 工单 05 提交审核时把配置标识、修订号、节点写进 audit_report.workflow_snapshot_json，此后按快照办理
+    value: { nodes: [{ code: 'review', name: '审核', permission: 'report.review' }] },
+  },
+  {
+    code: 'report_output', name: '报告输出参数',
+    // M4（里程碑 4，报告）工单 01 新增。输出参数默认值（PDF-02/PDF-03、D8）：字体（服务端可嵌入字体清单——
+    // Noto Sans SC（思源黑体）等中文字体资产随工单 06 入 assets（资源目录））、水印四参（内容/透明度/位置/角度）、
+    // 页面参数（方向/边距〔毫米〕/页码样式）。报告创建时取当前值快照进 audit_report.output_parameters_json；
+    // 全局配置变化不自动改变已定稿报告（PDF-03）。写入口＝输出参数配置页（app_setting 版本化：写新修订号、
+    // 旧版自动转 historical〔历史〕），修改记操作日志动作 config.update
+    value: {
+      fonts: [
+        { family: 'Noto Sans SC（思源黑体）', note: '中英文正文（工单 06 起字体文件入 assets（资源目录）并嵌入 PDF（便携文档格式））' },
+        { family: 'Noto Serif SC（思源宋体）', note: '封面与标题可选字体' },
+      ],
+      watermark: { content: '邮航质量审计内部资料', opacity: 0.12, position: 'center', angle: 45 },
+      page: { orientation: 'portrait', marginMm: { top: 20, right: 18, bottom: 20, left: 18 }, pageNumber: 'bottom-center' },
+    },
+  },
 ] as const
 
-/** 十一类配置键名（规格登记顺序） */
+/** 十三类配置键名（规格登记顺序） */
 export const SEED_SETTING_CODES = SEED_SETTINGS.map((s) => s.code)
 
 /** 配置生效日期与授权有效期、角色绑定生效日都是演示默认区间 */
@@ -451,7 +486,7 @@ export function seed(db: Db, now: string = new Date().toISOString()): SeedSummar
       }))).run()
     }
 
-    // 6. 十一类配置：修订号 1、当前生效。已有的修订号 1 不动（否则可能与已发布的更高修订撞「同编码仅一个生效版本」）
+    // 6. 十三类配置：修订号 1、当前生效。已有的修订号 1 不动（否则可能与已发布的更高修订撞「同编码仅一个生效版本」）
     const settingIds = new Map<string, number>()
     for (const s of SEED_SETTINGS) {
       tx.insert(appSetting).values({

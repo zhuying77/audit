@@ -44,12 +44,14 @@ describe('权限判定（M1（里程碑 1）工单 02）', () => {
     const admin = permissionsOf(db, userIdOf('admin'), '2026-11-25')
     // 六个角色按绑定录入先后；权限码并集按角色（qa_manager → approver → sys_admin → unit_signer → rectifier → verifier）里矩阵的顺序去重展开
     expect(admin.roles).toEqual(['qa_manager', 'approver', 'sys_admin', 'unit_signer', 'rectifier', 'verifier'])
-    // M2（里程碑 2，计划与执行）工单 01 起四个计划侧码、M3（里程碑 3，整改闭环）工单 01 起六个整改侧码并入角色
-    //（qa_manager 十一个、approver 两个、sys_admin 一个、unit_signer 三个、rectifier 两个、verifier 两个），并集十八个
+    // M2（里程碑 2，计划与执行）工单 01 起四个计划侧码、M3（里程碑 3，整改闭环）工单 01 起六个整改侧码、
+    // M4（里程碑 4，报告）工单 01 起五个报告侧码并入角色
+    //（qa_manager 十六个、approver 两个、sys_admin 一个、unit_signer 三个、rectifier 两个、verifier 两个），并集二十三个
     expect(admin.permissions).toEqual([
       'standard.import.write', 'standard.archive.download', 'standard.checklist.sync',
       'checklist.custom.write', 'checklist.custom.disable', 'checklist.template.manage',
       'plan.write', 'offline.transfer', 'evidence.download', 'confirmation.write', 'ledger.manage',
+      'report.template.manage', 'report.write', 'report.review', 'report.finalize', 'report.export',
       'checklist.custom.approve', 'plan.approve', 'log.operation.view',
       'confirmation.sign', 'rectify.approve',
       'rectify.execute',
