@@ -55,7 +55,7 @@ Status: ready-for-agent
 
 ### 2026-11-28 实施子代理交付记录（工单 05）
 
-**交付物**：服务 `server/utils/ar-report-service.ts`（新建）；接口八个 `server/api/reports/ar/`（index.get/index.post/[id].get/[id]/body.put/[id]/refresh.get/[id]/refresh.post/[id]/submit.post/[id]/review.post）；页面 `app/pages/reports/ar.vue`（新建，平级文件）＋侧栏「符合性报告」一级菜单第四项「审计报告管理」（`app/layouts/default.vue`）；测试前置收拢 `test/helpers/report-test-chain.ts`（新建，R11〔第 11 轮〕判断题2 处置承诺）＋两个既有文件改引；新测试 `test/ar-report-service.test.ts`（25 项）；两处最小导出：`cr-report-service.ts` 的指纹哈希收拢为可导出的 `stableFingerprint`（AR 复用同一实现——票面「复用工单 04 的指纹函数」）、`plan-derivation.ts` 的 `completionRowFacts` 加 export（AR 的未实施清单与完成率同一份分母行集合——「不得另写第二套口径」）。零新增依赖、零新增表、零改表结构。
+**交付物**：服务 `server/utils/ar-report-service.ts`（新建）；接口八个 `server/api/reports/ar/`（index.get/index.post/[id].get/[id]/body.put/[id]/refresh.get/[id]/refresh.post/[id]/submit.post/[id]/review.post）；页面 `app/pages/reports/ar.vue`（新建，平级文件）＋侧栏「符合性报告」一级菜单第四项「审计报告管理」（`app/layouts/default.vue`）；测试前置收拢 `test/helpers/report-test-chain.ts`（新建，R11〔第 11 轮〕判断题2 处置承诺）＋两个既有文件改引；新测试 `test/ar-report-service.test.ts`（25 项）；两处最小导出：`cr-report-service.ts` 的指纹哈希收拢为可导出的 `stableFingerprint`（AR（审计报告）复用同一实现——票面「复用工单 04 的指纹函数」）、`plan-derivation.ts` 的 `completionRowFacts` 加 export（AR（审计报告）的未实施清单与完成率同一份分母行集合——「不得另写第二套口径」）。零新增依赖、零新增表、零改表结构。
 
 **自测**：`npm run typecheck` 退出码 0（警告 0）；`npm run test` 41 个文件 896 项全过（基线 40 文件 871 项＋本票 25 项只增不减；助手改引后 cr-report-service 18 项、cr-finalize 14 项测试数不变，已单独复跑验证）。真实数据守卫：本票全部连库操作（测试、冒烟）显式双环境变量指向 `data/test-m4-ar.db`／`data/test-m4-ar-smoke.db` 前缀专属库，`data/audit.db` 一族与 `data/uploads` 前后状态比对通过（测试内守卫＋冒烟服务独立库）。
 
@@ -63,7 +63,7 @@ Status: ready-for-agent
 
 1. **审核中/已退回的修订不另建新修订**：任务存在 `under_review`（审核中）修订时拒绝新建（待办结或退回）；存在 `returned`（已退回）修订时也拒绝——退回件沿同一修订修改重提（与「修改重提」的流程语义一致，避免用新建修订绕开审核留痕）。规格未明说退回件能否另建修订；照 M3（里程碑 3，整改闭环）确认单「退回重提沿用同一单」先例收紧。
 2. **采用行只收「已提交过的执行位置」的评估**：`ck_report_assessment_pair` 要求 `assessment_id` 与 `submission_id` 成对——从未提交的实例没有提交记录可配对；其检查项归入未实施范围（AR-02 单独列示），不在采用行里出现「未定形」的评估。submissionId 取该实例当前有效提交（approved〔已复核〕优先，否则最新一次提交）。规格未细化到这一层，按约束与「已实施＝已提交」口径落位。
-3. **关联问题含已关闭、不含撤销**：AR 关联问题取任务 `registered`（已入账）问题的**当前状态快照**——已关闭的仍列出（办理状态如实显示「已关闭」），`withdrawn`（已撤销）除外。规格写「任务的 registered 问题……按当前状态快照」，与 CR（符合性报告）「未关闭」口径不同（AR 是任务时点报告，含历史问题的最终状态）。
+3. **关联问题含已关闭、不含撤销**：AR（审计报告）关联问题取任务 `registered`（已入账）问题的**当前状态快照**——已关闭的仍列出（办理状态如实显示「已关闭」），`withdrawn`（已撤销）除外。规格写「任务的 registered 问题……按当前状态快照」，与 CR（符合性报告）「未关闭」口径不同（AR（审计报告）是任务时点报告，含历史问题的最终状态）。
 4. **`assessment_cutoff_on` 列记创建日、不按截止日过滤**：AR（审计报告）按当前状态快照（任务维度全量现取），该列非空故记起草当日的中国时区日，仅作留痕展示；问题状态取数时间由 `issue_state_captured_at` 单独承载（刷新时更新）。
 5. **审核办理的服务层快照权限复核**：接口层按 `report.review` 闸（种子配置当前值），服务层 `reviewAr` 再按提交时定格的流程快照 review（审核）节点权限复核办理人（「办理以快照为准」——配置改了权限码也不放行旧快照外的办理人），无权抛 `ArReportDenied`（403 形态）。
 6. **起草接口先读 body 取任务再判权**：创建接口的目标任务标识在 body 里，「闸在取 body 前」无法字面达成；落位为「读 body 取任务标识→先判任务组长（D6）再查 `report.write`→闸在任何副作用之前」。`:id` 类接口（保存/刷新/提交）经报告取任务后在读 body 前判权，符合票面字面。401/403 形态断言归工单 09 端到端（服务层以 `isArTaskLeader` 两路判定＋`ArReportDenied` 对应承载）。
@@ -92,5 +92,5 @@ Status: ready-for-agent
 
 ### 窗口核对与探针记录（2026-11-28）
 
-- 窗口核对：审核办结函数逐段对票面（状态闸、决定枚举、退回意见必填、**按流程快照的 review（审核）节点权限办理**——义务⑩「办理以快照为准」、事务内复核、提交待办随办理置完成、退回给起草人留 pending〔待办〕）；指纹复用确认（`stableFingerprint` 同一份哈希——AR 条目形状）；预填复用确认（`completionRowFacts`/`completionRateByEntry`——M2 推导同一份，未实施清单与完成率同源）；助手收拢确认（`test/helpers/report-test-chain.ts` 150 行，两 CR〔符合性报告〕测试文件改引、断言零改动——全量 896 项里两文件测试数不变）。
+- 窗口核对：审核办结函数逐段对票面（状态闸、决定枚举、退回意见必填、**按流程快照的 review（审核）节点权限办理**——义务⑩「办理以快照为准」、事务内复核、提交待办随办理置完成、退回给起草人留 pending〔待办〕）；指纹复用确认（`stableFingerprint` 同一份哈希——AR（审计报告）条目形状）；预填复用确认（`completionRowFacts`/`completionRateByEntry`——M2（里程碑 2，计划与执行）推导同一份，未实施清单与完成率同源）；助手收拢确认（`test/helpers/report-test-chain.ts` 150 行，两 CR〔符合性报告〕测试文件改引、断言零改动——全量 896 项里两文件测试数不变）。
 - 窗口独立验证：typecheck（类型检查）退出码 0（警告 0）、**41 个文件 896 项全过**（基线 871，＋25）、真实库一族 md5（信息摘要）前后一致（`a7c21e01…`）；隔离库独立端口 3923 探针十项全过（复用实施者的 `data/smoke-ar-prep.ts` 建链：任务 AP-2027-001、完成率 100%）——台账（reports 形状带任务编号与报告编号）、提交审核 200、**退回无意见 400 可读**、带意见退回 200、重提 200、**通过办结 200（status=final＋signedSnapshot〔签署快照〕含办结人）**、再办结 400（「只有审核中」可读）、新修订共存（rev2 草稿与 rev1 已办结并存——原 final 转历史发生在新修订办结时，与服务层用例一致）、审计员办结 403（可读权限名）、页面 200。探针服务按 PID（进程标识符）终止、探针库与上传目录已清（`data/smoke-ar-prep.ts` 按取舍 12 留档复用）。
