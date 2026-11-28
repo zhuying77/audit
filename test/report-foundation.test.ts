@@ -40,7 +40,7 @@ import {
   updateRegistrationPeriod,
 } from '../server/utils/registration-period-service'
 import {
-  buildReportTemplateExport, createReportTemplate, disableReportTemplate,
+  exportReportTemplate, createReportTemplate, disableReportTemplate,
   getReportTemplateRevision, importReportTemplate, listReportTemplates, nextReportTemplateCode,
   publishReportTemplate, ReportTemplateNotFound, ReportTemplateRejected, saveReportTemplateDraft,
   REPORT_TEMPLATE_EXPORT_FORMAT, REPORT_TEMPLATE_EXPORT_VERSION, templateApplicabilityHint,
@@ -520,7 +520,7 @@ describe('报告模板管理（REPORT-01—03：两类、章节、修订发布�
 describe('报告模板 JSON（JavaScript 对象表示法）导入导出（EXPORT-06：格式标记＋结构版本＋拒绝未知字段）', () => {
   // 用一张干净的已发布模板做导出源
   let sourceId = 0
-  let exported: ReturnType<typeof buildReportTemplateExport>
+  let exported: ReturnType<typeof exportReportTemplate>
 
   beforeAll(() => {
     const created = createReportTemplate(db, ACTOR, {
@@ -529,7 +529,7 @@ describe('报告模板 JSON（JavaScript 对象表示法）导入导出（EXPORT
     }, NOW)
     publishReportTemplate(db, ACTOR, created.templateId, NOW)
     sourceId = created.templateId
-    exported = buildReportTemplateExport(db, sourceId, ACTOR, NOW)
+    exported = exportReportTemplate(db, sourceId, ACTOR, NOW)
   })
 
   it('导出记业务事件（R04（第 4 轮）缺失①补落的断言）：对象类型 report_template、动作 exported、修订号绑内容版本', () => {

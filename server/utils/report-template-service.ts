@@ -637,7 +637,7 @@ const EXPORT_TEMPLATE_KEYS = ['name', 'reportType', 'applicableStandardVersionCo
 
 /** 把一个模板修订组装成导出文件：适用标准版本按「版本编码」写（不带库内标识）；
  *  导出记业务事件（规格「报告地基」节：模板动作含导出——R04（第 4 轮）缺失①补落，对象类型 report_template） */
-export function buildReportTemplateExport(db: Dbx, templateId: number, actor: ReportActor, now: string): ExportedReportTemplateFile {
+export function exportReportTemplate(db: Dbx, templateId: number, actor: ReportActor, now: string): ExportedReportTemplateFile {
   const row = loadTemplateOrThrow(db, templateId)
   let applicableStandardVersionCode: string | null = null
   if (row.applicableStandardVersionId !== null) {

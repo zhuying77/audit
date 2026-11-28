@@ -9,7 +9,7 @@ import { useDb } from '../../../../db'
 import { reportTemplate } from '../../../../db/schema'
 import { recordOperation } from '../../../../utils/operation-log-service'
 import { requireReportActor, requireReportId } from '../../../../utils/report-http'
-import { buildReportTemplateExport, ReportTemplateNotFound, ReportTemplateRejected } from '../../../../utils/report-template-service'
+import { exportReportTemplate, ReportTemplateNotFound, ReportTemplateRejected } from '../../../../utils/report-template-service'
 import { domainResult } from '../../../../utils/http-errors'
 
 export default defineEventHandler((event) => {
@@ -17,7 +17,7 @@ export default defineEventHandler((event) => {
   const actor = requireReportActor(event, 'report.template.manage')
   const db = useDb()
   const now = new Date().toISOString()
-  const file = domainResult(() => buildReportTemplateExport(db, id, actor, now), {
+  const file = domainResult(() => exportReportTemplate(db, id, actor, now), {
     rejected: ReportTemplateRejected,
     missing: ReportTemplateNotFound,
     missingMessage: `报告模板修订 ${id} 不存在`,

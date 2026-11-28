@@ -17,6 +17,7 @@ import { and, desc, eq, isNotNull, ne, sql } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import { auditReport, businessEvent, registrationPeriod, standardVersion } from '../db/schema'
 import { DISCIPLINE_CODES } from './disciplines'
+import type { ReportActor } from './report-http'
 
 type Dbx = BetterSQLite3Database<typeof import('../db/schema')>
 const asDb = (db: unknown): Dbx => db as Dbx
@@ -29,8 +30,6 @@ export class PeriodNotFound extends Error {}
 function reject(message: string): never {
   throw new PeriodRejected(message)
 }
-
-import type { ReportActor } from './report-http'
 
 /** 适用专业（货运七专业——CAB（客舱）不适用，ITEM-05 口径）：注册期专业范围的候选集。
  *  模块内私有——plan-service.ts 已有一份同名的适用专业清单（PLAN-03 全面审计联动用），导出重名会被
@@ -346,7 +345,7 @@ export function listRegistrationPeriods(db: Dbx): PeriodListRow[] {
     .orderBy(desc(registrationPeriod.startsOn)).all()
   const counts = new Map<number, number>(db.select({ periodId: auditReport.registrationPeriodId, n: sql<number>`count(*)` })
     .from(auditReport)
-    .where(sql`registration_period_id is not null`)
+    .where(isNotNull(auditReport.registrationPeriodId))
     .groupBy(auditReport.registrationPeriodId).all()
     .map((r) => [r.periodId as number, Number(r.n)]))
   return rows.map(({ period, version }) => ({

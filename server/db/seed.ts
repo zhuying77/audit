@@ -234,7 +234,7 @@ const SEED_SETTINGS = [
   },
   {
     code: 'report_workflow', name: '任务报告审核流程',
-    // M4（里程碑 4，报告）工单 01 新增（配置编码从此十三类）。任务审计报告（AR）的审核流程配置驱动
+    // M4（里程碑 4，报告）工单 01 新增（配置编码从此十三类）。AR（审计报告）的审核流程配置驱动
     // （ADR-0001（架构决策记录第 1 号）裁剪 2 与 checklist_workflow/plan_workflow/confirmation_workflow/
     // rectify_workflow 先例；D1，2026-11-28 裁定同意）：单节点 review（审核）——提交审核 → 审核人
     // 通过即办结（办结＝签署留痕）或退回（意见必填）；审核权限由本配置指定（质量审计管理人员持有的
