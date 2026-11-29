@@ -488,8 +488,8 @@ const eventTagType = (action: string) =>
           <el-alert v-if="detail.report.sourceChange?.changed === true" type="warning" :closable="false"
             :title="detail.report.sourceChange.note ?? '源数据已变化，需新修订体现'" />
           <div class="toolbar-actions">
-            <el-tag v-if="detail.report.status === 'final'" type="success" size="small">有效修订 R{{ detail.report.revisionNo }}（已办结）</el-tag>
-            <el-tag v-else-if="detail.report.status === 'historical'" type="info" size="small">历史修订 R{{ detail.report.revisionNo }}</el-tag>
+            <el-tag v-if="detail.report.status === 'final'" type="success" size="small">有效修订 R{{ detail.report.revisionNo }}（第 {{ detail.report.revisionNo }} 修订，已办结）</el-tag>
+            <el-tag v-else-if="detail.report.status === 'historical'" type="info" size="small">历史修订 R{{ detail.report.revisionNo }}（第 {{ detail.report.revisionNo }} 修订）</el-tag>
             <el-button v-if="editable" type="warning" size="small" :loading="diffLoading" @click="openRefreshDiff">重新汇总</el-button>
             <el-button v-if="editable" type="primary" size="small" :loading="submitting" @click="submitReview">提交审核</el-button>
             <el-button v-if="detail.report.status === 'under_review' && canReview" type="success" size="small" @click="openReview">审核办理</el-button>

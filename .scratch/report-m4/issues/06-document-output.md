@@ -91,7 +91,7 @@ Status: done
 - `GET /api/reports/files/<fileId>` → 200，`content-type: application/vnd.openxmlformats-officedocument.wordprocessingml.document`，`content-disposition: attachment; filename="report-<id>"; filename*=UTF-8''CR-2-R2-%E6%AD%A3%E5%BC%8F.docx`（中文名编码形式），**文件头 `PK\x03\x04`**（docx 是 zip〔压缩包〕）、字节数一致；
 - `POST /api/reports/ar/4/export {format:pdf}` → `202707-SA-AR-NJFGS-001-R1-正式.pdf`（6,493,978 字节）；下载 → `content-type: application/pdf`，**文件头 `%PDF-1.7`**；
 - 负路径：未登录导出 **401**；审计员（无 report.export）导出 **403**＋下载 **403**；坏格式（xlsx）**400** 可读；审核中 AR（审计报告）导出 **400** 可读（「待审核办结或修改重提后再导出」）；不存在的报告 **404**；
-- **页面（内置浏览器实测）**：CR（符合性报告）管理页 → R2（有效）查看抽屉 →「导出 Word（微软文字格式）」「导出 PDF（便携文档格式）」两按钮渲染 → 点 Word → 页面消息「已生成「CR-2-R2-正式.docx」，开始下载」，操作日志落两行（生成＋`via:"download"`——window.open 实际命中了下载端点）；点 PDF → 同样两行（6.5MB 生成＋下载）；
+- **页面（内置浏览器实测）**：CR（符合性报告）管理页 → R2（有效）查看抽屉 →「导出 Word（微软文字处理格式）」「导出 PDF（便携文档格式）」两按钮渲染 → 点 Word（微软文字处理格式） → 页面消息「已生成「CR-2-R2-正式.docx」，开始下载」，操作日志落两行（生成＋`via:"download"`——window.open 实际命中了下载端点）；点 PDF（便携文档格式） → 同样两行（6.5MB 生成＋下载）；
 - 日志核对（隔离库 operation_log）：`report.export` 行带对象（audit_report 标识）、结果 success、详情含 fileId/fileName/format/revisionNo（复用与下载以 `reused`/`via` 区分）；`analysis.export` 行带面板名与行数。
 
 ### 2026-11-28 替用户先做的取舍（供窗口汇总延后账本）
