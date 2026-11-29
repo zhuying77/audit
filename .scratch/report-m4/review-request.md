@@ -1,11 +1,9 @@
-# 评审请求 R22：report-m4 工单 08「数据分析看板」（实施首审——低风险票一轮；编号沿 R04—R21 续编）
+# 评审请求 R25：report-m4 工单 09「收尾」（实施首审——低风险票一轮；编号沿 R04—R24 续编）
 
-- 评审范围：git diff 4d53505...cac9371（当前 HEAD：cac9371；固定点 4d53505＝工单 07 关票簿记）——差异全文另存 `data/tmp-r22.diff`（约 3050 行）：`server/utils/analysis-service.ts`（新建统计）、`server/utils/analysis-labels.ts`、`server/api/analysis/` 约十组接口、`app/pages/portal/analysis.vue`（四页签）、`default.vue` 侧栏第三项、`test/analysis-service.test.ts`（21 项）、package.json（echarts ^6.1.0——依赖恰一件）、工单 Comments（含中断与接手记录）
-- 实施背景（评审须知）：实施子代理准备冒烟阶段撞登录态失效中断——实现与测试完整（21 项单跑全过、typecheck〔类型检查〕退出码 0），窗口按「中断接手流程」补完探针与簿记；**实施者未留取舍清单与冒烟断言**——评审轴请对实现里的未声明口径（分母/筛选/维度/显示）多加独立判断
-- 规格来源：`.scratch/report-m4/spec.md`「数据分析看板（工单 08）」节（**四页口径唯一全列处——逐句对齐**）＋待用户裁定 D10（已裁定同意）；票面 `.scratch/report-m4/issues/08-analysis-dashboard.md`
-- 需求锚点：需求说明书 6.3 节 ANALYSIS-01—06 与 6.3.1—6.3.4 四小节原句、2.5 节统计概念、确认记录第 17/18 项
-- 规范来源：`docs/adr/`（两份——ADR-0002〔架构决策记录第 2 号〕「ECharts〔开源图表库〕演示必做」）、`AGENTS.md` 写作规范、`server/db/schema.ts`
-- 契约：工单 02 引擎 aggregateCoverage（**复用不另写——直连一致断言**）、工单 06 exportAnalysisExcel 签名（report.export 闸＋analysis.export 日志）
-- 窗口验证记录（供抽查，不代替评审）：typecheck 退出码 0（警告 0）、44 个文件 965 项全过（基线 944，＋21）、真实库一族 md5（信息摘要）前后一致、隔离库独立端口 3926 探针九项全过
-- 上一轮报告：无（本票首审；低风险票一轮「通过」即关票）
+- 评审范围：git diff ccbed23...eca55ae（当前 HEAD：eca55ae；固定点 ccbed23＝工单 08 关票簿记）——差异全文另存 `data/tmp-r25.diff`（约 1090 行）：`test/e2e-m4-reports.test.ts`（新建，1065 行 31 项——**唯一新增代码文件**）、工单 Comments（中断与接手记录＋登记核对清单落位＋四页下钻冒烟补做）
+- 实施背景（评审须知）：实施子代理撞项目令牌失效中断于清理进程阶段——端到端已完整（31 项单跑全过、typecheck〔类型检查〕退出码 0），窗口按「中断接手流程」补做四页下钻冒烟欠账（工单 08 留）、登记核对清单落位与簿记；**实施者未留取舍清单**——评审轴请独立判断
+- 规格来源：`.scratch/report-m4/spec.md` 义务①⑨（M2〔里程碑 2，计划与执行〕/M3〔里程碑 3，整改闭环〕落点消费核对）＋「Testing Decisions」「登记的新增与补登记」「演示剧本」；票面 `.scratch/report-m4/issues/09-wrapup.md`
+- 契约：M2/M3 端到端先例（`test/e2e-m2-plan-execution.test.ts` 建链步骤——数据准备复用不重造）、`test/helpers/` 既有助手、M2 落点〔评估/提交/实例/first_submitted_at（首次提交时间）只读、完成率三处直连、D19 通知行〕、M3 落点〔closed_at（关闭时间）/archived_at（归档时间）取数事实、六码共存、白名单二十、预警催办通知行〕
+- 窗口验证记录（供抽查，不代替评审）：typecheck 退出码 0（警告 0）、端到端单跑 31 项全过、**45 个文件 996 项全过**（基线 965，＋31）、真实库一族 md5（信息摘要）前后一致、四页下钻冒烟（趋势一条、三空态如实、重复候选提示在）
+- 上一轮报告：无（本票首审；低风险票一轮「通过」即关票——**关票后九票全关，进里程碑末三步**）
 - 输出：按协议第 5 节格式，结论三选一，每轴 400 字以内；评审发现须附 文件:行号＋引用原文
