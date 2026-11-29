@@ -130,9 +130,10 @@ describe('源文行（校核台对照用）', () => {
 
   it('每条条款的解析值都能在它的原文行里找到：左源文与右解析值确实对应（全册 77 条逐字段）', async () => {
     const { provisions, sources } = await parseGolden()
-    // 去掉行首的勾选框与私有区符号、去掉标记代码、各种空白（含不换行空格）归一成一个空格
-    const norm = (s: string) => MARKER_CODES.reduce((t, mk) => t.split(mk).join(' '), s)
-      .replace(/^[\ue000-\uf8ff\s]*☐\s*/, '').replace(/\s+/g, ' ').trim()
+    // 去掉私有区符号（源文件的修订标记，不是内容——解析器写入字段时同样去掉，2026-11-30）、行首的勾选框、
+    // 标记代码，各种空白（含不换行空格）归一成一个空格
+    const norm = (s: string) => MARKER_CODES.reduce((t, mk) => t.split(mk).join(' '), s.replace(/[\ue000-\uf8ff]/g, ''))
+      .replace(/^\s*☐\s*/, '').replace(/\s+/g, ' ').trim()
     const problems: string[] = []
     for (const p of provisions) {
       const rawLines = sources[`${p.discipline} ${p.code}`]

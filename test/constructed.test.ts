@@ -139,6 +139,58 @@ describe('构造样本：规则分支（按真实版式）', () => {
     expect(provisions[0].residuals.map((r) => r.line)).toEqual([long])
   })
 
+  // ---- 2026-11-30 核对 Ed18 Rev1 八册后补的三条规则 ----
+
+  it('条款号格行首带私有区符号（源文件修订标记）→ 仍识别为条款，不当成章节级表丢掉', async () => {
+    const rows = headRows('ORG 9.9.20', 'The Operator shall test.')
+    rows[0] = tr([tc(p('\ue003 \ue003ORG 9.9.20'))])
+    const { provisions, stats } = await parse(main(rows))
+    expect(provisions.map((x) => x.code)).toEqual(['9.9.20'])
+    expect(stats.tablesOther).toBe(0)
+    expect(provisions[0].residuals).toHaveLength(0)
+  })
+
+  it('正文格内嵌的适用性表 → 按行列写在正文之后，不报残余；性质与标记只看正文段落', async () => {
+    const ca = tbl([
+      tr([tc(p('Conformance Applicability'))]),
+      tr([tc(p('Specific to Aircraft Type')), tc(p('Included in Recurrent Training'))]),
+      tr([tc(p('Yes*')), tc(p('Yes (every 24 months)'))]),
+      tr([tc(p('* Footnote that should apply.'))]),
+    ])
+    const rows = headRows('CAB 9.9.21', 'The Operator shall train cabin crew. (GM)')
+    rows[1] = tr([tc(p('The Operator shall train cabin crew. (GM)') + ca)])
+    const { provisions, stats } = await parse(main(rows))
+    const prov = provisions[0]
+    expect(prov.residuals).toEqual([])
+    expect(prov.nature).toBe('S')
+    expect(prov.markers).toEqual(['(GM)'])
+    expect(prov.text).toBe([
+      'The Operator shall train cabin crew.',
+      'Conformance Applicability',
+      '| Specific to Aircraft Type | Included in Recurrent Training |',
+      '| Yes* | Yes (every 24 months) |',
+      '* Footnote that should apply.',
+    ].join('\n'))
+    expect(stats.embeddedTables).toBe(1)
+  })
+
+  it('指导材料格内嵌的说明表 → 与前后段落按原文顺序写入指导材料；段首的私有区符号去掉', async () => {
+    const table = tbl([
+      tr([tc(p('System')), tc(p('Location')), tc(p('Description'))]),
+      tr([tc(p('Shared')), tc(p('(i)')), tc(p('Shared between PIC and FOO.'))]),
+    ])
+    const rows = headRows('DSP 9.9.22', 'The Operator shall delegate.')
+    rows[5] = tr([tc(p('Guidance') + p('Before the table.') + table + p('\ue003 After the table.'))])
+    const { provisions } = await parse(main(rows))
+    expect(provisions[0].residuals).toEqual([])
+    expect(provisions[0].guidance).toBe([
+      'Before the table.',
+      '| System | Location | Description |',
+      '| Shared | (i) | Shared between PIC and FOO. |',
+      'After the table.',
+    ].join('\n'))
+  })
+
   it('不是 Word 文档（没有正文节点）→ 明确报错，而不是返回空结果', async () => {
     const zip = new JSZip()
     zip.file('word/document.xml', '<?xml version="1.0"?><other/>')

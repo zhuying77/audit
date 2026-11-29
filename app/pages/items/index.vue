@@ -340,7 +340,8 @@ onMounted(() => {
         </el-descriptions>
 
         <h4>标准要求（英文原文）</h4>
-        <p class="en">{{ drawer.textEn }}</p>
+        <!-- 正文格内嵌的适用性表（Conformance Applicability）随正文还原成表格（StandardText） -->
+        <StandardText :text="drawer.textEn" />
 
         <h4>中文要求</h4>
         <p class="pending-zh">待翻译（本阶段只入库英文原文，不引入演示翻译）</p>
@@ -358,8 +359,17 @@ onMounted(() => {
         <p v-else class="muted">无</p>
 
         <h4>指导材料</h4>
-        <p v-if="drawer.guidance" class="en pre">{{ drawer.guidance }}</p>
+        <StandardText v-if="drawer.guidance" :text="drawer.guidance" />
         <p v-else class="muted">无</p>
+
+        <!-- 引用的章节级表（需求 ITEM-06）：正文或指导材料提到的「Table x.y」，原文按行列展示；外部文件的表号照实说明 -->
+        <template v-if="drawer.referencedTables.length">
+          <h4>引用的章节级表（{{ drawer.referencedTables.length }} 张）</h4>
+          <div v-for="t in drawer.referencedTables" :key="t.no" class="ref-table">
+            <template v-if="t.lines.length"><StandardText :text="t.lines.join('\n')" /></template>
+            <p v-else class="muted">Table {{ t.no }}：不在已发布的标准分册里（可能出自 DGR（危险品规则）等外部文件，或对应分册尚未发布）。</p>
+          </div>
+        </template>
 
         <template v-if="drawer.maturity">
           <h4>成熟度评估（{{ criterionCount(drawer) }} 条判据，三档）</h4>
@@ -451,6 +461,7 @@ onMounted(() => {
 h4 { margin: 16px 0 6px; font-size: 13px; color: #23516f; }
 .en { margin: 0; font-size: 13px; line-height: 1.6; }
 .pre { white-space: pre-line; }
+.ref-table { margin-bottom: 8px; padding: 8px 10px; border: 1px solid #e4ebf0; border-radius: 3px; background: #fafcfd; }
 .pending-zh { margin: 0; padding: 8px 10px; background: #f4f4f5; border-radius: 4px; color: #909399; font-size: 13px; }
 .five { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.9; }
 .actions { margin: 0; padding-left: 18px; }

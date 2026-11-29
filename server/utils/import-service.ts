@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:f
 import { and, asc, eq } from 'drizzle-orm'
 import { useDb } from '../db'
 import { importBatch, importItemResult } from '../db/schema'
-import { KIND_STRUCTURAL, parseIsmDocx, REQUIRED_FIELDS, type ParseStats, type Provision } from './ism-parser'
+import { KIND_STRUCTURAL, parseIsmDocx, REQUIRED_FIELDS, type ChapterTable, type ParseStats, type Provision } from './ism-parser'
 
 /** 存档根目录：可由环境变量覆盖，供测试指向专属目录——测试不得触碰真实存档。下载接口也用它来限定可访问的文件范围 */
 export const uploadDir = () => process.env.UPLOAD_DIR ?? 'data/uploads'
@@ -83,7 +83,7 @@ export async function importDocx(
   const [existing] = db.select().from(importBatch).where(eq(importBatch.fileHash, fileHash)).limit(1).all()
   if (existing) return duplicateOf(existing)
 
-  const { provisions, sources, annexes, stats } = await parseIsmDocx(data)
+  const { provisions, sources, annexes, chapterTables, stats } = await parseIsmDocx(data)
   if (!provisions.length)
     throw new ImportRejected('未在该文件中识别到条款结构（主表），请确认上传的是 ISM（IOSA 标准手册）专业分册')
 
@@ -107,7 +107,8 @@ export async function importDocx(
         fileName, fileHash, versionCode, importer,
         importerUserId: options.importerUserId, // 未传时为 undefined：列保持空（演示期现状，存量不回填）
         importTime,
-        uploadPath, statsJson: JSON.stringify(stats),
+        // 章节级表随统计一起存（不改表结构）：导入页列示、条款详情按表号引用（需求 ITEM-06）
+        uploadPath, statsJson: JSON.stringify({ ...stats, chapterTables }),
       }).run()
       const id = Number(ins.lastInsertRowid)
       for (const p of provisions) {
@@ -179,7 +180,15 @@ export interface BatchDetail {
   batch: { id: number; fileName: string; fileHash: string; versionCode: string; importer: string; importTime: string; status: string; uploadPath: string }
   archiveExists: boolean
   stats: ParseStats
+  /** 章节级表（原文行列）；2026-11-30 之前导入的批次没有存，为空数组 */
+  chapterTables: ChapterTable[]
   subsections: { code: string; title: string; count: number }[]
+}
+
+/** 批次统计列里的章节级表（与统计同存，见 importDocx）；拆开返回，统计部分形状不变 */
+export function splitStatsJson(statsJson: string): { stats: ParseStats; chapterTables: ChapterTable[] } {
+  const { chapterTables = [], ...stats } = JSON.parse(statsJson) as ParseStats & { chapterTables?: ChapterTable[] }
+  return { stats: stats as ParseStats, chapterTables }
 }
 
 export function getBatch(id: number): BatchDetail | null {
@@ -200,7 +209,7 @@ export function getBatch(id: number): BatchDetail | null {
       importer: b.importer, importTime: b.importTime, status: b.status, uploadPath: b.uploadPath,
     },
     archiveExists: !!b.uploadPath && existsSync(b.uploadPath), // 存档路径为空或文件不在时如实暴露
-    stats: JSON.parse(b.statsJson) as ParseStats,
+    ...splitStatsJson(b.statsJson),
     subsections: [...bySub.entries()].map(([code, v]) => ({ code, title: v.title, count: v.count }))
       .sort((a, z) => a.code.localeCompare(z.code, undefined, { numeric: true })),
   }

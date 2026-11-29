@@ -329,7 +329,7 @@ onMounted(() => {
             <template #default="{ row }">
               <div class="provision">
                 <h4>标准要求（英文原文）</h4>
-                <p class="en pre">{{ row.content?.textEn ?? '—' }}</p>
+                <StandardText v-if="row.content?.textEn" :text="row.content.textEn" /><p v-else class="en">—</p>
                 <h4>中文正文</h4>
                 <p>{{ row.content?.textZh || '待翻译（演示期发布只入库英文原文）' }}</p>
                 <h4>指导材料</h4>

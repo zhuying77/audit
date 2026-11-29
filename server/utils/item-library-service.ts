@@ -7,10 +7,11 @@
 import { and, asc, eq, like, or, sql, type SQL } from 'drizzle-orm'
 import { useDb } from '../db'
 import {
-  auditItem, importItemResult, maturityCriteria, standardDiscipline,
+  auditItem, importBatch, importItemResult, maturityCriteria, standardDiscipline,
   standardSubsection, standardVersion,
 } from '../db/schema'
-import { clampPage } from './import-service'
+import { clampPage, splitStatsJson } from './import-service'
+import { chapterTableNo, referencedTableNos, type ChapterTable } from './ism-parser'
 import { DISCIPLINE_CODES, disciplineDisplayName } from './disciplines'
 
 // ---------- 查询与展示类型 ----------
@@ -52,6 +53,8 @@ export interface ItemDetail extends LibraryItemRow {
   } | null
   /** 附件引用（D7：只标记，不提取内容；下载走标准导入页的批次原件） */
   annex: { hasAnnex: boolean; batchId: number | null }
+  /** 正文或指导材料里提到的「Table x.y」对应的章节级表原文（同一批次；找不到的表号也列出、lines 为空） */
+  referencedTables: { no: string; title: string | null; lines: string[] }[]
 }
 
 export interface ChecklistGroup {
@@ -210,6 +213,22 @@ export function getItemDetail(id: number): ItemDetail | null {
     if (result) annex = { hasAnnex: result.hasAnnex, batchId: result.batchId }
   }
 
+  // 引用的章节级表（需求 ITEM-06）：正文/指导材料里的「Table x.y」→ 章节级表原文。
+  // ISM（IOSA 标准手册）的表号全书唯一（表号首位＝分册的章号：1 组织、2 飞行、3 签派、4 维修、5 客舱、6 地面保障、7 货运、8 安保），
+  // 条款常引用别的分册的表（如货运 1.5.3 引用组织的 Table 1.1），所以在同一标准版本已发布的全部批次里找；
+  // 9.x 等指向 DGR（危险品规则）等外部文件的表号找不到，照实返回空内容
+  const tableNos = referencedTableNos(it.textEn, it.guidance)
+  let chapterTables: ChapterTable[] = []
+  if (tableNos.length) {
+    const batches = db.select({ statsJson: importBatch.statsJson }).from(importBatch)
+      .where(and(eq(importBatch.versionCode, it.versionCode), eq(importBatch.status, 'published'))).all()
+    chapterTables = batches.flatMap((b) => splitStatsJson(b.statsJson).chapterTables)
+  }
+  const referencedTables = tableNos.map((no) => {
+    const t = chapterTables.find((c) => chapterTableNo(c.title) === no)
+    return { no, title: t?.title ?? null, lines: t?.lines ?? [] }
+  })
+
   return {
     id: it.id, code: it.code, versionCode: it.versionCode,
     disciplineCode: it.disciplineCode,
@@ -224,6 +243,7 @@ export function getItemDetail(id: number): ItemDetail | null {
       : null,
     versionName: ver?.name ?? it.versionCode,
     annex,
+    referencedTables,
   }
 }
 

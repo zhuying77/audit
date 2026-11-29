@@ -599,7 +599,7 @@ const assessedCount = computed(() => (detail.value?.items ?? []).filter((i) => i
           <!-- 来源内容（读实例快照） -->
           <div class="source">
             <template v-if="selected.sourceType === 'standard'">
-              <p class="source-text">{{ selected.source.textEn }}</p>
+              <StandardText class="source-text" :text="selected.source.textEn" />
               <p v-if="selected.source.textZh" class="source-text zh">{{ selected.source.textZh }}</p>
               <p v-if="selected.source.checkInstruction" class="muted">检查说明：{{ selected.source.checkInstruction }}</p>
             </template>

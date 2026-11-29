@@ -31,6 +31,7 @@ const residualAck = ref(false) // 「已知悉未识别残余（N 条）」：�
 const collision = ref<DiffReport | null>(null) // 发布被唯一键拦截时给出的差异报告
 const diffView = ref<DiffReport | null>(null) // 已发布批次手动打开的差异报告
 const summary = ref<PublishSummary | null>(null) // 本次发布成功的结果摘要
+const chapterOpen = ref(false) // 章节级表清单的展开状态
 const pdfChecking = ref(false)
 const pdfReport = ref<PdfCheckReport | null>(null)
 const pdfInput = ref<HTMLInputElement | null>(null)
@@ -388,6 +389,24 @@ const criterionCount = (m: BatchItemRow['provision']['maturity']) =>
         <el-col :span="4"><el-card><b>{{ detail.stats.withMa }}</b><p>带 [MA]（成熟度评估）</p></el-card></el-col>
       </el-row>
 
+      <!-- 格内嵌表与章节级表（需求 ITEM-06：表格不得无提示丢失）。带表号的章节级表集中排在分册末尾，不标所在子部分（会误标成最后一个子部分）。嵌表已写进所在条款的正文或指导材料；
+           章节级表不是条款、不入条款库，原文随批次保存，条款详情按「Table x.y」引用展示 -->
+      <el-alert v-if="(detail.stats.embeddedTables ?? 0) > 0 || detail.chapterTables.length" type="info" :closable="false" class="table-note">
+        <template #title>
+          本分册条款格内嵌表 {{ detail.stats.embeddedTables ?? 0 }} 张（已按原位置写入正文或指导材料）；
+          章节级表 {{ detail.chapterTables.length }} 张（不是条款、不入条款库，原文随批次保存，条款详情里按表号引用展示）。
+          <el-button v-if="detail.chapterTables.length" link type="primary" size="small" @click="chapterOpen = !chapterOpen">
+            {{ chapterOpen ? '收起章节级表' : '查看章节级表' }}
+          </el-button>
+        </template>
+      </el-alert>
+      <el-collapse v-if="chapterOpen" class="chapter-tables">
+        <el-collapse-item v-for="(t, i) in detail.chapterTables" :key="i" :name="i"
+          :title="`${t.subsection && !/^Tables? \d/.test(t.title) ? `${t.subsection.split(' ')[0]} · ` : ''}${t.title.length > 80 ? `${t.title.slice(0, 80)}…` : t.title}`">
+          <StandardText :text="t.lines.join('\n')" />
+        </el-collapse-item>
+      </el-collapse>
+
       <p class="muted batch-line">
         批次 {{ detail.batch.id }} · {{ detail.batch.fileName }} · 导入人 {{ detail.batch.importer }} · {{ fmtTime(detail.batch.importTime) }}
         · 文件散列 {{ detail.batch.fileHash.slice(0, 12) }}…
@@ -515,6 +534,8 @@ const criterionCount = (m: BatchItemRow['provision']['maturity']) =>
 .muted { color: #909399; font-size: 12px; }
 .en { font-size: 13px; line-height: 1.6; }
 .pre { white-space: pre-line; }
+.table-note { margin: 10px 0 6px; }
+.chapter-tables { margin-bottom: 8px; }
 .sub-label { margin: 6px 0 2px; font-size: 12px; color: #606266; }
 .tier { margin-bottom: 12px; }
 .residual { margin-bottom: 6px; }

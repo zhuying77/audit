@@ -21,6 +21,12 @@ sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 MARKERS = ['[MA]', '(GM)', '►', '[SMS]', '[PCO]']  # 不含 <AC>：Ed18 的 11 个分册均未出现且无定义（2026-11-23 核实）
 CHECKBOX = '\u2610'  # ☐
 PUA = re.compile(r'^[\ue000-\uf8ff]+\s*')  # 行首私有区字体符号（如 0xE003），判定前剥离
+PUA_ANY = re.compile(r'[\ue000-\uf8ff]')
+
+
+def clean_lines(lines):
+    """写入正文与指导材料的段落：去掉私有区字体符号（源文件段首的修订标记），去掉后为空的不写入（2026-11-30，与 Node 实现同规则）"""
+    return [y for y in (PUA_ANY.sub('', x).strip() for x in lines) if y]
 
 
 def para_lines(fragment):
@@ -137,13 +143,14 @@ def parse_main_table(tbl_xml, prov, subsection):
             body_done = True
         elif head.startswith('Guidance'):
             prov.account['skipped'] += 1  # 标题
-            prov.guidance = '\n'.join(paras[1:])
+            prov.guidance = '\n'.join(clean_lines(paras[1:]))
             prov.account['stored'] += len(paras) - 1
             body_done = True
         elif ri == 2 or not body_done:
             # 正文区（条款号行之后、五选一之前），可能多段
             for x in paras:
-                prov.text = (prov.text + ' ' + x).strip() if prov.text else x
+                for y in clean_lines([x]):
+                    prov.text = (prov.text + ' ' + y).strip() if prov.text else y
                 prov.account['stored'] += 1
             body_done = True
         else:
