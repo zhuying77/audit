@@ -45,7 +45,16 @@ const CHART_COLORS = ['#006da6', '#4da3d8', '#9dcbe8', '#0a5c8f', '#17b8dd', '#c
 // ---------- 页签与公共小件 ----------
 
 type PaneName = 'trend' | 'repeat' | 'closing' | 'coverage'
-const activeTab = ref<PaneName>('trend')
+const PANES: PaneName[] = ['trend', 'repeat', 'closing', 'coverage']
+// 当前分析页由地址里的 tab 参数决定（UI（用户界面）对齐切片：四个分析在框架页签条上切换，见 app/utils/nav.ts）；
+// 没有或不认识时为「不符合项趋势」。页面内原有的 el-tabs 只保留内容切换、隐藏自己的页签头
+const route = useRoute()
+function paneFromQuery(): PaneName {
+  const q = route.query.tab
+  return typeof q === 'string' && (PANES as string[]).includes(q) ? q as PaneName : 'trend'
+}
+const activeTab = ref<PaneName>(paneFromQuery())
+watch(() => route.query.tab, () => { activeTab.value = paneFromQuery() })
 const paneLoaded = ref<Record<PaneName, boolean>>({ trend: false, repeat: false, closing: false, coverage: false })
 
 /** 责任单位下拉（组织树拉平——与台账页同款取数） */
@@ -450,7 +459,7 @@ async function activatePane(pane: PaneName) {
 }
 
 watch(activeTab, (pane) => { void activatePane(pane) })
-onMounted(() => { void activatePane('trend') })
+onMounted(() => { void activatePane(activeTab.value) })
 
 const onResize = () => { trendChart?.resize(); repeatChart?.resize(); backlogChart?.resize(); coverageChart?.resize() }
 onBeforeUnmount(() => {
@@ -910,7 +919,9 @@ async function exportDetail() {
 .push { margin-left: auto; }
 .link { color: var(--el-color-primary); text-decoration: none; }
 .muted { color: #909399; font-size: 12px; }
-.pane-tabs { background: #fff; border: 1px solid #e4e7ed; border-radius: 4px; padding: 4px 14px 14px; }
+.pane-tabs { background: #fff; border: 1px solid #e4e7ed; border-radius: 4px; padding: 14px; }
+/* 页签头交给框架页签条（见脚本里 activeTab 的说明） */
+.pane-tabs :deep(.el-tabs__header) { display: none; }
 .pane-alert { margin-bottom: 8px; }
 .caliber-bar {
   border: 1px dashed #b3d4ea; border-radius: 4px; background: #f4f9fd;

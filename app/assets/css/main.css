@@ -25,6 +25,10 @@ html:root {
 .content h2 {
   margin: 0 0 12px; font-size: 16px; font-weight: 600; color: #23516f;
 }
+/* UI（用户界面）对齐切片：页面名称改由框架顶部页签条显示（与原型一致，原型内容区没有页面大标题），
+   页面根节点下直接的静态 h2 标题不再显示；嵌在页头行里的标题（.page-head 等）与带动态信息的标题照常显示。
+   标准导入的人工校核页（.review）保留标题——「人工校核」这一步页签条上看不出来 */
+.content > div:not(.review) > h2:first-of-type { display: none; }
 .filterbar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 18px; padding: 4px 0 12px; }
 .filterbar .field { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
 .filterbar .field > label { color: #7f909c; font-size: 12px; }
