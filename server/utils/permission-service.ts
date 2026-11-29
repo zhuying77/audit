@@ -48,7 +48,7 @@ export const PERMISSIONS = {
   'rectify.verify': '验证办理（默认带出原发现审计员）',
   'ledger.manage': '台账管理动作：受控撤销、观察项处置、催办、SMS（安全管理体系）推送',
   'report.template.manage': '注册期维护、报告模板管理与输出参数配置',
-  'report.write': 'CR（符合性报告）汇编与草稿编辑、AR（审计报告）起草与提交（AR 另开放任务组长——任务角色）',
+  'report.write': 'CR（符合性报告）汇编与草稿编辑、AR（审计报告）起草与提交（AR（审计报告）另开放任务组长——任务角色）',
   'report.review': 'AR（审计报告）审核与办结',
   'report.finalize': 'CR（符合性报告）定稿',
   'report.export': '报告文件（Word（微软文字处理格式）/PDF（便携文档格式））与看板明细导出',

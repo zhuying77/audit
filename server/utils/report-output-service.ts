@@ -5,7 +5,7 @@
 //   水印＝pdf-lib 叠加层（内容/透明度/位置/角度——PDF-02）、Excel（表格软件格式）＝exceljs；
 // - 章节内容不另写第二套装配：CR（符合性报告）取 getCrPreview（工单 03 的预览装配），AR（审计报告）取
 //   getArReportDetail（工单 05 的详情装配）；版式对拍基准＝2025 CR（符合性报告）样例
-//   （materials/sample/IOSAConformanceReport (2025年).pdf，CR12/ISM17〔IOSA 标准手册第 17 版〕格式）
+//   （materials/sample/IOSAConformanceReport (2025年).pdf，CR12〔符合性报告（CR）第 12 版〕/ISM17〔IOSA 标准手册第 17 版〕格式）
 //   ——逐条 ISARP（IOSA 标准与建议措施）表列照样例 Table 1.2 八列（Section/ISARP/审计日期/审计员/参考文件/
 //   符合性状态/不符合描述或不适用原因/数据库引用）；版式验证前置的人工比对记录见工单 06 Comments；
 // - 输出参数（PDF-03）：按报告行 output_parameters_json（输出参数快照——工单 03/05 创建时定格）驱动
@@ -194,7 +194,7 @@ function cell(text: string, options: { header?: boolean, widthPct?: number, alig
   })
 }
 
-/** docx 表格：首行 tableHeader（跨页重复表头——Word 侧对应 PDF-01 的跨页表头） */
+/** docx 表格：首行 tableHeader（跨页重复表头——Word（微软文字处理格式）侧对应 PDF-01 的跨页表头） */
 function docxTable(headerCells: TableCell[], rows: TableCell[][]): Table {
   return new Table({
     width: { size: 100, type: WidthType.PERCENTAGE },
@@ -226,7 +226,7 @@ function docxParagraphs(text: string | null | undefined, size = 21): Paragraph[]
   return value.split('\n').map((line) => new Paragraph({ spacing: { after: 80 }, children: [new TextRun({ text: line, size })] }))
 }
 
-// ---------- CR（符合性报告）Word 版（docx）：章节照模板快照与预览装配 ----------
+// ---------- CR（符合性报告）Word（微软文字处理格式）版（docx）：章节照模板快照与预览装配 ----------
 
 /** 逐条 ISARP（IOSA 标准与建议措施）表的八列列头（对拍样例 Table 1.2；en＝样例原文，zh＝中文对照） */
 const ISARP_TABLE_HEADERS = {
@@ -234,7 +234,7 @@ const ISARP_TABLE_HEADERS = {
   zh: ['专业（Section）', '条款（ISARP）', '最近审计日期', '审计员', '参考文件', '符合性状态', '不符合描述或不适用原因', '数据库引用'],
 } as const
 
-/** 条款编号拆两段：样例 Section 与 ISARP 分列（如「ORG 1.1.1」→「ORG」＋「1.1.1」；无空格整段入 ISARP 列） */
+/** 条款编号拆两段：样例 Section 与 ISARP（IOSA 标准与建议措施）分列（如「ORG 1.1.1」→「ORG」＋「1.1.1」；无空格整段入 ISARP 列） */
 function splitItemCode(entryKey: string): [string, string] {
   const sp = entryKey.indexOf(' ')
   return sp > 0 ? [entryKey.slice(0, sp), entryKey.slice(sp + 1)] : ['', entryKey]
@@ -280,7 +280,7 @@ function coverageRows(coverage: CrPreview['coverage']): { overall: string[]; gro
   return { overall, groups }
 }
 
-/** CR（符合性报告）Word 文档构造（数据来自 getCrPreview——章节顺序与显隐照模板快照；不另写第二套装配） */
+/** CR（符合性报告）Word（微软文字处理格式）文档构造（数据来自 getCrPreview——章节顺序与显隐照模板快照；不另写第二套装配） */
 export function buildCrWordDocument(preview: CrPreview, output: ReportOutputValue, generatedOn: string): Document {
   const language = preview.cover.language
   const en = language === 'en'
@@ -432,9 +432,9 @@ export function buildCrWordDocument(preview: CrPreview, output: ReportOutputValu
   })
 }
 
-// ---------- AR（审计报告）Word 版（docx）：四章正文＋实施统计表＋关联问题清单＋未实施范围区块 ----------
+// ---------- AR（审计报告）Word（微软文字处理格式）版（docx）：四章正文＋实施统计表＋关联问题清单＋未实施范围区块 ----------
 
-/** AR（审计报告）Word 文档构造（数据来自 getArReportDetail——预填、四章正文与采用行照详情装配） */
+/** AR（审计报告）Word（微软文字处理格式）文档构造（数据来自 getArReportDetail——预填、四章正文与采用行照详情装配） */
 export function buildArWordDocument(detail: ArReportDetail, output: ReportOutputValue, generatedOn: string): Document {
   const statusWord = exportStatusLabel(detail.report.status, detail.report.revisionNo, true)
   const fontName = output.fonts[0]?.family ?? 'Noto Sans SC（思源黑体）'
@@ -589,7 +589,7 @@ function pdfCell(text: string, header = false): { text: string, bold?: boolean, 
     : { text, fontSize: 8 }
 }
 
-/** pdfmake 表格线（浅灰蓝细线——与 Word 版同色） */
+/** pdfmake 表格线（浅灰蓝细线——与 Word（微软文字处理格式）版同色） */
 const PDF_TABLE_LAYOUT = {
   hLineWidth: () => 0.5,
   vLineWidth: () => 0.5,
@@ -601,7 +601,7 @@ const PDF_TABLE_LAYOUT = {
   paddingBottom: () => 2.5,
 } as const
 
-/** CR（符合性报告）的 PDF（便携文档格式）内容（与 Word 版同一份预览装配；跨页表头 headerRows＝1——PDF-01） */
+/** CR（符合性报告）的 PDF（便携文档格式）内容（与 Word（微软文字处理格式）版同一份预览装配；跨页表头 headerRows＝1——PDF-01） */
 function crPdfContent(preview: CrPreview, generatedOn: string): unknown[] {
   const en = preview.cover.language === 'en'
   const statusWord = preview.cover.statusLabel.includes('草稿') ? '草稿' : preview.cover.statusLabel.includes('历史') ? `历史修订 R${preview.cover.revisionNo}（第 ${preview.cover.revisionNo} 修订）` : '正式'
@@ -742,7 +742,7 @@ function arPdfContent(detail: ArReportDetail, generatedOn: string): unknown[] {
 }
 
 /** 生成 PDF（便携文档格式）字节（pdfmake 排版：A4〔纸张尺寸〕、方向、边距、页眉状态标识与页码——PDF-01/07；
- *  装配内容与 Word 版同一份预览/详情——不另写第二套装配） */
+ *  装配内容与 Word（微软文字处理格式）版同一份预览/详情——不另写第二套装配） */
 async function buildReportPdfBytes(db: Dbx, row: typeof auditReport.$inferSelect, output: ReportOutputValue, generatedOn: string): Promise<Buffer> {
   ensurePdfmakeFonts()
   const content = row.reportType === 'conformance'
@@ -820,7 +820,7 @@ async function stampWatermark(pdfBytes: Buffer, watermark: ReportOutputValue['wa
 // ---------- 生成入口（装配→生成→入存档→记日志） ----------
 
 /**
- * Word（微软文字处理格式）字节的规范化（确定性）：docx（Word 生成库）把生成时刻写进 docProps/core.xml
+ * Word（微软文字处理格式）字节的规范化（确定性）：docx（Word（微软文字处理格式）生成库）把生成时刻写进 docProps/core.xml
  * 的 dcterms:created/modified（都柏林核心元数据时间戳）——同一份内容两次生成字节不同，同日重复导出会
  * 绕开「同内容复用」直落新行。这里重写两处时间戳为导出时刻（now）并固定 zip（压缩包）条目日期，
  * 使「内容＋导出时刻」决定字节——幂等复用成立（PDF〔便携文档格式〕侧 pdfmake 的字体子集含时变字节，
@@ -935,17 +935,18 @@ async function generateAndArchive(
   }
 }
 
-/** CR（符合性报告）Word（微软文字处理格式）版导出（docx） */
-export function generateCrWord(db: Dbx, actor: ReportActor, reportId: number, now: string): Promise<ReportExportResult> {
+/** 报告 Word（微软文字处理格式）版导出（docx）——排版按报告行类型分派（CR〔符合性报告〕与 AR〔审计报告〕正文不同、装档与留痕同构） */
+export function generateReportWord(db: Dbx, actor: ReportActor, reportId: number, now: string): Promise<ReportExportResult> {
   return generateAndArchive(db, actor, reportId, 'word', now)
 }
 
-/** AR（审计报告）Word（微软文字处理格式）版导出（docx） */
-export function generateArWord(db: Dbx, actor: ReportActor, reportId: number, now: string): Promise<ReportExportResult> {
-  return generateAndArchive(db, actor, reportId, 'word', now)
-}
+/** CR（符合性报告）Word（微软文字处理格式）版导出（docx）——与 AR（审计报告）版同体（分派实靠报告行类型），旧名别名 */
+export const generateCrWord = generateReportWord
 
-/** 报告 PDF（便携文档格式）版导出（pdfmake 排版＋pdf-lib 水印——CR 与 AR 按报告类型分派） */
+/** AR（审计报告）Word（微软文字处理格式）版导出（docx）——与 CR（符合性报告）版同体（分派实靠报告行类型），旧名别名 */
+export const generateArWord = generateReportWord
+
+/** 报告 PDF（便携文档格式）版导出（pdfmake 排版＋pdf-lib 水印——CR（符合性报告）与 AR（审计报告）按报告类型分派） */
 export function generateReportPdf(db: Dbx, actor: ReportActor, reportId: number, now: string): Promise<ReportExportResult> {
   return generateAndArchive(db, actor, reportId, 'pdf', now)
 }
@@ -1036,7 +1037,7 @@ export function sanitizeCellText(value: unknown): string | number {
   return /^[=+\-@\t\r]/.test(text) ? `'${text}` : text
 }
 
-/** Excel 导出的结果（接口层直接作为附件流送；本票不入存档——页面归工单 08，取舍见工单 Comments） */
+/** Excel（表格软件格式）导出的结果（接口层直接作为附件流送；本票不入存档——页面归工单 08，取舍见工单 Comments） */
 export interface AnalysisExcelResult {
   fileName: string
   data: Buffer

@@ -28,7 +28,8 @@ export function forbidden(message: string): H3Error {
  * 数据约定（.scratch/checklist-m1/spec.md）：领域异常到接口响应的映射用一个共用函数，不每个模块抄一份。
  * M2（里程碑 2，计划与执行）工单 05 起加可选「无权」异常类（转 403，执行侧的分工校验异常用——共用函数此前不支持 403，执行侧曾因此另写一份，R13（第 13 轮）评审后收回）。
  */
-export function domainResult<T>(run: () => T, errors: {
+/** 领域异常映射的入参形状（同步与异步版共用——各异常类与空值 404 文案由调用方传入） */
+interface DomainErrorMap {
   /** 操作被业务规则拒绝（400）时抛的异常类；纯读接口可省略 */
   rejected?: new (message: string) => Error
   /** 目标对象不存在（404）时抛的异常类 */
@@ -37,16 +38,23 @@ export function domainResult<T>(run: () => T, errors: {
   missingMessage: string
   /** 无权操作（403）时抛的异常类；无权限形态的接口可省略 */
   forbidden?: new (message: string) => Error
-}): T {
+}
+
+/** catch（捕获）链共用的映射小件：命中三类领域异常时换成对应的接口响应（400/403/404），其余原样返回由调用方再抛——同步与异步版逐字同构，抽这一份 */
+function mapDomainError(e: unknown, errors: DomainErrorMap): unknown {
+  if (errors.rejected && e instanceof errors.rejected) return badRequest(e.message)
+  if (errors.forbidden && e instanceof errors.forbidden) return forbidden(e.message)
+  if (e instanceof errors.missing) return notFound(e.message)
+  return e
+}
+
+export function domainResult<T>(run: () => T, errors: DomainErrorMap): T {
   try {
     const result = run()
     if (result === null) throw notFound(errors.missingMessage)
     return result
   } catch (e) {
-    if (errors.rejected && e instanceof errors.rejected) throw badRequest(e.message)
-    if (errors.forbidden && e instanceof errors.forbidden) throw forbidden(e.message)
-    if (e instanceof errors.missing) throw notFound(e.message)
-    throw e
+    throw mapDomainError(e, errors)
   }
 }
 
@@ -62,21 +70,13 @@ export function missingTableReason(error: unknown): string | null {
  * await 纳入 try——同步版的 catch 只拦回调同步抛出的异常，异步回调的拒绝会逃逸成 500（工单 06 的
  * 导出接口在真实冒烟里实测踩中）。既有同步调用方不受影响。
  */
-export async function domainResultAsync<T>(run: () => Promise<T>, errors: {
-  rejected?: new (message: string) => Error
-  missing: new (message: string) => Error
-  missingMessage: string
-  forbidden?: new (message: string) => Error
-}): Promise<T> {
+export async function domainResultAsync<T>(run: () => Promise<T>, errors: DomainErrorMap): Promise<T> {
   try {
     const result = await run()
     if (result === null) throw notFound(errors.missingMessage)
     return result
   } catch (e) {
-    if (errors.rejected && e instanceof errors.rejected) throw badRequest(e.message)
-    if (errors.forbidden && e instanceof errors.forbidden) throw forbidden(e.message)
-    if (e instanceof errors.missing) throw notFound(e.message)
-    throw e
+    throw mapDomainError(e, errors)
   }
 }
 

@@ -196,6 +196,38 @@ function nameMaps(db: Dbx) {
   return { units, entries, tasks, checklists }
 }
 
+/** 按出现的对象标识批量装载各对象类型的业务行（待办与已办共用装载器——问题/确认单/延期/报告/批次/计划变更/提交与实例一次取齐，演示规模避免逐行回查；问题行含确认单与延期申请的关联行） */
+function loadEventObjects(db: Dbx, events: (typeof businessEvent.$inferSelect)[]) {
+  const idsOf = (type: string) => events.filter((e) => e.objectType === type).map((e) => e.objectId)
+  const submissionRows = idsOf('execution_submission').length
+    ? db.select().from(executionSubmission).where(inArray(executionSubmission.id, idsOf('execution_submission'))).all()
+    : []
+  const executionIds = new Set<number>([...idsOf('checklist_execution'), ...submissionRows.map((s) => s.executionId)])
+  const executionById = new Map<number, typeof checklistExecution.$inferSelect>((executionIds.size
+    ? db.select().from(checklistExecution).where(inArray(checklistExecution.id, [...executionIds])).all()
+    : []).map((r) => [r.id, r]))
+  const confirmationRows = idsOf('problem_confirmation').length
+    ? db.select().from(problemConfirmation).where(inArray(problemConfirmation.id, idsOf('problem_confirmation'))).all()
+    : []
+  const extensionRows = idsOf('extension_request').length
+    ? db.select().from(extensionRequest).where(inArray(extensionRequest.id, idsOf('extension_request'))).all()
+    : []
+  const issueIds = new Set<number>([...idsOf('issue'), ...confirmationRows.map((c) => c.issueId), ...extensionRows.map((x) => x.issueId)])
+  const issueById = new Map<number, typeof issue.$inferSelect>((issueIds.size
+    ? db.select().from(issue).where(inArray(issue.id, [...issueIds])).all()
+    : []).map((r) => [r.id, r]))
+  const reportById = new Map<number, typeof auditReport.$inferSelect>((idsOf('audit_report').length
+    ? db.select().from(auditReport).where(inArray(auditReport.id, idsOf('audit_report'))).all()
+    : []).map((r) => [r.id, r]))
+  const batchById = new Map<number, typeof auditPlanBatch.$inferSelect>((idsOf('audit_plan_batch').length
+    ? db.select().from(auditPlanBatch).where(inArray(auditPlanBatch.id, idsOf('audit_plan_batch'))).all()
+    : []).map((r) => [r.id, r]))
+  const changeById = new Map<number, typeof planChange.$inferSelect>((idsOf('plan_change').length
+    ? db.select().from(planChange).where(inArray(planChange.id, idsOf('plan_change'))).all()
+    : []).map((r) => [r.id, r]))
+  return { submissionRows, executionById, issueById, confirmationRows, extensionRows, reportById, batchById, changeById }
+}
+
 /** 实例 → 待办展示要素（来源编号、名称、单位、期限〔任务窗〕、状态；execution_submission 经 executionId 复用） */
 interface ObjectParts {
   title: string
@@ -254,41 +286,9 @@ export function listTodos(db: Dbx, userId: number, now: string, filter: TodoFilt
     .orderBy(asc(businessEvent.occurredAt), asc(businessEvent.id)).all()
   const candidates = [...personal, ...unassigned]
 
-  // 按出现的对象标识批量装载各对象类型的业务行（演示规模一次取全，避免逐行回查）
+  // 共用装载器一次取齐各对象类型的业务行（待办侧另取检查单版本行——审批快照回退与状态拼装用）
+  const { submissionRows, executionById, issueById, confirmationRows, extensionRows, reportById, batchById, changeById } = loadEventObjects(db, candidates)
   const idsOf = (type: string) => candidates.filter((e) => e.objectType === type).map((e) => e.objectId)
-  const submissionRows = idsOf('execution_submission').length
-    ? db.select().from(executionSubmission).where(inArray(executionSubmission.id, idsOf('execution_submission'))).all()
-    : []
-  const executionIds = new Set<number>([...idsOf('checklist_execution'), ...submissionRows.map((s) => s.executionId)])
-  const executionRowsById = executionIds.size
-    ? db.select().from(checklistExecution).where(inArray(checklistExecution.id, [...executionIds])).all()
-    : []
-  const executionById = new Map<number, typeof checklistExecution.$inferSelect>(executionRowsById.map((r) => [r.id, r]))
-  const issueById = new Map<number, typeof issue.$inferSelect>()
-  for (const id of idsOf('issue')) {
-    const [row] = db.select().from(issue).where(eq(issue.id, id)).limit(1).all()
-    if (row) issueById.set(row.id, row)
-  }
-  const confirmationRows = idsOf('problem_confirmation').length
-    ? db.select().from(problemConfirmation).where(inArray(problemConfirmation.id, idsOf('problem_confirmation'))).all()
-    : []
-  const extensionRows = idsOf('extension_request').length
-    ? db.select().from(extensionRequest).where(inArray(extensionRequest.id, idsOf('extension_request'))).all()
-    : []
-  for (const row of [...confirmationRows.map((c) => c.issueId), ...extensionRows.map((x) => x.issueId)]) {
-    if (issueById.has(row)) continue
-    const [found] = db.select().from(issue).where(eq(issue.id, row)).limit(1).all()
-    if (found) issueById.set(found.id, found)
-  }
-  const reportById = new Map<number, typeof auditReport.$inferSelect>((idsOf('audit_report').length
-    ? db.select().from(auditReport).where(inArray(auditReport.id, idsOf('audit_report'))).all()
-    : []).map((r) => [r.id, r]))
-  const batchById = new Map<number, typeof auditPlanBatch.$inferSelect>((idsOf('audit_plan_batch').length
-    ? db.select().from(auditPlanBatch).where(inArray(auditPlanBatch.id, idsOf('audit_plan_batch'))).all()
-    : []).map((r) => [r.id, r]))
-  const changeById = new Map<number, typeof planChange.$inferSelect>((idsOf('plan_change').length
-    ? db.select().from(planChange).where(inArray(planChange.id, idsOf('plan_change'))).all()
-    : []).map((r) => [r.id, r]))
   const checklistIds = idsOf('checklist')
   const versionRows = checklistIds.length
     ? db.select().from(checklistVersion).where(inArray(checklistVersion.checklistId, checklistIds))
@@ -558,42 +558,8 @@ export function listDone(db: Dbx, userId: number, page: { page: number; pageSize
     .orderBy(desc(businessEvent.occurredAt), desc(businessEvent.id))
     .all()
   const maps = nameMaps(db)
-  const idsOf = (type: string) => events.filter((e) => e.objectType === type).map((e) => e.objectId)
-  const executionById = new Map<number, typeof checklistExecution.$inferSelect>()
-  for (const id of idsOf('checklist_execution')) {
-    const [row] = db.select().from(checklistExecution).where(eq(checklistExecution.id, id)).limit(1).all()
-    if (row) executionById.set(row.id, row)
-  }
-  const submissionRows = idsOf('execution_submission').length
-    ? db.select().from(executionSubmission).where(inArray(executionSubmission.id, idsOf('execution_submission'))).all()
-    : []
-  for (const s of submissionRows) {
-    if (executionById.has(s.executionId)) continue
-    const [row] = db.select().from(checklistExecution).where(eq(checklistExecution.id, s.executionId)).limit(1).all()
-    if (row) executionById.set(row.id, row)
-  }
-  const issueById = new Map<number, typeof issue.$inferSelect>()
-  for (const id of idsOf('issue')) {
-    const [row] = db.select().from(issue).where(eq(issue.id, id)).limit(1).all()
-    if (row) issueById.set(row.id, row)
-  }
-  const confirmationRows = idsOf('problem_confirmation').length
-    ? db.select().from(problemConfirmation).where(inArray(problemConfirmation.id, idsOf('problem_confirmation'))).all()
-    : []
-  const extensionRows = idsOf('extension_request').length
-    ? db.select().from(extensionRequest).where(inArray(extensionRequest.id, idsOf('extension_request'))).all()
-    : []
-  for (const row of [...confirmationRows.map((c) => c.issueId), ...extensionRows.map((x) => x.issueId)]) {
-    if (issueById.has(row)) continue
-    const [found] = db.select().from(issue).where(eq(issue.id, row)).limit(1).all()
-    if (found) issueById.set(found.id, found)
-  }
-  const reportById = new Map<number, typeof auditReport.$inferSelect>((idsOf('audit_report').length
-    ? db.select().from(auditReport).where(inArray(auditReport.id, idsOf('audit_report'))).all()
-    : []).map((r) => [r.id, r]))
-  const batchById = new Map<number, typeof auditPlanBatch.$inferSelect>((idsOf('audit_plan_batch').length
-    ? db.select().from(auditPlanBatch).where(inArray(auditPlanBatch.id, idsOf('audit_plan_batch'))).all()
-    : []).map((r) => [r.id, r]))
+  // 共用装载器一次取齐（与待办同一份——含计划变更行，循环内不再逐行回查）
+  const { submissionRows, executionById, issueById, confirmationRows, extensionRows, reportById, batchById, changeById } = loadEventObjects(db, events)
 
   const rows: DoneRow[] = []
   for (const event of events) {
@@ -618,7 +584,7 @@ export function listDone(db: Dbx, userId: number, page: { page: number; pageSize
         break
       }
       case 'plan_change': {
-        const [change] = db.select().from(planChange).where(eq(planChange.id, event.objectId)).limit(1).all()
+        const change = changeById.get(event.objectId)
         const entry = change ? maps.entries.get(change.planEntryId) : undefined
         if (entry) { title = `${entry.name}（计划变更）`; sourceNumber = entry.code; unitName = maps.units.get(entry.auditedUnitId) ?? null }
         break

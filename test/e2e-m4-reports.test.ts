@@ -757,7 +757,7 @@ describe('文档输出：CR（符合性报告）双格式、AR（审计报告）
       method: 'POST', body: { format: 'word' },
     })
     expect(arWord.fileName).toBe(`${sharedIds.arNumber}-R1-正式.docx`)
-    // 受控下载：docx（Word 文件格式）是 zip（压缩包）魔数 PK（压缩包魔数）、PDF（便携文档格式）头 %PDF
+    // 受控下载：docx（Word（微软文字处理格式）文件）是 zip（压缩包）魔数 PK（压缩包魔数）、PDF（便携文档格式）头 %PDF
     const download = await apiRequest(`/api/reports/files/${wordFile.fileId}`)
     expect(download.status).toBe(200)
     expect(download.headers.get('content-type')).toContain('wordprocessingml.document')
@@ -1060,6 +1060,6 @@ describe('M2（里程碑 2，计划与执行）/M3（里程碑 3，整改闭环�
     expect(REPORT_FILE_LINK_USAGES.audit_report).toEqual(['declaration', 'scan', 'attachment'])
     const attachmentRows = db.select().from(fileLink)
       .where(and(eq(fileLink.objectType, 'audit_report'), eq(fileLink.usage, 'attachment'))).all()
-    expect(attachmentRows.length).toBeGreaterThanOrEqual(3) // CR（符合性报告）Word＋PDF＋AR（审计报告）Word
+    expect(attachmentRows.length).toBeGreaterThanOrEqual(3) // CR（符合性报告）Word（微软文字处理格式）＋PDF（便携文档格式）＋AR（审计报告）Word（微软文字处理格式）
   })
 })

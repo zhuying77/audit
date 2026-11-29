@@ -31,7 +31,7 @@ const canFinalize = computed(() => auth.can('report.finalize'))
 /** 报告文件导出权（report.export——质量审计管理人员与管理层/查询人员持有，D3） */
 const canExport = computed(() => auth.can('report.export'))
 
-// ---------- 文档导出（工单 06：Word〔微软文字格式〕/PDF〔便携文档格式〕生成→受控下载） ----------
+// ---------- 文档导出（工单 06：Word〔微软文字处理格式〕/PDF〔便携文档格式〕生成→受控下载） ----------
 
 const exporting = ref<'word' | 'pdf' | null>(null)
 async function exportReport(format: 'word' | 'pdf') {
@@ -587,7 +587,7 @@ const companyText = (company: Record<string, unknown>) =>
 <template>
   <div class="cr-page">
     <h2>CR（符合性报告）管理</h2>
-    <!-- 页头说明：注册期与 CR 的关系（CR-01；RULE-09/10 已确认口径） -->
+    <!-- 页头说明：注册期与 CR（符合性报告）的关系（CR-01；RULE-09/10 已确认口径） -->
     <el-alert type="info" :closable="false" class="head-note"
       title="CR（符合性报告）按注册期（二十四个月）跨任务汇编，每期仅一份有效修订。"
       description="先维护注册期（起止日期、目标标准版本、汇编范围、公司信息，各期不得重叠——含历史期）；再按有效评估门槛逐条汇编（每条取最近一次有效评估，缺口与排除原因如实呈现）。已被报告引用的注册期内容只读，纠错请另建新期。" />
@@ -801,9 +801,9 @@ const companyText = (company: Record<string, unknown>) =>
             <el-button v-if="editable" type="warning" size="small" :loading="diffLoading" @click="openRefreshDiff">刷新取数</el-button>
             <el-button v-if="editable && canFinalize" type="success" size="small" :loading="finalizeChecking" @click="openFinalize">定稿</el-button>
             <span v-else-if="editable" class="muted">定稿需 report.finalize（质量审计管理人员）权限。</span>
-            <!-- 文档导出（工单 06）：Word（微软文字格式）/PDF（便携文档格式）生成→受控下载；权限 report.export（服务端闸权威） -->
+            <!-- 文档导出（工单 06）：Word（微软文字处理格式）/PDF（便携文档格式）生成→受控下载；权限 report.export（服务端闸权威） -->
             <template v-if="canExport">
-              <el-button size="small" :loading="exporting === 'word'" @click="exportReport('word')">导出 Word（微软文字格式）</el-button>
+              <el-button size="small" :loading="exporting === 'word'" @click="exportReport('word')">导出 Word（微软文字处理格式）</el-button>
               <el-button size="small" :loading="exporting === 'pdf'" @click="exportReport('pdf')">导出 PDF（便携文档格式）</el-button>
             </template>
             <span v-else class="muted">导出需 report.export 权限。</span>

@@ -24,7 +24,7 @@ export type ReportEventObjectType = typeof REPORT_EVENT_OBJECT_TYPES[number]
 
 /** file_link 新增的对象类型与用途：审计报告（audit_report）承载三种材料——declaration（声明图片，
  *  CR（符合性报告）符合性声明的图片附件）、scan（扫描件）、attachment（材料附件）。
- *  本票只登记；写入方是工单 03（CR 章节附件）与工单 05（AR（审计报告）材料） */
+ *  本票只登记；写入方是工单 03（CR（符合性报告）章节附件）与工单 05（AR（审计报告）材料） */
 export const REPORT_FILE_LINK_USAGES = {
   audit_report: ['declaration', 'scan', 'attachment'],
 } as const

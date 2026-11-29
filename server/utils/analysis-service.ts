@@ -215,6 +215,7 @@ interface LoadedIssueRow {
   executionId: number
   standardItemId: number | null
   sourceType: string
+  taskId: number
   taskCode: string
   taskName: string
   auditType: string
@@ -242,6 +243,7 @@ function loadAnalysisIssues(db: Dbx, filter: AnalysisIssueFilter, ledgerStatus: 
     executionId: assessment.executionId,
     standardItemId: assessment.standardItemId,
     sourceType: assessment.sourceType,
+    taskId: auditTask.id,
     taskCode: auditTask.code,
     taskName: auditTask.name,
     auditType: auditPlanEntry.auditType,
@@ -273,14 +275,7 @@ function loadAnalysisIssues(db: Dbx, filter: AnalysisIssueFilter, ledgerStatus: 
     if (filter.itemId !== undefined && row.standardItemId !== filter.itemId) continue
     matched.push(row)
   }
-  // 任务标识回填：联查里没取 audit_task.id——按 executionId（实例）一次批量补齐定位键（页面跳转用）
-  const executionIds = [...new Set(matched.map((r) => r.executionId))]
-  const taskRows = executionIds.length
-    ? db.select({ executionId: checklistExecution.id, taskId: auditTask.id }).from(checklistExecution)
-      .innerJoin(auditTask, eq(checklistExecution.taskId, auditTask.id))
-      .where(inArray(checklistExecution.id, executionIds)).all()
-    : []
-  const taskIdByExecution = new Map(taskRows.map((t) => [t.executionId, t.taskId]))
+  // 任务标识（audit_task.id）已在主联查直接取列——不再按 executionId（实例）另发回填查询（页面跳转用定位键）
   return matched.map((row) => ({
     issueId: row.issueId,
     number: row.number,
@@ -293,7 +288,7 @@ function loadAnalysisIssues(db: Dbx, filter: AnalysisIssueFilter, ledgerStatus: 
     dueOn: row.dueOn,
     departmentId: row.departmentId,
     departmentName: row.departmentName,
-    taskId: taskIdByExecution.get(row.executionId) ?? 0,
+    taskId: row.taskId,
     taskCode: row.taskCode,
     taskName: row.taskName,
     auditType: row.auditType,

@@ -47,7 +47,7 @@ function reject(message: string): never {
   throw new ReportTemplateRejected(message)
 }
 
-/** 模板种类：conformance（符合性报告，即 CR）/task（任务审计报告，即 AR（审计报告）） */
+/** 模板种类：conformance（符合性报告，即 CR（符合性报告））/task（任务审计报告，即 AR（审计报告）） */
 export type ReportTemplateType = 'conformance' | 'task'
 
 /** 导出文件的格式标记与结构版本号（EXPORT-06：导入时不把它当别的数据） */

@@ -30,7 +30,7 @@ const canReview = computed(() => auth.can('report.review'))
 /** 报告文件导出权（report.export——质量审计管理人员与管理层/查询人员持有，D3） */
 const canExport = computed(() => auth.can('report.export'))
 
-// ---------- 文档导出（工单 06：Word〔微软文字格式〕/PDF〔便携文档格式〕生成→受控下载） ----------
+// ---------- 文档导出（工单 06：Word〔微软文字处理格式〕/PDF〔便携文档格式〕生成→受控下载） ----------
 
 const exporting = ref<'word' | 'pdf' | null>(null)
 async function exportReport(format: 'word' | 'pdf') {
@@ -494,9 +494,9 @@ const eventTagType = (action: string) =>
             <el-button v-if="editable" type="primary" size="small" :loading="submitting" @click="submitReview">提交审核</el-button>
             <el-button v-if="detail.report.status === 'under_review' && canReview" type="success" size="small" @click="openReview">审核办理</el-button>
             <span v-if="detail.report.status === 'under_review' && !canReview" class="muted">审核与办结需 report.review 权限。</span>
-            <!-- 文档导出（工单 06）：Word（微软文字格式）/PDF（便携文档格式）生成→受控下载；审核中/已退回的修订服务端拒（待办结或修改重提） -->
+            <!-- 文档导出（工单 06）：Word（微软文字处理格式）/PDF（便携文档格式）生成→受控下载；审核中/已退回的修订服务端拒（待办结或修改重提） -->
             <template v-if="canExport">
-              <el-button size="small" :loading="exporting === 'word'" @click="exportReport('word')">导出 Word（微软文字格式）</el-button>
+              <el-button size="small" :loading="exporting === 'word'" @click="exportReport('word')">导出 Word（微软文字处理格式）</el-button>
               <el-button size="small" :loading="exporting === 'pdf'" @click="exportReport('pdf')">导出 PDF（便携文档格式）</el-button>
             </template>
             <span v-else class="muted">导出需 report.export 权限。</span>

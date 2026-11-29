@@ -9,6 +9,7 @@ import { getQuery } from 'h3'
 import { useDb } from '../../db'
 import { requireReportActor } from '../../utils/report-http'
 import { domainResultAsync, withMissingTableReason } from '../../utils/http-errors'
+import { querySingleParam } from '../../utils/http-query'
 import {
   AnalysisNotFound, AnalysisRejected, buildAnalysisExportSheet, normalizeExportPanel,
 } from '../../utils/analysis-service'
@@ -21,25 +22,24 @@ const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.s
 export default defineEventHandler((event) => withMissingTableReason(async () => {
   const actor = requireReportActor(event, 'report.export') // 权限闸在读参数之前——无权者一律 403
   const query = getQuery(event)
-  const single = (value: unknown): unknown => (Array.isArray(value) ? value[0] : value)
   const now = new Date().toISOString()
   const file = await domainResultAsync(async () => {
-    const panel = normalizeExportPanel(single(query.panel))
+    const panel = normalizeExportPanel(querySingleParam(query.panel))
     const sheet = buildAnalysisExportSheet(useDb(), panel, {
-      discoveredFrom: single(query.discoveredFrom),
-      discoveredTo: single(query.discoveredTo),
-      closedFrom: single(query.closedFrom),
-      closedTo: single(query.closedTo),
-      departmentId: single(query.departmentId),
-      auditType: single(query.auditType),
-      category: single(query.category),
-      sourceType: single(query.sourceType),
-      month: single(query.month),
-      itemId: single(query.itemId),
+      discoveredFrom: querySingleParam(query.discoveredFrom),
+      discoveredTo: querySingleParam(query.discoveredTo),
+      closedFrom: querySingleParam(query.closedFrom),
+      closedTo: querySingleParam(query.closedTo),
+      departmentId: querySingleParam(query.departmentId),
+      auditType: querySingleParam(query.auditType),
+      category: querySingleParam(query.category),
+      sourceType: querySingleParam(query.sourceType),
+      month: querySingleParam(query.month),
+      itemId: querySingleParam(query.itemId),
     }, {
-      periodId: single(query.periodId),
-      cutoffOn: single(query.cutoffOn),
-      disciplines: single(query.disciplines),
+      periodId: querySingleParam(query.periodId),
+      cutoffOn: querySingleParam(query.cutoffOn),
+      disciplines: querySingleParam(query.disciplines),
     }, now)
     try {
       // 工单 06 服务层自己也会因入参拒绝抛 ReportOutputRejected（400 形态）——本接口的 sheet 由

@@ -379,7 +379,7 @@ describe('种子数据（M0（里程碑 0）工单 02）', () => {
 
   it('numbering 种类键就地扩（M3（里程碑 3，整改闭环）工单 01）：带旧 kinds 的库重跑种子后修订号 1 就地并入 CF（现场问题确认单）/VR（整改验证单）——同一行、同一修订号、其余键不动；草稿修订不动；再跑不变', () => {
     const { sqlite, db } = buildSeededDb()
-    // 模拟 M3（里程碑 3，整改闭环）之前的旧库：修订号 1 的 kinds 只有 AR/FO，另有一个修订号 2（草稿）
+    // 模拟 M3（里程碑 3，整改闭环）之前的旧库：修订号 1 的 kinds 只有 AR（审计报告）/FO（问题编号），另有一个修订号 2（草稿）
     sqlite.prepare(`update app_setting set value_json = '{"pattern":"{YYYYMM}-{TYPE}-{KIND}-{SITE}-{SEQ}","auditTypes":["FA"],"kinds":{"AR":"审计报告","FO":"问题编号（发现项与观察项）"},"sequenceWidth":3}'
       where code = 'numbering' and revision_no = 1`).run()
     sqlite.prepare(`insert into app_setting (code, revision_no, name, value_json, status, effective_at, created_by, created_at)

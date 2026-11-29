@@ -6,18 +6,18 @@ import { getQuery } from 'h3'
 import { useDb } from '../../../db'
 import { requireLogin } from '../../../utils/permission-service'
 import { domainResult, withMissingTableReason } from '../../../utils/http-errors'
+import { querySingleParam } from '../../../utils/http-query'
 import { AnalysisNotFound, AnalysisRejected, normalizeAnalysisIssueFilter, repeatTopStats } from '../../../utils/analysis-service'
 
 export default defineEventHandler((event) => withMissingTableReason(() => {
   requireLogin(event)
   const query = getQuery(event)
-  const single = (value: unknown): unknown => (Array.isArray(value) ? value[0] : value)
   return domainResult(() => repeatTopStats(useDb(), normalizeAnalysisIssueFilter({
-    discoveredFrom: single(query.discoveredFrom),
-    discoveredTo: single(query.discoveredTo),
-    departmentId: single(query.departmentId),
-    auditType: single(query.auditType),
-    category: single(query.category),
+    discoveredFrom: querySingleParam(query.discoveredFrom),
+    discoveredTo: querySingleParam(query.discoveredTo),
+    departmentId: querySingleParam(query.departmentId),
+    auditType: querySingleParam(query.auditType),
+    category: querySingleParam(query.category),
   }), new Date().toISOString()), {
     rejected: AnalysisRejected,
     missing: AnalysisNotFound,

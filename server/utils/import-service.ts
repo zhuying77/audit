@@ -75,7 +75,7 @@ export async function importDocx(
     throw new ImportRejected('已拒绝 .doc（Word 97-2003 二进制格式）：请先用 Word 另存为 .docx（Office 开放 XML（可扩展标记语言）格式）后重新上传')
   if (ext !== 'docx')
     throw new ImportRejected(ext === 'pdf'
-      ? 'PDF（便携文档格式）文件用于发布阶段的交叉校验，标准入库请上传 Word（微软文字格式）.docx 分册'
+      ? 'PDF（便携文档格式）文件用于发布阶段的交叉校验，标准入库请上传 Word（微软文字处理格式）.docx 分册'
       : '仅支持 .docx（Office 开放 XML（可扩展标记语言）格式）文件')
 
   const fileHash = sha256Hex(data)

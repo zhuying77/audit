@@ -6,16 +6,16 @@ import { getQuery } from 'h3'
 import { useDb } from '../../../db'
 import { requireLogin } from '../../../utils/permission-service'
 import { domainResult, withMissingTableReason } from '../../../utils/http-errors'
+import { querySingleParam } from '../../../utils/http-query'
 import { AnalysisNotFound, AnalysisRejected, coverageView } from '../../../utils/analysis-service'
 
 export default defineEventHandler((event) => withMissingTableReason(() => {
   requireLogin(event)
   const query = getQuery(event)
-  const single = (value: unknown): unknown => (Array.isArray(value) ? value[0] : value)
   return domainResult(() => coverageView(useDb(), {
-    periodId: single(query.periodId),
-    cutoffOn: single(query.cutoffOn),
-    disciplines: single(query.disciplines),
+    periodId: querySingleParam(query.periodId),
+    cutoffOn: querySingleParam(query.cutoffOn),
+    disciplines: querySingleParam(query.disciplines),
   }, new Date().toISOString()), {
     rejected: AnalysisRejected,
     missing: AnalysisNotFound,

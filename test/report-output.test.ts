@@ -2,7 +2,7 @@
 // - 存档与关联：Word（微软文字处理格式）/PDF（便携文档格式）生成返回存档行（stored_file〔存档文件〕）与
 //   file_link（文件关联：对象类型 audit_report、用途 attachment〔材料附件〕、内容版本绑修订号）；同报告
 //   同日同内容重复导出幂等返回既有行（生成文件不是上传，不走二传拒绝）；导出与下载记 report.export 日志行；
-// - 内容断言：Word 解包（docx 是 zip〔压缩包〕——jszip 解 document.xml 查章节标题、Table 1.2 八列列头与
+// - 内容断言：Word（微软文字处理格式）解包（docx 是 zip〔压缩包〕——jszip 解 document.xml 查章节标题、Table 1.2 八列列头与
 //   页眉状态标识）；PDF（便携文档格式）用 pdfjs-dist（既有依赖）读回文本——多页跨页表头、页码、水印可见、
 //   中文渲染（嵌入字体与文本双验）；
 // - 草稿/正式/历史识别（PDF-07）：三种状态各导一份，文件名与页眉标注比对；AR（审计报告）审核中不可导
@@ -12,7 +12,7 @@
 // - Excel（表格软件格式）导出（exceljs）：口径说明头（统计条件/口径/截至日期/来源——EXPORT-04）＋行数
 //   ＝明细总数＋防公式注入（=、+、-、@、制表开头加「'」前缀——EXPORT-05）＋analysis.export 日志行；
 // - 长文本与特殊字符（PDF-01、EXPORT-05）：构造含长文本（换行、中英混排、括号引号连接符）的条款补充说明，
-//   Word/PDF（便携文档格式）两形态验不截断；
+//   Word（微软文字处理格式）/PDF（便携文档格式）两形态验不截断；
 // - 越权与受控下载：无 report.export 的审计员导出/下载被拒（ReportOutputDenied——接口层 403 的服务层对应）；
 //   非 audit_report 附件的文件走报告下载口 404（关联缺失）；报告已删的孤儿附件 404（归属校验）。
 //
@@ -298,7 +298,7 @@ const xmlText = (xml: string) => xml
 
 // ———————————————— Word（微软文字处理格式）：存档、关联、内容与状态标识 ————————————————
 
-describe('CR（符合性报告）Word 版：存档行与 file_link、章节与 Table 1.2 列头、页眉状态标识', () => {
+describe('CR（符合性报告）Word（微软文字处理格式）版：存档行与 file_link、章节与 Table 1.2 列头、页眉状态标识', () => {
   it('generateCrWord 返回存档行与关联（audit_report/attachment/修订号），日志行落库', async () => {
     const result = await generateCrWord(db, ACTOR, ids.crR2, EXPORT_NOW)
     expect(result.reportId).toBe(ids.crR2)
@@ -363,7 +363,7 @@ describe('CR（符合性报告）Word 版：存档行与 file_link、章节与 T
     expect(new Set([draft.fileId, final.fileId, historical.fileId]).size).toBe(3)
   })
 
-  it('长文本与特殊字符完整（Word 形态）：补充说明整段落入文档、不截断', async () => {
+  it('长文本与特殊字符完整（Word（微软文字处理格式）形态）：补充说明整段落入文档、不截断', async () => {
     const draft = await generateCrWord(db, ACTOR, ids.crR3, EXPORT_NOW)
     const { document } = await readWordParts(readStored(draft.fileId).data)
     const text = xmlText(document)
@@ -382,9 +382,9 @@ describe('CR（符合性报告）Word 版：存档行与 file_link、章节与 T
   })
 })
 
-// ———————————————— AR（审计报告）Word 版：四章正文、统计、清单与未实施区块 ————————————————
+// ———————————————— AR（审计报告）Word（微软文字处理格式）版：四章正文、统计、清单与未实施区块 ————————————————
 
-describe('AR（审计报告）Word 版：四章正文＋实施统计＋关联问题清单＋未实施范围区块', () => {
+describe('AR（审计报告）Word（微软文字处理格式）版：四章正文＋实施统计＋关联问题清单＋未实施范围区块', () => {
   it('办结报告导出：编号文件名、四章标题、统计与区块齐全（页眉「正式」）', async () => {
     const row = reportRow(ids.arFinal)
     const result = await generateArWord(db, ACTOR, ids.arFinal, EXPORT_NOW)
@@ -494,7 +494,7 @@ describe('PDF 版（pdfmake＋pdf-lib 水印）：跨页表头、页码、水印
 
 // ———————————————— Excel（表格软件格式）导出：口径头、行数、防公式注入、日志 ————————————————
 
-describe('看板明细 Excel 导出（exceljs）：口径说明头、防公式注入、analysis.export 日志', () => {
+describe('看板明细 Excel（表格软件格式）导出（exceljs）：口径说明头、防公式注入、analysis.export 日志', () => {
   it('导出行数＝明细总数；口径头四行在列；注入样本被文本化；日志行落库', async () => {
     const before = db.select().from(operationLog).where(eq(operationLog.action, 'analysis.export')).all().length
     const result = await exportAnalysisExcel(db, ACTOR, {

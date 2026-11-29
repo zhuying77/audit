@@ -9,3 +9,8 @@ export function queryStringParam(v: unknown): string | undefined {
 export function queryStringParamTrimmed(v: unknown): string | undefined {
   return typeof v === 'string' && v.trim() ? v.trim() : undefined
 }
+
+/** 取单值查询参数：重复键时取首个（其余忽略）、其余原样返回（类型与取值校验交给各服务层——analysis（分析）看板各接口取参用它，不再各写一份 single） */
+export function querySingleParam(v: unknown): unknown {
+  return Array.isArray(v) ? v[0] : v
+}

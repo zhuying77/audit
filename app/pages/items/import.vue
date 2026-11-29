@@ -224,7 +224,7 @@ const criterionCount = (m: BatchItemRow['provision']['maturity']) =>
       <div v-if="canImportStandard" class="upload-zone" :class="{ busy: uploading }" @click="fileInput?.click()">
         <p><strong>{{ uploading ? '正在解析…' : '点击选择标准分册文件' }}</strong></p>
         <p class="muted">
-          仅支持 .docx（Office 开放 XML（可扩展标记语言）格式）。.doc（Word 97-2003 二进制）格式请先在 Word（微软文字格式）中另存为 .docx 再上传；
+          仅支持 .docx（Office 开放 XML（可扩展标记语言）格式）。.doc（Word 97-2003 二进制）格式请先在 Word（微软文字处理格式）中另存为 .docx 再上传；
           PDF（便携文档格式）用于发布阶段的交叉校验，不在此时导入。
         </p>
         <input ref="fileInput" type="file" accept=".docx" hidden @change="onFile" />

@@ -244,7 +244,7 @@ beforeAll(async () => {
     db.select().from(planChecklist).where(eq(planChecklist.planEntryId, entryId)).orderBy(asc(planChecklist.id)).all().map((r) => r.id)
 
   // 3) 任务 A（SA、南京，2027-01-15 发现）：1.1 两项不符合（F1/F2）＋一项符合＋一项不适用；
-  //    1.5 的 1.5.1 不符合（F3——跨任务重复条款）；1.5.6（RP）不符合（O1 观察项）；临时项 T1（二级风险→发现项）
+  //    1.5 的 1.5.1 不符合（F3——跨任务重复条款）；1.5.6（RP（建议措施））不符合（O1 观察项）；临时项 T1（二级风险→发现项）
   ids.tA = buildTask(entryIds[0]!, planChecklistIdsOf(entryIds[0]!))
   const aRows = planChecklistIdsOf(entryIds[0]!)
   ids.exA11 = executionOfRow(aRows[0]!).id

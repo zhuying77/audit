@@ -5,19 +5,19 @@ import { getQuery } from 'h3'
 import { useDb } from '../../../db'
 import { requireLogin } from '../../../utils/permission-service'
 import { domainResult, withMissingTableReason } from '../../../utils/http-errors'
+import { querySingleParam } from '../../../utils/http-query'
 import { AnalysisNotFound, AnalysisRejected, listClosingIssues } from '../../../utils/analysis-service'
 
 export default defineEventHandler((event) => withMissingTableReason(() => {
   requireLogin(event)
   const query = getQuery(event)
-  const single = (value: unknown): unknown => (Array.isArray(value) ? value[0] : value)
   return domainResult(() => listClosingIssues(useDb(), {
-    category: single(query.category),
-    closedFrom: single(query.closedFrom),
-    closedTo: single(query.closedTo),
-    departmentId: single(query.departmentId),
-    auditType: single(query.auditType),
-    sourceType: single(query.sourceType),
+    category: querySingleParam(query.category),
+    closedFrom: querySingleParam(query.closedFrom),
+    closedTo: querySingleParam(query.closedTo),
+    departmentId: querySingleParam(query.departmentId),
+    auditType: querySingleParam(query.auditType),
+    sourceType: querySingleParam(query.sourceType),
   }), {
     rejected: AnalysisRejected,
     missing: AnalysisNotFound,

@@ -6,19 +6,19 @@ import { getQuery } from 'h3'
 import { useDb } from '../../../db'
 import { requireLogin } from '../../../utils/permission-service'
 import { badRequest, domainResult, withMissingTableReason } from '../../../utils/http-errors'
+import { querySingleParam } from '../../../utils/http-query'
 import { AnalysisNotFound, AnalysisRejected, listCoverageDetail } from '../../../utils/analysis-service'
 
 export default defineEventHandler((event) => withMissingTableReason(() => {
   requireLogin(event)
   const query = getQuery(event)
-  const single = (value: unknown): unknown => (Array.isArray(value) ? value[0] : value)
-  const rawCategory = single(query.category)
+  const rawCategory = querySingleParam(query.category)
   if (rawCategory !== undefined && rawCategory !== null && rawCategory !== '' && rawCategory !== 'uncovered' && rawCategory !== 'all')
     throw badRequest(`明细类别必须是 uncovered（未覆盖）或 all（全部），收到「${String(rawCategory)}」`)
   return domainResult(() => listCoverageDetail(useDb(), {
-    periodId: single(query.periodId),
-    cutoffOn: single(query.cutoffOn),
-    disciplines: single(query.disciplines),
+    periodId: querySingleParam(query.periodId),
+    cutoffOn: querySingleParam(query.cutoffOn),
+    disciplines: querySingleParam(query.disciplines),
   }, new Date().toISOString(), { category: rawCategory === 'uncovered' ? 'uncovered' : 'all' }), {
     rejected: AnalysisRejected,
     missing: AnalysisNotFound,
