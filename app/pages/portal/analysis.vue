@@ -16,7 +16,7 @@ import type {
   AnalysisIssueRow, AnalysisPeriodOption, ClosingStatsResult, CoverageDetailRow, CoverageViewResult,
   RepeatTopResult, TrendStatsResult,
 } from '~~/server/utils/analysis-service'
-import { REPEAT_CANDIDATE_NOTICE } from '~~/server/utils/analysis-labels'
+import { AUDIT_TYPE_LABELS, REPEAT_CANDIDATE_NOTICE } from '~~/server/utils/analysis-labels'
 import { errorReason } from '~/utils/error-reason'
 import { flattenOrgs } from '~/utils/org-tree'
 import type { OrgNode } from '~~/server/utils/user-service'
@@ -26,14 +26,9 @@ useHead({ title: '数据分析看板' })
 
 const auth = useAuthStore()
 
-/** 审计类型筛选项（显示文案带中文括注——与服务端 analysis-labels 同一份口径；值域即计划条目的五枚举） */
-const AUDIT_TYPE_OPTIONS: Record<string, string> = {
-  FA: 'FA（全面审计）',
-  SA: 'SA（系统审计）',
-  SP: 'SP（专项审计）',
-  AO: 'AO（航站外委审计）',
-  AI: 'AI（驻站机构审计）',
-}
+/** 审计类型筛选项（显示文案带中文括注——R22（第 22 轮）判断题4 处置：直接复用 analysis-labels 的
+ *  AUDIT_TYPE_LABELS〔审计类型词表〕，不再手抄第二份；值域即计划条目的五枚举） */
+const AUDIT_TYPE_OPTIONS = AUDIT_TYPE_LABELS
 
 // ---------- ECharts（开源图表库）按需加载（页签首次激活时动态导入——不进首屏包） ----------
 
@@ -215,7 +210,7 @@ async function renderRepeatChart() {
         const row = repeat.value?.rows[first.dataIndex ?? 0]
         if (!row) return ''
         return [
-          `<b>${row.clauseNo}</b>（${row.disciplineCode}）`,
+          `<b>${row.clauseNo}</b>（${row.disciplineName}（${row.disciplineCode}））`,
           `涉及任务数：${row.taskCount}`,
           `问题次数：${row.issueCount}`,
           `首次发现：${row.firstDiscoveredOn}；最近发现：${row.lastDiscoveredOn}`,
@@ -645,7 +640,7 @@ async function exportDetail() {
                 <template #default="{ row }">{{ (row as RepeatTopResult['rows'][number]).clauseNo }}</template>
               </el-table-column>
               <el-table-column label="专业" width="80">
-                <template #default="{ row }">{{ (row as RepeatTopResult['rows'][number]).disciplineCode }}</template>
+                <template #default="{ row }">{{ (row as RepeatTopResult['rows'][number]).disciplineName }}（{{ (row as RepeatTopResult['rows'][number]).disciplineCode }}）</template>
               </el-table-column>
               <el-table-column label="涉及任务数" width="110" sortable :sort-method="(a: RepeatTopResult['rows'][number], b: RepeatTopResult['rows'][number]) => a.taskCount - b.taskCount">
                 <template #default="{ row }">{{ (row as RepeatTopResult['rows'][number]).taskCount }}</template>
@@ -811,7 +806,7 @@ async function exportDetail() {
         <el-alert v-if="coverage?.libraryNotice" type="warning" :closable="false" class="pane-alert" :title="coverage.libraryNotice" />
         <div v-if="coverage" class="caliber-bar">
           <p><b>统计口径：</b>适用＝条款总数−有效不适用；已审＝存在有效评估且非有效不适用的去重条款（有效不符合也属已审——已审不等于符合）；覆盖率＝已审适用/适用；空分母显示「—（无适用条款）」；临时项与公司内部项不混入标准条款分母</p>
-          <p><b>统计条件：</b>注册期 {{ coverage.context.periodCode }}（{{ coverage.context.startsOn }} 至 {{ coverage.context.endsOn }}）；目标版本 {{ coverage.context.standardVersionCode }}；统计截止日 {{ coverage.context.cutoffOn }}；专业范围 {{ coverage.context.disciplines.join('、') }}</p>
+          <p><b>统计条件：</b>注册期 {{ coverage.context.periodCode }}（{{ coverage.context.startsOn }} 至 {{ coverage.context.endsOn }}）；目标版本 {{ coverage.context.standardVersionCode }}；统计截止日 {{ coverage.context.cutoffOn }}；专业范围 {{ coverage.context.disciplines.join('、') }}；统计截至（现算）{{ coverage.issueStateCapturedAt }}</p>
           <p><b>数据来源：</b>CR（符合性报告）取数与覆盖引擎（与报告汇编同一份取数）；问题状态取数时间为现算时刻</p>
         </div>
         <div class="filter-bar">
@@ -848,7 +843,9 @@ async function exportDetail() {
           </div>
         </div>
         <div v-if="coverage && coverage.groups.length" ref="coverageChartEl" class="chart" />
-        <el-alert v-if="coverage" type="info" :closable="false" class="pane-alert" :title="coverage.supplementHint" />
+        <el-alert v-if="coverage" type="info" :closable="false" class="pane-alert">
+          <template #title>{{ coverage.supplementHint }}——<NuxtLink to="/plans/annual" class="link">前往计划编制新建专项条目</NuxtLink>（补审经人工安排，不自动生成任务——设计 8.4）</template>
+        </el-alert>
         <section class="block">
           <div class="block-head">
             <h3>条款明细</h3>
@@ -911,6 +908,7 @@ async function exportDetail() {
 .page-head { display: flex; align-items: baseline; gap: 10px; }
 .page-head h2 { margin: 0; font-size: 18px; }
 .push { margin-left: auto; }
+.link { color: var(--el-color-primary); text-decoration: none; }
 .muted { color: #909399; font-size: 12px; }
 .pane-tabs { background: #fff; border: 1px solid #e4e7ed; border-radius: 4px; padding: 4px 14px 14px; }
 .pane-alert { margin-bottom: 8px; }

@@ -438,7 +438,10 @@ export interface RepeatTopRow {
   standardItemId: number
   /** 条款编号（audit_item.code——条款行缺失时回退标识显示） */
   clauseNo: string
+  /** 专业编码（如 ORG） */
   disciplineCode: string
+  /** 专业中文名（R22（第 22 轮）规范轴补——界面「名称（编码）」形态用，与覆盖率页同口径） */
+  disciplineName: string
   /** 涉及任务数（不同任务的去重计数——入榜门槛 ≥2） */
   taskCount: number
   /** 问题次数（该条款下的问题行数） */
@@ -488,6 +491,7 @@ function computeRepeatCandidates(db: Dbx, filter: AnalysisIssueFilter): { candid
       standardItemId: itemId,
       clauseNo: itemById.get(itemId)?.code ?? `条款 ${itemId}`,
       disciplineCode: itemById.get(itemId)?.disciplineCode ?? '—',
+      disciplineName: DISCIPLINE_NAMES[(itemById.get(itemId)?.disciplineCode ?? '') as DisciplineCode] ?? itemById.get(itemId)?.disciplineCode ?? '—',
       taskCount: taskIds.size,
       issueCount: list.length,
       firstDiscoveredOn: discovered[0]!,

@@ -129,7 +129,7 @@ const orgIdByCode = (code: string) => {
 const unitNJ = orgIdByCode('NJFGS')
 const unitJW = orgIdByCode('JWGC')
 
-// ---------- 数据准备：ORG（组织）1.1＋1.5 两张单、三任务（SA/FA/SP、南京/机务）、含临时项 ----------
+// ---------- 数据准备：ORG（组织）1.1＋1.5 两张单、三任务（SA（系统审计）/FA（全面审计）/SP（专项审计）、南京/机务）、含临时项 ----------
 
 const ids = {
   ed18Id: 0, periodId: 0, periodEmptyId: 0,
@@ -207,7 +207,7 @@ beforeAll(async () => {
     return row.id
   }
 
-  // 2) 年度批次：三条目（SA 南京 / FA 机务 / SP 南京）——审计类型与责任单位的筛选用对照
+  // 2) 年度批次：三条目（SA（系统审计）南京 / FA（全面审计）机务 / SP（专项审计）南京）——审计类型与责任单位的筛选用对照
   const batchId = createBatch(db, ACTOR, { planYear: 2027, name: '2027 年度审计计划（看板用例）' }, NOW).batchId
   const entrySpecs = [
     { name: '2027 南京系统审计（看板 A）', unit: unitNJ, type: 'SA' },
@@ -266,7 +266,7 @@ beforeAll(async () => {
     temporary: { requirementText: '机坪作业交接记录抽查（临时）。', severity: 2, likelihood: 3 }, // 乘积 6 → 二级 → 发现项
   })
 
-  // 4) 任务 B（FA、机务，2027-02-20 发现）：1.5.1 不符合（F4）、1.5.2 不符合（F5）、1.5.7（RP）不符合
+  // 4) 任务 B（FA（全面审计）、机务，2027-02-20 发现）：1.5.1 不符合（F4）、1.5.2 不符合（F5）、1.5.7（RP（建议措施））不符合
   //    （O2 观察项）；临时项 T2（一级风险→观察项）
   ids.tB = buildTask(entryIds[1]!, planChecklistIdsOf(entryIds[1]!))
   ids.exB15 = executionOfRow(planChecklistIdsOf(entryIds[1]!)[0]!).id
