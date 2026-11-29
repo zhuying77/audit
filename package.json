@@ -24,6 +24,7 @@
     "better-sqlite3": "^13.2.0",
     "docx": "^9.16.1",
     "drizzle-orm": "^0.44.2",
+    "echarts": "^6.1.0",
     "element-plus": "^2.10.4",
     "exceljs": "^4.4.0",
     "fast-xml-parser": "^5.12.1",

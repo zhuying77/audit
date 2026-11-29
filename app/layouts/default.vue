@@ -70,10 +70,11 @@ const menus = computed<{ label: string; children: { label: string; to: string }[
     ],
   },
   {
-    label: '质量审计门户', // M4（里程碑 4，报告）工单 07 起（工单 01 留的落位）：登录即可（按本人过滤——自己的待办/已办/通知）；「数据分析看板」项归工单 08（本票不加死链）
+    label: '质量审计门户', // M4（里程碑 4，报告）工单 07 起（工单 01 留的落位）：登录即可（按本人过滤——自己的待办/已办/通知）；工单 08 加「数据分析看板」第三项——登录即可（只读），明细导出需 report.export（按钮显隐，服务端另有 403 闸）
     children: [
       { label: '我的工作台', to: '/portal/workbench' },
       { label: '通知中心', to: '/portal/notifications' },
+      { label: '数据分析看板', to: '/portal/analysis' }, // M4（里程碑 4，报告）工单 08：四页签分析（趋势/TOP10（前十）/关闭天数/覆盖率）＋下钻明细＋导出
     ],
   },
   { label: '审计员资质管理', children: [{ label: '审计员档案', to: '/auditors' }] },
