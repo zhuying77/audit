@@ -6,7 +6,7 @@
 
 硬违规（3 条）：
 1. `test/analysis-service.test.ts:132、210、269`——注释「三任务（SA/FA/SP…）」「任务 B（FA…）1.5.7（RP）」， SA（系统审计）、FA（全面审计）、SP（专项审计）、RP（建议措施）未括注。修复：逐次补中文括注。
-2. `app/pages/portal/analysis.vue:218`（repeat〔重复〕图表 tooltip〔悬浮提示〕）与 `:648`（榜单「专业」列）裸显 disciplineCode（如 ORG）——界面文案无中文括注。修复：改「名称（编码）」形态。
+2. `app/pages/portal/analysis.vue:218`（repeat〔重复〕图表 tooltip〔悬浮提示〕）与 `:648`（榜单「专业」列）裸显 disciplineCode（专业编码，如 ORG（组织））——界面文案无中文括注。修复：改「名称（编码）」形态。
 3. `.scratch/report-m4/issues/08-analysis-dashboard.md:63`——「TOP10 空态带…」「PK 头即 xlsx」未括注。
 
 判断题（5 条）：

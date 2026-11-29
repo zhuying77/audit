@@ -438,7 +438,7 @@ export interface RepeatTopRow {
   standardItemId: number
   /** 条款编号（audit_item.code——条款行缺失时回退标识显示） */
   clauseNo: string
-  /** 专业编码（如 ORG） */
+  /** 专业编码（如 ORG（组织）） */
   disciplineCode: string
   /** 专业中文名（R22（第 22 轮）规范轴补——界面「名称（编码）」形态用，与覆盖率页同口径） */
   disciplineName: string
