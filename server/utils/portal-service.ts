@@ -329,7 +329,9 @@ export function listTodos(db: Dbx, userId: number, now: string, filter: TodoFilt
           dueOn: null,
           window: 'task',
           statusLabel: ({ draft: '草稿', under_review: '审批中', returned: '已退回', published: '已发布' })[batch.status] ?? batch.status,
-          route: '/plans/annual',
+          // 直达对应页签（2026-11-30 年度计划按原型拆成编制/年度计划/审批/变更四个页签）
+          route: batch.status === 'under_review' ? '/plans/annual-approval'
+            : batch.status === 'published' ? '/plans/annual-published' : '/plans/annual',
         }
         break
       }
@@ -343,7 +345,9 @@ export function listTodos(db: Dbx, userId: number, now: string, filter: TodoFilt
           dueOn: null,
           window: 'task',
           statusLabel: ({ draft: '草稿', under_review: '审批中', returned: '已退回', active: '已生效', reduced: '已调减' })[entry.status] ?? entry.status,
-          route: '/plans/annual',
+          // 专项条目在「审计专项计划」；年度条目生效后在「年度计划」，之前在「计划编制」
+          route: entry.sourceType === 'special' ? '/plans/special'
+            : ['active', 'reduced'].includes(entry.status) ? '/plans/annual-published' : '/plans/annual',
         }
         break
       }
@@ -358,7 +362,7 @@ export function listTodos(db: Dbx, userId: number, now: string, filter: TodoFilt
           dueOn: null,
           window: 'task',
           statusLabel: ({ draft: '草稿', under_review: '审批中', returned: '已退回', approved: '已批准', rejected: '已驳回' })[change.status] ?? change.status,
-          route: '/plans/annual',
+          route: '/plans/annual-changes',
         }
         break
       }

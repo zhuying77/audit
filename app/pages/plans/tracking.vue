@@ -26,11 +26,11 @@ const canWrite = computed(() => auth.can('plan.write'))
 const EXECUTION_STATUS_TYPE: Record<string, 'success' | 'info' | 'warning' | 'danger' | 'primary'> = {
   not_started: 'primary', filling: 'warning', submitted: 'success', returned: 'danger', approved: 'success', withdrawn: 'info',
 }
-const TASK_STATUS_TYPE: Record<string, 'success' | 'info' | 'warning' | 'danger' | 'primary'> = {
-  preparing: 'warning', dispatched: 'primary', in_progress: 'primary', completed: 'success', withdrawn: 'info',
-}
 const executionTag = (status: string) => EXECUTION_STATUS_TYPE[status] ?? 'info'
-const taskTag = (status: string) => TASK_STATUS_TYPE[status] ?? 'info'
+/** 执行状态的标签色（TrackingTaskRow.executionState） */
+const EXEC_STATE_TYPE: Record<string, 'success' | 'primary' | 'warning' | 'info'> = {
+  completed: 'success', in_progress: 'primary', pending: 'warning', not_dispatched: 'info',
+}
 const taskLabel = (status: string) => taskStatusLabel(status)
 const auditTypeOptions = Object.entries(AUDIT_TYPE_NAMES).map(([value, label]) => ({ value, label }))
 
@@ -237,7 +237,9 @@ async function remind(task: TrackingTaskRow) {
       <el-table-column label="任务" width="125">
         <template #default="{ row }">
           <span class="task-code">{{ (row as TrackingTaskRow).taskCode }}</span>
-          <el-tag size="small" :type="taskTag((row as TrackingTaskRow).taskStatus)">{{ taskLabel((row as TrackingTaskRow).taskStatus) }}</el-tag>
+          <!-- 执行状态由实例事实推导（待下发/待执行/执行中/已完成，对齐原型执行看板）；任务表自身状态放在悬停提示里 -->
+          <el-tag size="small" :type="EXEC_STATE_TYPE[(row as TrackingTaskRow).executionState]"
+            :title="`任务状态：${taskLabel((row as TrackingTaskRow).taskStatus)}`">{{ (row as TrackingTaskRow).executionStateLabel }}</el-tag>
         </template>
       </el-table-column>
       <el-table-column label="条目 / 批次" min-width="180" show-overflow-tooltip>

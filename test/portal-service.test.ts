@@ -274,7 +274,7 @@ describe('待办两类（D7）：八类环节各一条待办逐类断言', () =>
     expect(row!.objectType).toBe('audit_plan_batch')
     expect(row!.sourceNumber).toMatch(/^PB-/) // 批次编号（numbering 种类码 PB——计划批次）
     expect(row!.statusLabel).toBe('审批中')
-    expect(row!.route).toBe('/plans/annual')
+    expect(row!.route).toBe('/plans/annual-approval') // 审批中的批次直达「计划审批」页签（2026-11-30 年度计划按原型拆页签）
     expect(row!.title).toContain('2028')
   })
 

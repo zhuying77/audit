@@ -403,6 +403,21 @@ describe('工单 09：任务临期与逾期标记（固定日期）', () => {
     expect(nextDayMark.get(t2)).toMatchObject({ hint: 'due_soon', daysLeft: 1, windowDays: 3 })
   })
 
+  it('已办结的任务不临期也不逾期（2026-11-30）：完成率满且实例全部复核通过才算办结；待复核、退回补充的照常逾期', () => {
+    // T5 的实例已复核通过、条目完成率满：给它一个已过去的结束日期，仍不出逾期标记（此前会报逾期）
+    db.update(auditTask).set({ startDate: '2026-10-01', endDate: '2026-10-10' }).where(eq(auditTask.id, t5)).run()
+    const marks = new Map(taskDeadlineMarks(db, NOW).map((m) => [m.taskId, m]))
+    expect(marks.has(t5)).toBe(false)
+    expect(() => remindTask(db, ACTOR, t5, NOW)).toThrow(/尚未临期/)
+    // T4 已提交待复核、T3 退回补充中：完成率都算满，但仍有事要办——照常逾期
+    expect(marks.get(t4)).toMatchObject({ hint: 'overdue' })
+    expect(marks.get(t3)).toMatchObject({ hint: 'overdue' })
+    // 跟踪行的执行状态同一口径推导：T5 已完成、T3/T4 执行中、T2 填写中＝执行中
+    const states = new Map(listTracking(db, {}, NOW).tasks.map((t) => [t.taskId, t.executionStateLabel]))
+    expect([states.get(t5), states.get(t4), states.get(t3), states.get(t2)]).toEqual(['已完成', '执行中', '执行中', '执行中'])
+    db.update(auditTask).set({ startDate: null, endDate: null }).where(eq(auditTask.id, t5)).run()
+  })
+
   it('7 日内档：把 T2 的结束日期改到 5 天后 → 命中 7 日内档（次小档）', () => {
     db.update(auditTask).set({ endDate: '2026-12-01' }).where(eq(auditTask.id, t2)).run()
     const mark = new Map(taskDeadlineMarks(db, NOW).map((m) => [m.taskId, m])).get(t2)!

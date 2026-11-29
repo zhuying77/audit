@@ -1774,6 +1774,42 @@ export function listChanges(db: Dbx, entryId: number): PlanChangeView[] {
   loadEntryOrThrow(db, entryId)
   const rows = db.select().from(planChange)
     .where(eq(planChange.planEntryId, entryId)).orderBy(asc(planChange.id)).all()
+  return changeViews(db, rows)
+}
+
+/** 全部变更单清单里一行：变更单本体＋所属条目、被审计单位与批次（「计划变更」页签用，2026-11-30 UI（用户界面）对齐） */
+export interface PlanChangeListRow extends PlanChangeView {
+  entry: { id: number; code: string; name: string; sourceType: string; unitName: string | null }
+  batch: { id: number; code: string; planYear: number } | null
+}
+
+/**
+ * 全部计划变更单（按发起时间倒序；可按计划年度过滤——专项条目没有批次，按计划月份的年份归年）。
+ * 只读，对全体登录用户开放（与条目的变更记录接口同口径）
+ */
+export function listAllChanges(db: Dbx, filter: { planYear?: number } = {}): PlanChangeListRow[] {
+  const rows = db.select().from(planChange).orderBy(asc(planChange.id)).all()
+  const views = changeViews(db, rows)
+  const entries = new Map(db.select().from(auditPlanEntry).all().map((e) => [e.id, e]))
+  const batches = new Map(db.select().from(auditPlanBatch).all().map((b) => [b.id, b]))
+  const units = new Map(db.select({ id: organization.id, name: organization.name }).from(organization).all().map((o) => [o.id, o.name]))
+  const out: PlanChangeListRow[] = []
+  for (const view of views) {
+    const entry = entries.get(view.planEntryId)
+    if (!entry) continue
+    const batch = entry.batchId !== null ? batches.get(entry.batchId) ?? null : null
+    const year = batch?.planYear ?? Number(entry.plannedMonthFrom.slice(0, 4))
+    if (filter.planYear !== undefined && year !== filter.planYear) continue
+    out.push({
+      ...view,
+      entry: { id: entry.id, code: entry.code, name: entry.name, sourceType: entry.sourceType, unitName: units.get(entry.auditedUnitId) ?? null },
+      batch: batch ? { id: batch.id, code: batch.code, planYear: batch.planYear } : null,
+    })
+  }
+  return out.reverse()
+}
+
+function changeViews(db: Dbx, rows: (typeof planChange.$inferSelect)[]): PlanChangeView[] {
   const userNames = new Map(
     db.select({ id: appUser.id, displayName: appUser.displayName }).from(appUser).all().map((u) => [u.id, u.displayName]),
   )

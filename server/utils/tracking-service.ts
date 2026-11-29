@@ -152,11 +152,16 @@ export interface TaskDeadlineMark {
 export function taskDeadlineMarks(db: Dbx, now: string): TaskDeadlineMark[] {
   const today = chinaDateOf(now)
   const remindDays = loadTaskDueRemindDays(db)
-  const tasks = db.select({ id: auditTask.id, code: auditTask.code, endDate: auditTask.endDate })
+  const tasks = db.select({ id: auditTask.id, code: auditTask.code, endDate: auditTask.endDate, planEntryId: auditTask.planEntryId })
     .from(auditTask).where(isNotNull(auditTask.endDate))
     .orderBy(auditTask.id).all()
+  // 已办结的任务不临期也不逾期、不参与预警与催办（2026-11-30 演示核对发现：此前只比结束日期，
+  // 三月已办结的任务也报「已逾期 255 天」）。办结＝完成率满（PLAN-22 口径）且有效实例全部复核通过——
+  // 提交即计完成，但退回补充与待复核的仍有事要办（PLAN-22：退回记录仍须补充和复核），照常预警与催办
+  const done = closedTaskIds(db, now)
   const marks: TaskDeadlineMark[] = []
   for (const task of tasks) {
+    if (done.has(task.id)) continue
     const endDate = task.endDate as string
     if (endDate < today) {
       marks.push({ taskId: task.id, taskCode: task.code, endDate, hint: 'overdue', daysLate: -daysBetween(endDate, today), daysLeft: 0, windowDays: null })
@@ -168,6 +173,43 @@ export function taskDeadlineMarks(db: Dbx, now: string): TaskDeadlineMark[] {
     marks.push({ taskId: task.id, taskCode: task.code, endDate, hint: 'due_soon', daysLate: 0, daysLeft, windowDays })
   }
   return marks
+}
+
+/** 已完成的条目：有效计划行全部有效提交过（完成率分子＝分母且分母非零；与 completionRateByEntry 同一份事实） */
+function completedEntryIds(db: Dbx, now: string): Set<number> {
+  return new Set(completionRateByEntry(db, {}, now)
+    .filter((row) => row.denominator > 0 && row.numerator === row.denominator).map((row) => row.entryId))
+}
+
+/** 已办结的任务：条目已完成（见上）且任务下有效实例（未撤回、未调减）全部复核通过 */
+function closedTaskIds(db: Dbx, now: string): Set<number> {
+  const doneEntries = completedEntryIds(db, now)
+  const tasks = db.select({ id: auditTask.id, planEntryId: auditTask.planEntryId }).from(auditTask).all()
+    .filter((t) => doneEntries.has(t.planEntryId))
+  if (!tasks.length) return new Set()
+  const executions = db.select({ taskId: checklistExecution.taskId, status: checklistExecution.status, scopeStatus: checklistExecution.scopeStatus })
+    .from(checklistExecution).where(inArray(checklistExecution.taskId, tasks.map((t) => t.id))).all()
+  return new Set(tasks.filter((t) => {
+    const live = executions.filter((e) => e.taskId === t.id && e.status !== 'withdrawn' && e.scopeStatus === 'active')
+    return live.length > 0 && live.every((e) => e.status === 'approved')
+  }).map((t) => t.id))
+}
+
+/**
+ * 任务的执行状态（推导、不回写库——任务表的状态只走到「已下发」，执行进度由实例事实决定）：
+ * 已完成＝有效计划行全部有效提交过且有效实例全部复核通过（与预警的「办结」同一口径）；执行中＝有实例已开始填写、
+ * 已提交待复核或退回补充；待执行＝已下发、实例都未开始；待下发＝还没有下发的实例。
+ * 对齐原型「计划执行看板」的执行状态（待执行 / 执行中 / 已完成）
+ */
+export type TaskExecutionState = 'not_dispatched' | 'pending' | 'in_progress' | 'completed'
+export const TASK_EXECUTION_STATE_LABELS: Record<TaskExecutionState, string> = {
+  not_dispatched: '待下发', pending: '待执行', in_progress: '执行中', completed: '已完成',
+}
+function executionStateOf(entryDone: boolean, instances: TrackingInstanceRow[]): TaskExecutionState {
+  const live = instances.filter((i) => i.status !== 'withdrawn' && i.scopeStatus === 'active')
+  if (entryDone && live.length && live.every((i) => i.status === 'approved')) return 'completed'
+  if (!live.length) return 'not_dispatched'
+  return live.some((i) => i.status !== 'not_started' || i.firstSubmittedAt !== null) ? 'in_progress' : 'pending'
 }
 
 // ---------- 频次到期预警区 ----------
@@ -251,6 +293,9 @@ export interface TrackingTaskRow {
   taskName: string
   taskStatus: string
   taskStatusLabel: string
+  /** 执行状态（由实例事实推导，见 executionStateOf） */
+  executionState: TaskExecutionState
+  executionStateLabel: string
   entryId: number
   entryCode: string
   entryName: string
@@ -380,12 +425,16 @@ export function listTracking(db: Dbx, raw: TrackingFilterInput, now: string): Tr
   const tasks: TrackingTaskRow[] = taskRows.map(({ task, entry, batchCode, batchYear }) => {
     const unit = units.get(entry.auditedUnitId)
     const entryRate = entryCompletion.get(entry.id)
+    const entryDone = !!entryRate && entryRate.denominator > 0 && entryRate.numerator === entryRate.denominator
+    const executionState = executionStateOf(entryDone, instancesByTask.get(task.id) ?? [])
     return {
       taskId: task.id,
       taskCode: task.code,
       taskName: task.name,
       taskStatus: task.status,
       taskStatusLabel: taskStatusLabel(task.status),
+      executionState,
+      executionStateLabel: TASK_EXECUTION_STATE_LABELS[executionState],
       entryId: entry.id,
       entryCode: entry.code,
       entryName: entry.name,

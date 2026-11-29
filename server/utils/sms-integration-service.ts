@@ -33,6 +33,7 @@ import { INTEGRATION_ISSUE_OBJECT_TYPE, INTEGRATION_SYSTEM_CODES } from './recti
 import { confirmationStatusLabel, issueStatusLabel, smsIntegrationModeLabel, smsIntegrationStatusLabel } from './issue-labels'
 import type { PlanActor } from './plan-service'
 import type { IssueSourceSnapshot } from './submission-service'
+import { chinaDateOf } from '#shared/utils/china-date'
 
 /** 「已有推送记录」的可读拒因（事务外先查与并发回落两处共用——R20（第 20 轮）规范轴判断题②处置） */
 const duplicateRecordReason = (number: string): string =>
@@ -117,7 +118,8 @@ export function simulateSmsReceive(request: SmsRequestSnapshot, opts: { fail?: b
       receivedAt,
     }
   }
-  const day = receivedAt.slice(0, 10).replaceAll('-', '')
+  // 回执编号的日期按中国时区取（2026-11-30 修正：此前取世界时的日期，北京时间 0—8 点推送的编号带前一天的日期）
+  const day = chinaDateOf(receivedAt).replaceAll('-', '')
   return {
     accepted: true,
     externalId: `SMSR-${day}-${String(request.issue.issueId).padStart(6, '0')}`,
