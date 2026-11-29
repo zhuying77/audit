@@ -113,7 +113,7 @@ let m2FactsBaseline: string | null = null
 /** 跨 describe 共享的报告侧对象（工单 01 → 03/04/05/06 的期、模板与报告标识） */
 const sharedIds = { periodId: 0, conformanceTemplateId: 0, taskTemplateId: 0, crFinalId: 0, arId: 0, arNumber: '' }
 
-/** 一张标准检查单当前生效版本的组成项数（覆盖计数的独立真值原料——照 M2 端到端的直查写法） */
+/** 一张标准检查单当前生效版本的组成项数（覆盖计数的独立真值原料——照 M2（里程碑 2，计划与执行）端到端的直查写法） */
 const itemCountOf = (checklistId: number): number => {
   const [effective] = db.select().from(checklistVersion)
     .where(and(eq(checklistVersion.checklistId, checklistId), eq(checklistVersion.status, 'effective'))).all()
@@ -757,7 +757,7 @@ describe('文档输出：CR（符合性报告）双格式、AR（审计报告）
       method: 'POST', body: { format: 'word' },
     })
     expect(arWord.fileName).toBe(`${sharedIds.arNumber}-R1-正式.docx`)
-    // 受控下载：docx 是 zip（压缩包）魔数 PK、PDF（便携文档格式）头 %PDF
+    // 受控下载：docx（Word 文件格式）是 zip（压缩包）魔数 PK（压缩包魔数）、PDF（便携文档格式）头 %PDF
     const download = await apiRequest(`/api/reports/files/${wordFile.fileId}`)
     expect(download.status).toBe(200)
     expect(download.headers.get('content-type')).toContain('wordprocessingml.document')
@@ -765,7 +765,7 @@ describe('文档输出：CR（符合性报告）双格式、AR（审计报告）
     const pdfDownload = await apiRequest(`/api/reports/files/${pdfFile.fileId}`)
     expect(pdfDownload.status).toBe(200)
     expect((await pdfDownload.text()).startsWith('%PDF')).toBe(true)
-    // 操作日志：报告文件导出至少三行（CR〔符合性报告〕Word＋PDF＋AR〔审计报告〕Word），对象类型 audit_report
+    // 操作日志：报告文件导出至少三行（CR〔符合性报告〕Word（微软文字处理格式）＋PDF（便携文档格式）＋AR〔审计报告〕Word），对象类型 audit_report
     const exportLogs = db.select().from(operationLog).where(and(eq(operationLog.action, 'report.export'), eq(operationLog.result, 'success'))).all()
     expect(exportLogs.length).toBeGreaterThanOrEqual(3)
     expect(exportLogs.every((l) => l.objectType === 'audit_report')).toBe(true)
