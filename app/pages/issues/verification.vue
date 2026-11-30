@@ -14,8 +14,12 @@ import {
   VERIFICATION_CONCLUSION_LABELS, VERIFICATION_METHOD_LABELS,
 } from '~~/server/utils/issue-labels'
 import { errorReason } from '~/utils/error-reason'
+import { formatChinaTime } from '~/utils/china-time'
 import { formatBytes } from '~/utils/format'
 import { useAuthStore } from '~/stores/auth'
+
+/** 库里的时间是零时区串，界面一律按中国时区显示（china-time.ts 同一口径）；空值显示「—」 */
+const fmtTime = (value: string | null | undefined) => (value ? formatChinaTime(value) : '—')
 
 useHead({ title: '整改验证' })
 
@@ -49,7 +53,12 @@ async function loadIssues() {
 }
 
 watch(filterStatus, () => { void loadIssues() })
-onMounted(() => { void loadIssues() })
+onMounted(() => {
+  void loadIssues()
+  // 从其他页签（根因分析台账/审批、预警等）带 issueId 跳来时直接打开该问题的办理面板
+  const q = useRoute().query.issueId
+  if (typeof q === 'string' && /^\d+$/.test(q)) void openPanel({ issueId: Number(q) } as IssueLedgerRow)
+})
 
 // ---------- 办理抽屉：验证单事实、默认验证人、办理动作、历次记录与材料 ----------
 
@@ -233,7 +242,7 @@ function materialUrl(fileId: number, disposition: 'attachment' | 'inline' = 'att
               </el-table-column>
               <el-table-column label="提交材料" width="165">
                 <template #default="{ row }">
-                  {{ (row as VerificationIssueView['records'][number]).submittedAt }}
+                  {{ fmtTime((row as VerificationIssueView['records'][number]).submittedAt) }}
                   （{{ (row as VerificationIssueView['records'][number]).submittedBy.name ?? '—' }}）
                 </template>
               </el-table-column>
@@ -245,7 +254,7 @@ function materialUrl(fileId: number, disposition: 'attachment' | 'inline' = 'att
               </el-table-column>
               <el-table-column label="办理" width="165">
                 <template #default="{ row }">
-                  {{ (row as VerificationIssueView['records'][number]).verifiedAt ?? '—' }}
+                  {{ fmtTime((row as VerificationIssueView['records'][number]).verifiedAt) }}
                   {{ (row as VerificationIssueView['records'][number]).verifiedBy ? `（${(row as VerificationIssueView['records'][number]).verifiedBy!.name ?? '—'}）` : '' }}
                 </template>
               </el-table-column>
@@ -262,7 +271,7 @@ function materialUrl(fileId: number, disposition: 'attachment' | 'inline' = 'att
             <h4>验证材料</h4>
             <div v-if="view.materials.length" class="evidence-list">
               <span v-for="file in view.materials" :key="file.fileId" class="evidence-item">
-                {{ file.fileName }}（{{ file.mediaTypeLabel }} · {{ formatBytes(file.byteSize) }} · {{ file.uploadedByName ?? '—' }} 于 {{ file.uploadedAt }}）
+                {{ file.fileName }}（{{ file.mediaTypeLabel }} · {{ formatBytes(file.byteSize) }} · {{ file.uploadedByName ?? '—' }} 于 {{ fmtTime(file.uploadedAt) }}）
                 <template v-if="canDownload">
                   <a class="link" :href="materialUrl(file.fileId)" download>下载</a>
                   <a class="link" :href="materialUrl(file.fileId, 'inline')" target="_blank" rel="noopener">预览</a>

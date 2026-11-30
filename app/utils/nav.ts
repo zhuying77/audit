@@ -117,15 +117,15 @@ export const NAV: NavModule[] = [
         key: 'issues', label: '不符合项处理', icon: 'book',
         tabs: [
           { label: '不符合项台账', to: '/issues' },
-          { label: '现场问题确认单', host: '/issues', hint: '现场问题确认单目前在「不符合项台账」中打开问题详情编制、提交与签认（待拆分为独立页签）' },
-          { label: '风险等级评估', host: '/issues', hint: '风险等级目前在「不符合项台账」的问题详情中评估与调整（待拆分为独立页签）' },
+          { label: '现场问题确认单', to: '/issues/confirmations' },
+          { label: '风险等级评估', to: '/issues/risk' },
         ],
       },
       {
         key: 'root-cause', label: '根因分析', icon: 'calendar',
         tabs: [
-          { label: '根因分析台账', host: '/issues/rectify', hint: '根因分析目前在「整改跟踪 › 整改任务」中打开问题详情的「根因分析」区块办理（待拆分为独立页签）' },
-          { label: '根因分析审批', host: '/issues/rectify', hint: '根因分析审批目前在「整改跟踪 › 整改任务」中打开问题详情的「根因分析」区块办理（待拆分为独立页签）' },
+          { label: '根因分析台账', to: '/issues/root-analysis' },
+          { label: '根因分析审批', to: '/issues/root-approval' },
         ],
       },
       {
@@ -136,7 +136,13 @@ export const NAV: NavModule[] = [
           { label: '整改预警', to: '/issues/alerts' },
         ],
       },
-      { key: 'archive', label: '整改归档', icon: 'clip', tabs: [{ label: '整改档案库' }, { label: '查询与追溯' }] },
+      {
+        key: 'archive', label: '整改归档', icon: 'clip',
+        tabs: [
+          { label: '整改档案库', to: '/issues/archive' },
+          { label: '查询与追溯', to: '/issues/trace' },
+        ],
+      },
     ],
   },
   {

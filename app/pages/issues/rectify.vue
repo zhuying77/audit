@@ -28,8 +28,12 @@ import {
   actionExecutionStatusType, actionTypeType, verificationStatusLabel, verificationStatusType,
 } from '~~/server/utils/issue-labels'
 import { errorReason } from '~/utils/error-reason'
+import { formatChinaTime } from '~/utils/china-time'
 import { formatBytes } from '~/utils/format'
 import { useAuthStore } from '~/stores/auth'
+
+/** 库里的时间是零时区串，界面一律按中国时区显示（china-time.ts 同一口径）；空值显示「—」 */
+const fmtTime = (value: string | null | undefined) => (value ? formatChinaTime(value) : '—')
 
 useHead({ title: '整改办理' })
 
@@ -73,7 +77,12 @@ async function loadIssues() {
 }
 
 watch(() => ({ ...filterForm }), () => { void loadIssues() })
-onMounted(() => { void loadIssues() })
+onMounted(() => {
+  void loadIssues()
+  // 从其他页签（根因分析台账/审批、预警等）带 issueId 跳来时直接打开该问题的办理面板
+  const q = useRoute().query.issueId
+  if (typeof q === 'string' && /^\d+$/.test(q)) void openPanel({ issueId: Number(q) } as IssueLedgerRow)
+})
 
 // ---------- 办理抽屉：期限区块＋延期区块＋根因区块（工单 04 点亮）＋措施占位 ----------
 
@@ -634,7 +643,7 @@ const canRequest = computed(() => {
 
     <el-alert v-if="loadError" type="error" :closable="false" :title="loadError" />
 
-    <el-table :data="list.items" border size="small" empty-text="没有命中的问题（M2（里程碑 2，计划与执行）入账的问题会出现在这里）">
+    <el-table :data="list.items" border size="small" empty-text="没有符合条件的问题（检查单提交后正式入账的问题会出现在这里）">
       <el-table-column label="编号" width="175">
         <template #default="{ row }">
           <span class="issue-code">{{ (row as IssueLedgerRow).number }}</span>
@@ -726,7 +735,7 @@ const canRequest = computed(() => {
               <p class="form-title">待审批的延期申请</p>
               <p>
                 {{ extensions.pending.requestedBy.name ?? extensions.pending.requestedBy.id }} 申请：{{ extensions.pending.oldDueOn }} →
-                <b>{{ extensions.pending.requestedDueOn }}</b>（{{ extensions.pending.requestedAt }}）
+                <b>{{ extensions.pending.requestedDueOn }}</b>（{{ fmtTime(extensions.pending.requestedAt) }}）
               </p>
               <p>理由：{{ extensions.pending.reason }}</p>
               <div v-if="canApprove" class="form-row">
@@ -743,7 +752,7 @@ const canRequest = computed(() => {
           <!-- 延期历史（旧值/新值/理由/审批意见；延期不删除历史逾期事实；延期单不编号——以申请行为准） -->
           <el-table v-if="extensions.items.length" :data="extensions.items" border size="small" class="history-table">
             <el-table-column label="申请时间" width="165">
-              <template #default="{ row }">{{ (row as ExtensionView).requestedAt }}</template>
+              <template #default="{ row }">{{ fmtTime((row as ExtensionView).requestedAt) }}</template>
             </el-table-column>
             <el-table-column label="申请人" width="90">
               <template #default="{ row }">{{ (row as ExtensionView).requestedBy.name ?? (row as ExtensionView).requestedBy.id }}</template>
@@ -777,14 +786,14 @@ const canRequest = computed(() => {
                 整体审批：{{ rootApprovalStatusLabel(rootCause.rootApprovalStatus) }}
               </el-tag>
               <span v-if="rootCause.submittedAt" class="muted">
-                提交 {{ rootCause.submittedAt }}（{{ rootCause.submittedBy?.name ?? rootCause.submittedBy?.id ?? '—' }}）
+                提交 {{ fmtTime(rootCause.submittedAt) }}（{{ rootCause.submittedBy?.name ?? rootCause.submittedBy?.id ?? '—' }}）
               </span>
               <span v-if="rootCause.approvedAt" class="muted">
-                批准 {{ rootCause.approvedAt }}（{{ rootCause.approvedBy?.name ?? rootCause.approvedBy?.id ?? '—' }}）
+                批准 {{ fmtTime(rootCause.approvedAt) }}（{{ rootCause.approvedBy?.name ?? rootCause.approvedBy?.id ?? '—' }}）
               </span>
               <el-tag v-if="rootCause.categoryUpgraded" type="warning" size="small">由观察项升级（编号不变）</el-tag>
             </div>
-            <p v-if="rootCause.approvalComment" class="muted">最近退回意见：{{ rootCause.approvalComment }}</p>
+            <p v-if="rootCause.approvalComment && rootCause.rootApprovalStatus !== 'approved'" class="muted">最近退回意见：{{ rootCause.approvalComment }}</p>
 
             <!-- 观察项处置：已处置展示决定事实（不提供反改）；未处置且状态达标给出入口（决定人 ledger.manage——D4） -->
             <div v-if="rootCause.observationDisposition" class="subform">
@@ -806,7 +815,7 @@ const canRequest = computed(() => {
                 <el-button size="small" type="primary" :loading="rootBusy === 'dispose'" @click="openDisposeDialog">处置这条观察项…</el-button>
                 <span class="muted">no_action（不整改关闭，理由必填，直接关闭归档）／voluntary_action（自愿整改，与发现项同流程）／upgrade（升级为发现项，编号不变、理由必填）。</span>
               </div>
-              <p v-else class="muted">观察项处置由质量审计管理人员办理（需台账管理权限 ledger.manage）。</p>
+              <p v-else class="muted">观察项处置由质量审计管理人员办理。</p>
             </div>
 
             <!-- 分析填报（rectify.execute 可编辑窗口内——can（动作口径）并权限码双闸，无权落只读分支；
@@ -843,7 +852,7 @@ const canRequest = computed(() => {
                 <el-button size="small" @click="addCause">加一条根因</el-button>
                 <el-button size="small" type="primary" :loading="rootBusy === 'save'" @click="saveRootAnalysis">保存分析</el-button>
                 <el-button size="small" type="success" :loading="rootBusy === 'submit'" @click="submitRootAnalysis">提交审批</el-button>
-                <span class="muted">提交后至审批办结前不可编辑；保存与提交需整改办理权限（rectify.execute）。</span>
+                <span class="muted">提交后至审批办结前不可编辑；保存与提交需持有整改办理权限。</span>
               </div>
             </div>
             <div v-else class="subform">
@@ -876,11 +885,11 @@ const canRequest = computed(() => {
               <el-button size="small" type="danger" :loading="rootBusy === 'return'" @click="returnRootAnalysis">退回（意见必填）</el-button>
               <span class="muted">通过＝批准后锁定（分析内容与条目不得增删改）且问题转措施计划阶段；退回＝可补充后重提。</span>
             </div>
-            <p v-else-if="rootCause.can.approve" class="muted">等待单位领导审批（须持根因整体审批权限 rectify.approve——D1）。</p>
+            <p v-else-if="rootCause.can.approve" class="muted">等待被审计单位负责人审批根因（需持有根因审批权限）。</p>
 
             <!-- 根因事件轨迹（保存/提交/通过/退回——历次提交与意见留业务事件） -->
             <el-timeline v-if="rootCause.events.length" class="root-timeline">
-              <el-timeline-item v-for="e in rootCause.events" :key="e.id" :timestamp="`${e.occurredAt} · ${e.actorName || '—'}`"
+              <el-timeline-item v-for="e in rootCause.events" :key="e.id" :timestamp="`${fmtTime(e.occurredAt)} · ${e.actorName || '—'}`"
                 :type="e.state === 'pending' ? 'warning' : undefined">
                 <b>{{ rootCauseActionLabel(e.action) }}</b>
                 <span v-if="e.comment" class="muted">（{{ e.comment }}）</span>
@@ -928,7 +937,7 @@ const canRequest = computed(() => {
                   <el-tag size="small" :type="actionTypeType(row.actionType)">{{ row.actionTypeLabel }}</el-tag>
                   <el-tag size="small" :type="actionExecutionStatusType(row.executionStatus)">{{ row.executionStatusLabel }}</el-tag>
                   <span class="action-desc">{{ row.description }}</span>
-                  <span v-if="row.completedAt" class="muted">完成于 {{ row.completedAt }}</span>
+                  <span v-if="row.completedAt" class="muted">完成于 {{ fmtTime(row.completedAt) }}</span>
                 </div>
                 <p class="muted">执行说明：{{ row.executionNote ?? '—（未填写）' }}</p>
                 <!-- 执行动作（rectify.execute＋视图 can 双闸；流转不可跳级——服务层校验） -->
@@ -953,7 +962,7 @@ const canRequest = computed(() => {
                 </div>
                 <!-- 措施事件轨迹（制定/修改/流转/证据——历次留业务事件） -->
                 <el-timeline v-if="row.events.length" class="action-timeline">
-                  <el-timeline-item v-for="e in row.events" :key="e.id" :timestamp="`${e.occurredAt} · ${e.actorName || '—'}`">
+                  <el-timeline-item v-for="e in row.events" :key="e.id" :timestamp="`${fmtTime(e.occurredAt)} · ${e.actorName || '—'}`">
                     <b>{{ actionEventLabel(e.action) }}</b>
                     <span v-if="e.comment" class="muted">（{{ e.comment }}）</span>
                   </el-timeline-item>

@@ -45,8 +45,11 @@ import { assignOwner, dispatch, ensureTask, setMembers, updateSchedule } from '.
 import { saveAssessment } from '../server/utils/execution-service'
 import { ensureDraftIssue, submit } from '../server/utils/submission-service'
 import {
-  getIssueDetail, IssueLedgerNotFound, IssueLedgerRejected, listIssues, withdrawIssue,
+  getIssueDetail, IssueLedgerNotFound, IssueLedgerRejected, listIssues, retainUntilOf, withdrawIssue,
 } from '../server/utils/issue-ledger-service'
+import { ConfirmationRejected, listConfirmations } from '../server/utils/confirmation-service'
+import { riskOverview } from '../server/utils/risk-overview-service'
+import { listUnitPeople, RosterRejected } from '../server/utils/user-service'
 import { nextDocumentNumber } from '../server/utils/numbering-service'
 import {
   BUSINESS_EVENT_OBJECT_TYPES, FILE_LINK_RECTIFICATION_USAGES, INTEGRATION_ISSUE_OBJECT_TYPE,
@@ -593,5 +596,81 @@ describe('工单 01：对象类型登记处（业务事件白名单二十、file
     // 编译期断言：三个新值必须在 OperationObjectType 联合类型里（写错编码类型检查会拦）
     const operationTypes: OperationObjectType[] = ['import_batch', 'checklist_template', 'assessment', 'offline_transfer', 'problem_confirmation', 'corrective_action', 'problem_verification']
     expect(operationTypes).toHaveLength(7)
+  })
+})
+
+// ———————————————— 2026-11-30 整改闭环页签对齐原型 m5（整改闭环）：台账新字段与筛选、确认单列表、风险总览、责任人候选 ————————————————
+
+describe('页签对齐：台账关键词与根因审批状态筛选、行上的派生字段', () => {
+  it('关键词按编号或事实包含匹配（LIKE（模糊查询）通配符按字面）；根因审批状态按词表筛选，非法值被拒', () => {
+    const number = registeredIssue!.number
+    expect(listIssues(db, { keyword: number.slice(-7) }).items.map((r) => r.number)).toContain(number)
+    expect(listIssues(db, { keyword: '不存在的关键词' }).total).toBe(0)
+    expect(listIssues(db, { keyword: '%' }).total).toBe(0) // % 按字面，不是全表命中
+    expect(listIssues(db, { rootApprovalStatus: 'draft' }).items.map((r) => r.number)).toContain(number)
+    expect(listIssues(db, { rootApprovalStatus: 'submitted' }).total).toBe(0)
+    expect(() => listIssues(db, { rootApprovalStatus: 'x' })).toThrow(/根因审批状态必须是/)
+  })
+
+  it('行上带根因审批状态、确认单状态、观察项待处置标记与档案日期（未关闭为空）', () => {
+    const row = listIssues(db).items.find((r) => r.number === registeredIssue!.number)!
+    expect(row).toMatchObject({
+      rootApprovalStatus: 'draft', rootApprovalStatusLabel: expect.any(String),
+      awaitingObservationDisposition: false, closedOn: null, retainUntil: null,
+    })
+  })
+
+  it('档案保存至＝关闭日＋3 年（ARCH-02）；2 月 29 日落到平年取 2 月 28 日', () => {
+    expect(retainUntilOf('2026-11-18')).toBe('2029-11-18')
+    expect(retainUntilOf('2028-02-29')).toBe('2031-02-28')
+  })
+})
+
+describe('页签对齐：现场问题确认单列表（一问题一单，逐单列出）', () => {
+  it('列表与筛选：状态、责任单位、关键词；非法状态被拒', () => {
+    const all = listConfirmations(db)
+    const rows = db.select().from(problemConfirmation).all()
+    expect(all.total).toBe(rows.length)
+    for (const r of all.items) {
+      expect(r.issueNumber).toMatch(/^\d{6}-/)
+      expect(r.statusLabel).toBeTruthy()
+    }
+    if (rows.length) {
+      const first = all.items[0]!
+      expect(listConfirmations(db, { status: first.status }).items.map((r) => r.number)).toContain(first.number)
+      expect(listConfirmations(db, { keyword: first.issueNumber }).items.map((r) => r.number)).toContain(first.number)
+    }
+    expect(listConfirmations(db, { keyword: '不存在的关键词' }).total).toBe(0)
+    expect(() => listConfirmations(db, { status: 'x' })).toThrow(ConfirmationRejected)
+    expect(() => listConfirmations(db, { departmentId: 'abc' })).toThrow(/正整数/)
+  })
+})
+
+describe('页签对齐：风险等级评估总览（只读推导）', () => {
+  it('矩阵 5×5 按生效配置逐格定级（与入账同一份计算）；版本含当前生效；分布按当前等级计数', () => {
+    const view = riskOverview(db)
+    expect(view.matrix).not.toBeNull()
+    const cells = view.matrix!.rows.flat()
+    expect(view.matrix!.rows).toHaveLength(5)
+    expect(cells).toHaveLength(25)
+    expect(view.matrix!.rows[0]![0]).toMatchObject({ severity: 5, likelihood: 1, value: 5, level: 2 })
+    expect(cells.find((c) => c.severity === 5 && c.likelihood === 5)!.level).toBe(4)
+    expect(cells.find((c) => c.severity === 1 && c.likelihood === 3)!.level).toBe(1)
+    expect(cells.find((c) => c.severity === 4 && c.likelihood === 4)!.level).toBe(3)
+    expect(view.versions.some((v) => v.status === 'active')).toBe(true)
+    const registered = db.select().from(issue).where(eq(issue.ledgerStatus, 'registered')).all().length
+    expect(view.distribution.reduce((n, d) => n + d.count, 0)).toBe(registered)
+    for (const a of view.adjustments) expect(a.reason).toBeTruthy()
+  })
+})
+
+describe('页签对齐：整改责任人候选（责任部门含下级的在用账号）', () => {
+  it('部门还没有账号返回空数组（页面退回审计员名册）；公司根节点含全部在用账号；组织不存在被拒', () => {
+    const [nj] = db.select({ id: organization.id }).from(organization).where(eq(organization.code, NJ)).limit(1).all()
+    expect(listUnitPeople(nj!.id, db)).toEqual([])
+    const root = db.select({ id: organization.id, parentId: organization.parentId }).from(organization).all().find((o) => o.parentId === null)
+    const active = db.select().from(appUser).where(eq(appUser.status, 'active')).all().length
+    expect(listUnitPeople(root!.id, db).length).toBe(active)
+    expect(() => listUnitPeople(999999, db)).toThrow(RosterRejected)
   })
 })

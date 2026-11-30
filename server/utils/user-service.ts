@@ -242,3 +242,31 @@ export function listAuditors(filter: AuditorFilter, db: Db = useDb(), today: str
   }
   return loadUsers(db, and(...conditions))
 }
+
+/** 被审计单位人员的一行（整改责任人候选——只给选择框用的最小字段） */
+export interface UnitPersonOption {
+  id: number
+  displayName: string
+  jobTitle: string | null
+  organizationName: string
+}
+
+/**
+ * 责任部门（含下级组织）的在用账号，作问题「整改责任人」的候选（ACTION-01 责任单位与责任人）。
+ * 走查发现：问题草稿与确认单补充原先只能从审计员名册里选责任人，选不到被审计单位的人。
+ * 部门不存在时报错；部门存在但还没有账号时返回空数组——由页面退回审计员名册并提示，不卡住必填项。
+ * 按标识（录入先后）排序。
+ */
+export function listUnitPeople(departmentId: number, db: Db = useDb()): UnitPersonOption[] {
+  const ids = selfAndDescendantIds(orgTree(db), departmentId)
+  if (!ids) throw new RosterRejected('组织不存在')
+  return db.select({
+    id: appUser.id,
+    displayName: appUser.displayName,
+    jobTitle: appUser.jobTitle,
+    organizationName: organization.name,
+  }).from(appUser)
+    .innerJoin(organization, eq(appUser.organizationId, organization.id))
+    .where(and(inArray(appUser.organizationId, ids), eq(appUser.status, 'active')))
+    .orderBy(asc(appUser.id)).all()
+}

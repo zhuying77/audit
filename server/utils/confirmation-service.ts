@@ -1093,3 +1093,89 @@ export function withConfirmationDeniedLog<T>(db: Dbx, actor: PlanActor, run: () 
     throw e
   }
 }
+
+// ---------- 确认单列表（原型 m5（整改闭环）「现场问题确认单」页签） ----------
+
+/** 确认单列表的一行（一问题一单，按问题列出；办理仍在台账详情里） */
+export interface ConfirmationListRow {
+  confirmationId: number
+  number: string
+  status: string
+  statusLabel: string
+  contentRevision: number
+  issueId: number
+  issueNumber: string
+  issueStatus: string
+  category: string | null
+  fact: string | null
+  departmentId: number | null
+  departmentName: string | null
+  taskCode: string | null
+  preparedByName: string | null
+  preparedAt: string
+  signedByName: string | null
+  signedAt: string | null
+}
+
+export interface ConfirmationListFilter {
+  status?: unknown
+  departmentId?: unknown
+  /** 确认单编号、问题编号或事实的包含匹配 */
+  keyword?: unknown
+}
+
+/**
+ * 确认单列表（只读，登录即可——与台账读口径一致）：按编制时间倒序；状态、责任单位、关键词三项筛选。
+ * 不做跨问题组单（一个问题一份确认单的业务裁定）。
+ */
+export function listConfirmations(db: Dbx, filter: ConfirmationListFilter = {}): { total: number; items: ConfirmationListRow[] } {
+  const status = typeof filter.status === 'string' && filter.status !== '' ? filter.status : null
+  if (status !== null && !(status in CONFIRMATION_STATUS_KEYS))
+    throw new ConfirmationRejected(`确认单状态必须是 ${Object.keys(CONFIRMATION_STATUS_KEYS).join('、')} 之一，收到「${status}」`)
+  const departmentRaw = filter.departmentId
+  const departmentId = departmentRaw === undefined || departmentRaw === null || departmentRaw === '' ? null : Number(departmentRaw)
+  if (departmentId !== null && (!Number.isInteger(departmentId) || departmentId <= 0))
+    throw new ConfirmationRejected(`责任单位标识必须是正整数，收到「${String(departmentRaw)}」`)
+  const keyword = typeof filter.keyword === 'string' ? filter.keyword.trim().toLowerCase() : ''
+
+  const rows = db.select({ c: problemConfirmation, i: issue }).from(problemConfirmation)
+    .innerJoin(issue, eq(problemConfirmation.issueId, issue.id))
+    .orderBy(asc(problemConfirmation.id)).all()
+    .filter(({ c, i }) => (status === null || c.status === status) && (departmentId === null || i.departmentId === departmentId))
+  const orgIds = [...new Set(rows.map((r) => r.i.departmentId).filter((v): v is number => v !== null))]
+  const orgs = new Map(orgIds.length
+    ? db.select({ id: organization.id, name: organization.name }).from(organization).where(inArray(organization.id, orgIds)).all().map((o) => [o.id, o.name])
+    : [])
+  const userIds = [...new Set(rows.flatMap((r) => [r.c.preparedBy, r.c.signedBy]).filter((v): v is number => v !== null))]
+  const users = new Map(userIds.length
+    ? db.select({ id: appUser.id, name: appUser.displayName }).from(appUser).where(inArray(appUser.id, userIds)).all().map((u) => [u.id, u.name])
+    : [])
+  const items = rows.map(({ c, i }) => {
+    let taskCode: string | null = null
+    try { taskCode = (JSON.parse(i.sourceSnapshotJson) as { taskCode?: string }).taskCode ?? null } catch { /* 快照坏了不猜 */ }
+    return {
+      confirmationId: c.id,
+      number: c.number,
+      status: c.status,
+      statusLabel: confirmationStatusLabel(c.status),
+      contentRevision: c.contentRevision,
+      issueId: i.id,
+      issueNumber: i.number,
+      issueStatus: i.status,
+      category: i.category,
+      fact: i.fact,
+      departmentId: i.departmentId,
+      departmentName: i.departmentId !== null ? orgs.get(i.departmentId) ?? null : null,
+      taskCode,
+      preparedByName: users.get(c.preparedBy) ?? null,
+      preparedAt: c.preparedAt,
+      signedByName: c.signedBy !== null ? users.get(c.signedBy) ?? null : null,
+      signedAt: c.signedAt,
+    }
+  }).filter((r) => !keyword || [r.number, r.issueNumber, r.fact ?? ''].some((t) => t.toLowerCase().includes(keyword)))
+    .reverse()
+  return { total: items.length, items }
+}
+
+/** 确认单状态词表的键（校验筛选用；中文标签在 issue-labels.ts） */
+const CONFIRMATION_STATUS_KEYS: Record<string, true> = { draft: true, checking: true, signing: true, returned: true, effective: true }

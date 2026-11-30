@@ -15,7 +15,7 @@ import type { AssessmentItemView, ExecutionDetailView, MaturityRecord } from '~~
 import { natureLabel } from '~/utils/standard-labels'
 import type { EvidenceView } from '~~/server/utils/evidence-service'
 import type { ChecklistVersionItemRow, ChecklistVersionItemsResult, ChecklistVersionSummary } from '~~/server/utils/checklist-query-service'
-import type { OrgNode, UserProfile } from '~~/server/utils/user-service'
+import type { OrgNode } from '~~/server/utils/user-service'
 import type { SubmissionCheck } from '~~/server/utils/submission-service'
 import { useAuthStore } from '~/stores/auth'
 import { errorReason } from '~/utils/error-reason'
@@ -266,9 +266,12 @@ function removeListRow(list: string[], index: number) {
   onEdit()
 }
 
-// ---------- 问题草稿候选（责任部门＝组织；责任人＝名册审计员） ----------
+// ---------- 问题草稿候选（责任部门＝组织；责任人＝责任部门的人员，部门还没有账号时退回审计员名册） ----------
 const orgOptions = ref<{ id: number; name: string }[]>([])
-const auditorOptions = ref<UserProfile[]>([])
+const { options: responsibleOptions, hint: responsibleHint } = useUnitPeople(
+  () => form.value.draftIssue.departmentId,
+  () => ({ id: form.value.draftIssue.responsiblePersonId }),
+)
 onMounted(async () => {
   try {
     const res = await $fetch<{ items: OrgNode[] }>('/api/roster/organizations')
@@ -277,12 +280,7 @@ onMounted(async () => {
     walk(res.items)
     orgOptions.value = flat
   } catch { /* 候选取不到时不拦填写（保存草稿时服务端仍校验） */ }
-  try {
-    const res = await $fetch<{ items: UserProfile[] }>('/api/roster/auditors')
-    auditorOptions.value = res.items
-  } catch { /* 同上 */ }
 })
-const auditorName = (id: number | null) => auditorOptions.value.find((u) => u.id === id)?.displayName ?? (id !== null ? `用户 ${id}` : '')
 const orgName = (id: number | null) => orgOptions.value.find((o) => o.id === id)?.name ?? (id !== null ? `组织 ${id}` : '')
 const RISK_LEVEL_NAMES: Record<number, string> = { 1: '一级', 2: '二级', 3: '三级', 4: '四级' }
 const riskLevelText = (item: AssessmentItemView) =>
@@ -775,9 +773,9 @@ const assessedCount = computed(() => (detail.value?.items ?? []).filter((i) => i
               </el-form-item>
               <el-form-item label="责任人">
                 <el-select v-model="form.draftIssue.responsiblePersonId" filterable clearable placeholder="责任人" style="width: 240px" @change="onEdit">
-                  <el-option v-for="u in auditorOptions" :key="u.id" :value="u.id" :label="u.displayName" />
+                  <el-option v-for="u in responsibleOptions" :key="u.id" :value="u.id" :label="u.label" />
                 </el-select>
-                <span v-if="form.draftIssue.responsiblePersonId && !auditorOptions.some((u) => u.id === form.draftIssue.responsiblePersonId)" class="muted">{{ auditorName(form.draftIssue.responsiblePersonId) }}</span>
+                <span v-if="responsibleHint" class="muted">{{ responsibleHint }}</span>
               </el-form-item>
             </el-form>
           </div>

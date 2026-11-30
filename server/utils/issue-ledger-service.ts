@@ -25,7 +25,7 @@ import {
 } from '../db/schema'
 import { CONCLUSION_LABELS, isProblemConclusion, recordExecutionEvent } from './execution-service'
 import {
-  issueCategoryLabel, issueStatusLabel, ISSUE_STATUS_LABELS, ledgerStatusLabel,
+  confirmationStatusLabel, issueCategoryLabel, issueStatusLabel, ISSUE_STATUS_LABELS, ledgerStatusLabel, rootApprovalStatusLabel,
 } from './issue-labels'
 import { confirmationView, type ConfirmationView } from './confirmation-service'
 import type { ObservationDispositionFact, RootAnalysisContent, RootCauseEntryView } from './root-cause-service'
@@ -119,6 +119,24 @@ export interface IssueLedgerFilter {
   /** 关闭日期区间（含两端，年-月-日；closed_at 是时间串，按中国时区日历日比对） */
   closedFrom?: unknown
   closedTo?: unknown
+  /** 根因整体审批状态（draft/submitted/returned/approved）——原型「根因分析审批」页签按 submitted 取待审 */
+  rootApprovalStatus?: unknown
+  /** 关键词：编号或事实的包含匹配（原型 m5（整改闭环）各页签的「关键词」条件） */
+  keyword?: unknown
+}
+
+/** 根因整体审批状态的合法取值（issue.root_approval_status 词表） */
+const ROOT_APPROVAL_STATUSES = ['draft', 'submitted', 'returned', 'approved']
+
+/** 整改档案保存年限（ARCH-02：自关闭归档日起至少保存 3 年，到期不自动删除）——只用于推导「保存至」显示 */
+export const ARCHIVE_RETENTION_YEARS = 3
+
+/** 关闭日（年-月-日）加保存年限；2 月 29 日落到平年时取 2 月 28 日 */
+export function retainUntilOf(closedOn: string): string {
+  const [y, m, d] = closedOn.split('-').map(Number) as [number, number, number]
+  const year = y + ARCHIVE_RETENTION_YEARS
+  const last = new Date(Date.UTC(year, m, 0)).getUTCDate()
+  return `${year}-${String(m).padStart(2, '0')}-${String(Math.min(d, last)).padStart(2, '0')}`
 }
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
@@ -185,6 +203,18 @@ export interface IssueLedgerRow {
   /** 当前期限（工单 03 在确认生效事务落值；本票恒空） */
   dueOn: string | null
   closedAt: string | null
+  /** 关闭日（中国时区日历日）与档案「保存至」（关闭日＋3 年，ARCH-02）；未关闭为空 */
+  closedOn: string | null
+  retainUntil: string | null
+  /** 根因整体审批状态与中文（根因分析台账/审批页签用） */
+  rootApprovalStatus: string
+  rootApprovalStatusLabel: string
+  /** 观察项根因已批准、还没有处置决定（OBS-01：须由质量审计管理人员决定不整改关闭、自愿整改或升级）——
+   *  办理状态仍是「措施计划」，台账另标「待观察项处置」（原型 m5（整改闭环）的状态口径），推导不写库 */
+  awaitingObservationDisposition: boolean
+  /** 现场问题确认单状态（还没建单为空） */
+  confirmationStatus: string | null
+  confirmationStatusLabel: string | null
   /** 来源追溯（快照里的关键定位；详情有完整区块） */
   taskId: number | null
   taskCode: string | null
@@ -247,6 +277,11 @@ export function listIssues(db: Dbx, filter: IssueLedgerFilter = {}): { total: nu
   const discoveredTo = dateOrNull(filter.discoveredTo, '发现日期终点')
   const closedFrom = dateOrNull(filter.closedFrom, '关闭日期起点')
   const closedTo = dateOrNull(filter.closedTo, '关闭日期终点')
+  const rootApprovalStatus = filter.rootApprovalStatus === undefined || filter.rootApprovalStatus === null || filter.rootApprovalStatus === ''
+    ? null : filter.rootApprovalStatus
+  if (rootApprovalStatus !== null && (typeof rootApprovalStatus !== 'string' || !ROOT_APPROVAL_STATUSES.includes(rootApprovalStatus)))
+    reject(`根因审批状态必须是 ${ROOT_APPROVAL_STATUSES.join('、')} 之一，收到「${String(filter.rootApprovalStatus)}」`)
+  const keyword = typeof filter.keyword === 'string' ? filter.keyword.trim() : ''
 
   const conditions: SQL[] = [inArray(issue.ledgerStatus, ['registered', 'withdrawn'])]
   if (departmentId !== null) conditions.push(eq(issue.departmentId, departmentId))
@@ -262,6 +297,11 @@ export function listIssues(db: Dbx, filter: IssueLedgerFilter = {}): { total: nu
   }
   if (category !== null) conditions.push(eq(issue.category, category))
   if (status !== null) conditions.push(eq(issue.status, status))
+  if (rootApprovalStatus !== null) conditions.push(eq(issue.rootApprovalStatus, rootApprovalStatus as string))
+  if (keyword) {
+    const pattern = `%${likeLiteral(keyword)}%`
+    conditions.push(sql`(${issue.number} like ${pattern} escape '\\' or ${issue.fact} like ${pattern} escape '\\')`)
+  }
   if (discoveredFrom !== null) conditions.push(gte(issue.discoveredOn, discoveredFrom))
   if (discoveredTo !== null) conditions.push(lte(issue.discoveredOn, discoveredTo))
 
@@ -334,6 +374,14 @@ export function listIssues(db: Dbx, filter: IssueLedgerFilter = {}): { total: nu
       discoveredOn: row.discoveredOn,
       dueOn: row.dueOn,
       closedAt: row.closedAt,
+      closedOn: row.closedAt !== null ? chinaDateOf(row.closedAt) : null,
+      retainUntil: row.closedAt !== null ? retainUntilOf(chinaDateOf(row.closedAt)) : null,
+      rootApprovalStatus: row.rootApprovalStatus,
+      rootApprovalStatusLabel: rootApprovalStatusLabel(row.rootApprovalStatus),
+      awaitingObservationDisposition: row.category === 'observation' && row.rootApprovalStatus === 'approved'
+        && row.observationDisposition === null && row.status !== 'closed' && row.ledgerStatus === 'registered',
+      confirmationStatus: confirmations.get(row.id) ?? null,
+      confirmationStatusLabel: confirmations.has(row.id) ? confirmationStatusLabel(confirmations.get(row.id)!) : null,
       taskId: snapshot?.taskId ?? null,
       taskCode: snapshot?.taskCode ?? null,
       executionId: snapshot?.executionId ?? null,

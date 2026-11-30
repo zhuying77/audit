@@ -23,6 +23,8 @@ export default defineEventHandler((event) => {
     discoveredTo: queryStringParam(query.discoveredTo),
     closedFrom: queryStringParam(query.closedFrom),
     closedTo: queryStringParam(query.closedTo),
+    rootApprovalStatus: queryStringParam(query.rootApprovalStatus),
+    keyword: queryStringParamTrimmed(query.keyword),
   }), {
     rejected: IssueLedgerRejected,
     missing: IssueLedgerNotFound,
