@@ -22,3 +22,6 @@ data/
 *.db-journal
 *.sqlite-wal
 *.sqlite-shm
+
+# Claude 桌面端的输出目录（截图已复制到 .scratch/ui-align/screenshots 入库）
+Claude outputs/
