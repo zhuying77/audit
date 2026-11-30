@@ -348,8 +348,9 @@ function prefillOf(db: Dbx, taskId: number, now: string): { prefill: ArPrefill, 
       taskId: task.id,
       taskCode: task.code,
       taskName: task.name,
-      status: task.status,
-      statusLabel: taskStatusLabel(task.status),
+      // 任务阶段按实例进展推导（状态列下发后不推进——见 taskReportStageOf）；推不出来时照原存值
+      status: taskReportStageOf(db, task) ?? task.status,
+      statusLabel: (() => { const stage = taskReportStageOf(db, task); return stage ? TASK_STAGE_LABELS[stage] : taskStatusLabel(task.status) })(),
       startDate: task.startDate,
       endDate: task.endDate,
       leaderName: leader?.displayName ?? null,
@@ -633,8 +634,9 @@ export function createArDraft(db: Dbx, actor: ReportActor, input: CreateArDraftI
   if (!Number.isInteger(taskId) || taskId <= 0) reject(`任务标识必须是正整数，收到「${String(input.taskId)}」`)
   const [task] = db.select().from(auditTask).where(eq(auditTask.id, taskId)).limit(1).all()
   if (!task) throw new ArReportNotFound(`任务 ${taskId} 不存在`)
-  if (task.status !== 'in_progress' && task.status !== 'completed')
-    reject(`任务 ${task.code} 当前是「${taskStatusLabel(task.status)}」，只能在 in_progress（进行中）/completed（已完成）的任务上起草审计报告`)
+  const stage = taskReportStageOf(db, task)
+  if (stage === null)
+    reject(`任务 ${task.code} 还没有开始实施（没有检查单开始填写或提交），不能起草审计报告——请在检查实施开始后再起草`)
 
   const templateId = Number(input.templateId)
   if (!Number.isInteger(templateId) || templateId <= 0) reject(`报告模板修订标识必须是正整数，收到「${String(input.templateId)}」`)
@@ -778,7 +780,8 @@ export function listArReports(db: Dbx, now: string = new Date().toISOString()): 
       .from(reportAssessment).where(eq(reportAssessment.reportType, 'task'))
       .groupBy(reportAssessment.reportId).all().map((r) => [String(r.reportId), { total: Number(r.total) }]),
   )
-  const creatorIds = [...new Set(rows.map((r) => r.report.createdBy))]
+  // 起草人与办结人都要取姓名（原先只取起草人：审核人未起草过报告时，办结人一栏显示为空——2026-11-30 走查）
+  const creatorIds = [...new Set(rows.flatMap((r) => [r.report.createdBy, r.report.finalizedBy]).filter((v): v is number => v !== null))]
   const userNames = new Map(
     creatorIds.length
       ? db.select({ id: appUser.id, displayName: appUser.displayName }).from(appUser).where(inArray(appUser.id, creatorIds)).all().map((u) => [u.id, u.displayName])
@@ -893,25 +896,48 @@ export interface ArDraftableTask {
   latestStatus: string | null
 }
 
-/** 可起草任务清单：status 为 in_progress（进行中）/completed（已完成）的任务（任务→条目→单位同源带出） */
+/**
+ * 任务能否起草审计报告、处在哪个阶段（2026-11-30 走查发现：任务状态列在下发后不再推进——没有任何流程把它写成
+ * in_progress（进行中）/completed（已完成），原先只认这两个存值，正常流程里一个可起草任务都没有）。
+ * 现按检查单实例的实际进展推导（与计划执行跟踪 executionStateOf 同一口径，推导不回写）：
+ * 存值已是进行中/已完成的照认；已下发任务里有效实例全部复核通过＝已完成，有实例开始填写或已提交＝进行中；
+ * 其余（未下发、已撤回、下发后还没人动手）返回 null＝不可起草。
+ */
+export function taskReportStageOf(db: Dbx, task: typeof auditTask.$inferSelect): 'in_progress' | 'completed' | null {
+  if (task.status === 'in_progress' || task.status === 'completed') return task.status
+  if (task.status !== 'dispatched') return null
+  const live = db.select({ status: checklistExecution.status, scopeStatus: checklistExecution.scopeStatus, firstSubmittedAt: checklistExecution.firstSubmittedAt })
+    .from(checklistExecution).where(eq(checklistExecution.taskId, task.id)).all()
+    .filter((i) => i.status !== 'withdrawn' && i.scopeStatus === 'active')
+  if (!live.length) return null
+  if (live.every((i) => i.status === 'approved')) return 'completed'
+  return live.some((i) => i.status !== 'not_started' || i.firstSubmittedAt !== null) ? 'in_progress' : null
+}
+
+/** 任务阶段的中文（审计报告侧展示用） */
+const TASK_STAGE_LABELS = { in_progress: taskStatusLabel('in_progress'), completed: taskStatusLabel('completed') } as const
+
+/** 可起草任务清单：已开始实施或已完成的任务（阶段按 taskReportStageOf 推导；任务→条目→单位同源带出） */
 export function listArDraftableTasks(db: Dbx): ArDraftableTask[] {
   const rows = db.select({ task: auditTask, entry: auditPlanEntry, unit: organization })
     .from(auditTask)
     .innerJoin(auditPlanEntry, eq(auditTask.planEntryId, auditPlanEntry.id))
     .innerJoin(organization, eq(auditPlanEntry.auditedUnitId, organization.id))
-    .where(inArray(auditTask.status, ['in_progress', 'completed']))
+    .where(inArray(auditTask.status, ['dispatched', 'in_progress', 'completed']))
     .orderBy(desc(auditTask.id)).all()
+    .map((r) => ({ ...r, stage: taskReportStageOf(db, r.task) }))
+    .filter((r) => r.stage !== null)
   const reportRows = db.select({ taskId: auditReport.taskId, revisionNo: auditReport.revisionNo, status: auditReport.status })
     .from(auditReport).where(eq(auditReport.reportType, 'task')).all()
-  return rows.map(({ task, entry, unit }) => {
+  return rows.map(({ task, entry, unit, stage }) => {
     const mine = reportRows.filter((r) => r.taskId === task.id)
     const latest = mine.sort((a, z) => z.revisionNo - a.revisionNo)[0] ?? null
     return {
       taskId: task.id,
       taskCode: task.code,
       taskName: task.name,
-      status: task.status,
-      statusLabel: taskStatusLabel(task.status),
+      status: stage!,
+      statusLabel: TASK_STAGE_LABELS[stage!],
       unitName: unit.name,
       auditType: entry.auditType,
       startDate: task.startDate,

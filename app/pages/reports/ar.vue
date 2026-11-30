@@ -450,14 +450,14 @@ const eventTagType = (action: string) =>
     <el-dialog v-model="wizardOpen" title="起草审计报告（AR〔审计报告〕）" width="620px" :close-on-click-modal="false">
       <el-form label-width="120px">
         <el-form-item label="任务" required>
-          <el-select v-model="wizard.taskId" placeholder="限进行中（in_progress）/已完成（completed）的任务" style="width: 100%">
+          <el-select v-model="wizard.taskId" placeholder="选择进行中或已完成的审计任务" style="width: 100%">
             <el-option v-for="t in draftableTasks" :key="t.taskId" :value="t.taskId"
               :label="`${t.taskCode}（${t.taskName}，${t.unitName}，${t.statusLabel}${t.reportCount > 0 ? `，已起草 ${t.reportCount} 份` : ''}）`" />
           </el-select>
           <p class="muted form-hint">编号在创建时按编号规则取号（年月＋审计类型＋AR〔审计报告〕＋单位＋序号），写报告名称列。</p>
         </el-form-item>
         <el-form-item label="报告模板" required>
-          <el-select v-model="wizard.templateId" placeholder="限已发布的 task（任务报告）模板" style="width: 100%">
+          <el-select v-model="wizard.templateId" placeholder="选择已发布的审计报告模板" style="width: 100%">
             <el-option v-for="t in templateOptions" :key="t.id" :value="t.id" :label="`${t.code} ${t.name}`" />
           </el-select>
         </el-form-item>
@@ -545,7 +545,7 @@ const eventTagType = (action: string) =>
               <p>
                 已完成 {{ detail.prefill.stats.numerator }} / 有效计划检查单 {{ detail.prefill.stats.denominator }}
                 —— 完成率 <b>{{ detail.prefill.stats.rateLabel }}</b>
-                <span class="muted">（口径＝M2〔里程碑 2，计划与执行〕完成率：提交即计完成、退回不扣减、重提不重复）</span>
+                <span class="muted">（与计划执行跟踪同一口径：检查单首次提交即计完成，退回不扣减，重提不重复计）</span>
               </p>
             </div>
             <!-- 未实施范围独立区块（AR-02：不能把未实施范围表述为已完成） -->
@@ -622,7 +622,7 @@ const eventTagType = (action: string) =>
           <el-tab-pane label="四章正文" name="body">
             <el-alert type="info" :closable="false" class="body-note"
               title="四章正文人工补充（审计概况、质量评价、执行情况、后续关注事项）——重新汇总不覆盖正文编辑。"
-              description="保存带修订版本号（乐观锁）：内容被他人更新时保存被拒，请刷新后重试。" />
+              description="多人同时编辑时，后保存的人会收到「内容已被他人更新」的提示，请刷新后再改。" />
             <el-form label-width="110px" :disabled="!editable">
               <el-form-item label="审计概况">
                 <el-input v-model="bodyForm.overviewText" type="textarea" :rows="5" maxlength="5000" show-word-limit :disabled="!editable" placeholder="审计依据、范围、时间与人员安排等" />

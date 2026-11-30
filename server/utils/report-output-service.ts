@@ -52,6 +52,7 @@ import { recordOperation } from './operation-log-service'
 import { permissionsOf } from './permission-service'
 import { sha256Hex } from './import-service'
 import { chinaDateOf, todayInChina } from '#shared/utils/china-date'
+import { companyDisplayLines, companyNameOf } from '#shared/utils/company-info'
 import type { ReportActor } from './report-http'
 
 /** 数据库句柄（普通连接）。事务句柄与之同构（照报告侧各服务先例） */
@@ -253,16 +254,9 @@ function isarpDescription(entry: CrPreview['assessments'][number]): string {
 
 /** 公司资料快照的显示行（键值逐行；未知键照实显示键名——不预置键，注册期公司信息自由形状） */
 function companyLines(company: Record<string, unknown>, language: 'zh' | 'en'): string[] {
-  const keys = Object.keys(company)
-  if (!keys.length) return ['（公司资料快照为空）']
-  const labels: Record<string, string> = {
-    nameZh: language === 'zh' ? '公司名称（中文）' : 'Company Name (Chinese)',
-    nameEn: language === 'zh' ? '公司名称（英文）' : 'Company Name (English)',
-    shortName: language === 'zh' ? '简称' : 'Short Name',
-    address: language === 'zh' ? '地址' : 'Address',
-    contact: language === 'zh' ? '联系方式' : 'Contact',
-  }
-  return keys.map((key) => `${labels[key] ?? key}：${String(company[key])}`)
+  // 字段表与标签见 shared/utils/company-info.ts（定稿校验、封面与表单同一份）
+  const lines = companyDisplayLines(company, language)
+  return lines.length ? lines : [language === 'en' ? '(No company information)' : '（公司资料快照为空）']
 }
 
 /** 覆盖计数的显示行（整体一行＋按专业分组行——口径与引擎聚合同源） */
@@ -299,7 +293,7 @@ export function buildCrWordDocument(preview: CrPreview, output: ReportOutputValu
         new Paragraph({ spacing: { before: 2400 } }),
         new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: preview.cover.reportName, bold: true, size: 52, color: POSTAL_BLUE, font: fontName })] }),
         new Paragraph({ alignment: AlignmentType.CENTER, spacing: { before: 200 }, children: [new TextRun({ text: en ? `Version R${preview.cover.revisionNo} (Refer to ${preview.cover.standardVersionCode})` : `修订 R${preview.cover.revisionNo}（目标标准版本 ${preview.cover.standardVersionCode}）`, size: 24 })] }),
-        new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: String((preview.cover.company as Record<string, unknown>).nameZh ?? (preview.cover.company as Record<string, unknown>).nameEn ?? (preview.cover.company as Record<string, unknown>).companyName ?? ''), bold: true, size: 32 })] }),
+        new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: companyNameOf(preview.cover.company as Record<string, unknown>, en ? 'en' : 'zh'), bold: true, size: 32 })] }),
         new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: `${preview.cover.periodCode}（${preview.cover.periodName}）${en ? ` ${preview.cover.startsOn} to ${preview.cover.endsOn}` : ` ${preview.cover.startsOn} 至 ${preview.cover.endsOn}`}`, size: 22 })] }),
         new Paragraph({ alignment: AlignmentType.CENTER, spacing: { before: 160 }, children: [new TextRun({ text: generatedOn, size: 22 })] }),
         new Paragraph({ alignment: AlignmentType.CENTER, spacing: { before: 400 }, children: [new TextRun({ text: statusWord, bold: true, size: 28, color: POSTAL_BLUE })] }),
@@ -608,7 +602,7 @@ function crPdfContent(preview: CrPreview, generatedOn: string): unknown[] {
   const content: unknown[] = [
     { text: preview.cover.reportName, bold: true, fontSize: 26, color: `#${POSTAL_BLUE}`, alignment: 'center', margin: [0, 120, 0, 12] },
     { text: en ? `Version R${preview.cover.revisionNo} (Refer to ${preview.cover.standardVersionCode})` : `修订 R${preview.cover.revisionNo}（目标标准版本 ${preview.cover.standardVersionCode}）`, alignment: 'center', fontSize: 11, margin: [0, 0, 0, 16] },
-    { text: String((preview.cover.company as Record<string, unknown>).nameZh ?? (preview.cover.company as Record<string, unknown>).nameEn ?? ''), bold: true, fontSize: 16, alignment: 'center', margin: [0, 0, 0, 6] },
+    { text: companyNameOf(preview.cover.company as Record<string, unknown>, en ? 'en' : 'zh'), bold: true, fontSize: 16, alignment: 'center', margin: [0, 0, 0, 6] },
     { text: `${preview.cover.periodCode}（${preview.cover.periodName}）${preview.cover.startsOn} 至 ${preview.cover.endsOn}`, alignment: 'center', fontSize: 10, margin: [0, 0, 0, 4] },
     { text: generatedOn, alignment: 'center', fontSize: 10, margin: [0, 0, 0, 10] },
     { text: statusWord, bold: true, fontSize: 14, color: `#${POSTAL_BLUE}`, alignment: 'center', margin: [0, 0, 0, 24] },

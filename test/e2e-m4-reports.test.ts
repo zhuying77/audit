@@ -609,12 +609,21 @@ describe('CR（符合性报告）：汇编（覆盖与缺口）、候选下钻�
     reportR2 = r2.reportId
     expect(r2.revisionNo).toBe(2)
     expect(r2.previousFinal).toMatchObject({ revisionNo: 1, sourceChanged: false }) // 新建修订时现算比对——源未变化
-    const missing = await apiFetch(`/api/reports/cr/${reportR2}/finalize`, { method: 'POST', body: { updatedRevision: 1 } })
+    // 新修订从上一有效修订带入人工编辑的正文与公司资料（2026-11-30 起：不再从空白开始）
+    const detailR2 = await apiFetch<CrReportDetail>(`/api/reports/cr/${reportR2}`)
+    expect(detailR2.body.declarationText).toBe(detailR1.body.declarationText)
+    expect(detailR2.companySnapshot).toEqual(detailR1.companySnapshot)
+    expect(detailR2.entries.find((e) => e.entryKey === 'ORG 1.5.1')?.supplementalNote).toBe('e2e 逐条补充说明：该项已列入整改跟踪。')
+    // 声明清空时定稿被基础字段完整性拦下（400 逐项报出）
+    const cleared = await apiFetch<{ updatedRevision: number }>(`/api/reports/cr/${reportR2}/body`, {
+      method: 'PUT', body: { updatedRevision: 1, declarationText: null },
+    })
+    const missing = await apiFetch(`/api/reports/cr/${reportR2}/finalize`, { method: 'POST', body: { updatedRevision: cleared.updatedRevision } })
       .catch((e: unknown) => e)
     expect((missing as FetchError<any>).statusCode).toBe(400)
     expect(rejectReason(missing)).toContain('符合性声明正文为空')
     const bodyR2 = await apiFetch<{ updatedRevision: number }>(`/api/reports/cr/${reportR2}/body`, {
-      method: 'PUT', body: { updatedRevision: 1, declarationText: 'e2e 声明（修订 2）：内容同第 1 修订口径。' },
+      method: 'PUT', body: { updatedRevision: cleared.updatedRevision, declarationText: 'e2e 声明（修订 2）：内容同第 1 修订口径。' },
     })
     const finalizedR2 = await apiFetch<{ previousFinalRevisionNo: number | null }>(`/api/reports/cr/${reportR2}/finalize`, {
       method: 'POST', body: { updatedRevision: bodyR2.updatedRevision },

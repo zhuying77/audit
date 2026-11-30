@@ -49,6 +49,7 @@ import {
 import { readReportOutputSetting } from './setting-service'
 import { DISCIPLINE_NAMES } from './disciplines'
 import { chinaDateOf, isValidCalendarDate, todayInChina } from '#shared/utils/china-date'
+import { hasCompanyName } from '#shared/utils/company-info'
 import type { ReportActor } from './report-http'
 
 /** 数据库句柄（普通连接）。事务句柄与之同构，事务回调里用 asDb 收窄后同样按 Dbx 使用（照注册期服务先例） */
@@ -456,8 +457,16 @@ export function createCrDraft(db: Dbx, actor: ReportActor, input: CreateCrDraftI
 
   return db.transaction((tx) => {
     const d = asDb(tx)
-    const revisionNo = Math.max(0, ...revisionsOfPeriod(d, periodId).map((r) => r.revisionNo)) + 1
+    const priorRevisions = revisionsOfPeriod(d, periodId)
+    const revisionNo = Math.max(0, ...priorRevisions.map((r) => r.revisionNo)) + 1
     const outputSetting = readReportOutputSetting(d)
+    // 新修订从上一修订带入人工编辑内容（2026-11-30 走查：原先新修订正文从空白开始，声明、运行概况、机队与
+    // 逐条补充说明都要重新录入）：优先当前有效修订、否则修订号最大的一份；公司资料取其编辑过的快照（为空时仍取注册期公司信息）。
+    // 只复制到新修订，旧修订的快照不动（CR-13）；带入来源记进创建事件
+    const carryFrom = priorRevisions.find((r) => r.status === 'final') ?? priorRevisions.at(-1) ?? null
+    const carriedBody = carryFrom ? parseBody(carryFrom.bodyJson) : null
+    const carriedCompany = carryFrom && Object.keys(JSON.parse(carryFrom.companySnapshotJson) as object).length > 0
+      ? carryFrom.companySnapshotJson : null
     const [created] = d.insert(auditReport).values({
       reportType: 'conformance',
       registrationPeriodId: periodId,
@@ -477,8 +486,8 @@ export function createCrDraft(db: Dbx, actor: ReportActor, input: CreateCrDraftI
       selectionParametersJson: JSON.stringify(parameters),
       selectionTraceJson: JSON.stringify(result),
       sourceFingerprint: fingerprintOf(result.targets),
-      companySnapshotJson: period.companyInfoJson, // 公司资料快照从注册期公司信息带入（可编辑）
-      bodyJson: JSON.stringify({ declarationText: null, overviewText: null, fleet: [] }),
+      companySnapshotJson: carriedCompany ?? period.companyInfoJson, // 公司资料：上一修订编辑过的快照，否则注册期公司信息（可编辑）
+      bodyJson: JSON.stringify(carriedBody ?? { declarationText: null, overviewText: null, fleet: [] }),
       warningsSnapshotJson: '[]',
       coverageSnapshotJson: JSON.stringify({ overall: coverage.overall, groups: coverage.groups }),
       outputParametersJson: outputSetting === null
@@ -495,8 +504,18 @@ export function createCrDraft(db: Dbx, actor: ReportActor, input: CreateCrDraftI
     const reportId = created!.id
 
     const entries = buildEntryValues(d, result)
+    // 逐条补充说明按条目键从上一修订带入（条款不在新取数范围内的自然丢弃）
+    const carriedNotes = new Map<string, string>(carryFrom
+      ? d.select({ entryKey: reportAssessment.entryKey, note: reportAssessment.supplementalNote }).from(reportAssessment)
+          .where(eq(reportAssessment.reportId, carryFrom.id)).all()
+          .filter((r): r is { entryKey: string; note: string } => !!r.note)
+          .map((r) => [r.entryKey, r.note])
+      : [])
     if (entries.length) {
-      d.insert(reportAssessment).values(entries.map((entry) => ({ reportId, reportType: 'conformance', ...entry }))).run()
+      d.insert(reportAssessment).values(entries.map((entry) => ({
+        reportId, reportType: 'conformance', ...entry,
+        ...(carriedNotes.has(entry.entryKey) ? { supplementalNote: carriedNotes.get(entry.entryKey)! } : {}),
+      }))).run()
     }
     recordReportEvent(d, {
       reportId, revisionNo, action: 'created', actor, now,
@@ -505,6 +524,8 @@ export function createCrDraft(db: Dbx, actor: ReportActor, input: CreateCrDraftI
         disciplines: context.disciplines, cutoffOn, language, templateCode: template.code,
         templateRevisionNo: template.revisionNo, templateHint,
         totals: coverage.overall,
+        carriedFromRevisionNo: carryFrom?.revisionNo ?? null,
+        carriedNoteCount: carriedNotes.size,
       },
     })
     // 新建修订时的源指纹比对（CR-14）：该期已有 final（有效）时，按 final 自己的取数参数快照现算
@@ -1167,9 +1188,9 @@ function finalizeInTransaction(db: Dbx, actor: ReportActor, reportId: number, up
     const company = JSON.parse(fresh.companySnapshotJson) as Record<string, unknown>
     const missing: string[] = []
     if (!fresh.name.trim()) missing.push('报告名称为空')
-    if (Object.keys(company).length === 0) missing.push('公司资料快照为空（封面公司资料——正文编辑页签可补）')
-    else if (typeof company.companyName !== 'string' || !String(company.companyName).trim())
-      missing.push('公司资料快照缺少公司名（companyName 为空——封面公司名必填，键名与注册期公司信息同形；R11（第 11 轮）存疑②收紧：CR-15「公司……完整」）')
+    // 公司名称必填（CR-15「公司……完整」）；字段表与旧同义键兼容见 shared/utils/company-info.ts
+    if (Object.keys(company).length === 0) missing.push('公司资料快照为空（在「正文编辑」的公司资料里填写，或先在注册期里维护公司信息）')
+    else if (!hasCompanyName(company)) missing.push('公司资料缺少公司名称（在「正文编辑」的公司资料里填写）')
     if (body.declarationText === null || !body.declarationText.trim()) missing.push('符合性声明正文为空（正文编辑页签可补）')
     if (missing.length > 0) reject(`定稿前基础字段须完整——${missing.join('；')}`)
 
@@ -1518,7 +1539,7 @@ export function getCrPreview(db: Dbx, reportId: number): CrPreview {
     },
     declaration: {
       text: detail.body.declarationText,
-      note: '声明图片作为独立附件（file_link 用途 declaration〔声明图片〕）随后续工单接入——是否合并正文属正式报送待办，演示不合并',
+      note: '声明的签字盖章图片作为独立附件管理，不合并进报告正文（是否合并属正式报送规范，待公司确认）',
     },
     roster: buildRoster(db, rosterAsOf),
     overview: {

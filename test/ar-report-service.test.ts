@@ -41,7 +41,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { useDb } from '../server/db'
 import { seed } from '../server/db/seed'
 import {
-  auditItem, auditReport, businessEvent, checklist, issue, notification, planChecklist,
+  auditItem, auditReport, auditTask, businessEvent, checklist, issue, notification, planChecklist,
   reportAssessment, standardVersion, taskMember,
 } from '../server/db/schema'
 import { importDocx } from '../server/utils/import-service'
@@ -60,7 +60,7 @@ import { completionRateByEntry } from '../server/utils/plan-derivation'
 import {
   applyArRefresh, ArReportDenied, ArReportNotFound, ArReportRejected, createArDraft,
   getArReportDetail, isArTaskLeader, listArDraftableTasks, listArReports, refreshArDiffPreview,
-  reviewAr, submitArReview, updateArBody,
+  reviewAr, submitArReview, taskReportStageOf, updateArBody,
 } from '../server/utils/ar-report-service'
 import { createTestIsolation } from './helpers/test-isolation'
 import { caughtReason, createReportTestChain } from './helpers/report-test-chain'
@@ -304,7 +304,7 @@ describe('创建与编号：任务门槛、模板门槛、取号写 name、分�
 
   it('入参被拒可读：非 in_progress/completed 任务、conformance 模板、未发布模板、坏语言、坏任务标识；不存在 404 形态', () => {
     expect(() => createArDraft(db, ACTOR, { taskId: ids.tD, templateId: ids.templateTask }, CREATE_NOW))
-      .toThrow(/只能在 in_progress（进行中）\/completed（已完成）的任务上起草/)
+      .toThrow(/还没有开始实施/)
     expect(() => createArDraft(db, ACTOR, { taskId: ids.tA, templateId: ids.templateCr }, CREATE_NOW))
       .toThrow(/只能选 task（任务报告）模板/)
     expect(() => createArDraft(db, ACTOR, { taskId: ids.tA, templateId: ids.templateDraft }, CREATE_NOW))
@@ -599,12 +599,41 @@ describe('流程全链：提交审核→退回（无意见被拒）→修改重�
     const rowA3 = listed.find((r) => r.id === ids.arA3)!
     expect(rowA3).toMatchObject({ taskId: ids.tA, revisionNo: 3, number: `${PREFIX_NJ_SA}004`, statusLabel: '已办结（有效）' })
     expect(rowA3.finalizedByName).toBe('演示管理员')
+    // 办结人不是任何报告的起草人时也要显示姓名（原先只取起草人姓名，办结人栏为空——2026-11-30 走查）
+    const outsider = sqlite.prepare("select id, display_name as name from app_user where account = 'liwenbin'").get() as { id: number; name: string }
+    const rowId = rowA3.id
+    const before = (sqlite.prepare('select finalized_by as f from audit_report where id = ?').get(rowId) as { f: number }).f
+    try {
+      sqlite.prepare('update audit_report set finalized_by = ? where id = ?').run(outsider.id, rowId)
+      expect(listArReports(db).find((r) => r.id === rowId)!.finalizedByName).toBe(outsider.name)
+    } finally {
+      sqlite.prepare('update audit_report set finalized_by = ? where id = ?').run(before, rowId)
+    }
     const draftable = listArDraftableTasks(db)
     expect(draftable.map((t) => t.taskId).sort()).toEqual([ids.tA, ids.tB, ids.tC].sort())
     const taskA = draftable.find((t) => t.taskId === ids.tA)!
     expect(taskA.reportCount).toBe(3)
     expect(taskA.latestStatus).toBe('final')
     expect(draftable.find((t) => t.taskId === ids.tD)).toBeUndefined() // dispatched（已下发）不可起草
+  })
+
+  it('已下发任务按实例进展推导阶段（任务状态列下发后不推进）：未动手不可起草；有检查单开始填写＝实施中；全部复核通过＝已完成', () => {
+    const task = () => db.select().from(auditTask).where(eq(auditTask.id, ids.tD)).all()[0]!
+    expect(task().status).toBe('dispatched')
+    expect(taskReportStageOf(db, task())).toBeNull()
+    const exIds = (sqlite.prepare('select id from checklist_execution where task_id = ?').all(ids.tD) as { id: number }[]).map((r) => r.id)
+    expect(exIds.length).toBeGreaterThan(0)
+    try {
+      sqlite.prepare("update checklist_execution set status = 'filling' where id = ?").run(exIds[0])
+      expect(taskReportStageOf(db, task())).toBe('in_progress')
+      expect(listArDraftableTasks(db).find((t) => t.taskId === ids.tD)).toMatchObject({ status: 'in_progress', statusLabel: '进行中' })
+      sqlite.prepare(`update checklist_execution set status = 'approved' where id in (${exIds.map(() => '?').join(',')})`).run(...exIds)
+      expect(taskReportStageOf(db, task())).toBe('completed')
+      expect(listArDraftableTasks(db).find((t) => t.taskId === ids.tD)).toMatchObject({ status: 'completed', statusLabel: '已完成' })
+    } finally {
+      sqlite.prepare(`update checklist_execution set status = 'not_started' where id in (${exIds.map(() => '?').join(',')})`).run(...exIds)
+    }
+    expect(taskReportStageOf(db, task())).toBeNull()
   })
 })
 

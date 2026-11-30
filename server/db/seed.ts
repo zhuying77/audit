@@ -251,7 +251,7 @@ const SEED_SETTINGS = [
     // 旧版自动转 historical〔历史〕），修改记操作日志动作 config.update
     value: {
       fonts: [
-        { family: 'Noto Sans SC（思源黑体）', note: '中英文正文（工单 06 起字体文件入 assets（资源目录）并嵌入 PDF（便携文档格式））' },
+        { family: 'Noto Sans SC（思源黑体）', note: '中英文正文（字体文件随系统分发，导出 PDF（便携文档格式）时嵌入）' },
         { family: 'Noto Serif SC（思源宋体）', note: '封面与标题可选字体' },
       ],
       watermark: { content: '邮航质量审计内部资料', opacity: 0.12, position: 'center', angle: 45 },

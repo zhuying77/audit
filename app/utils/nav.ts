@@ -149,7 +149,7 @@ export const NAV: NavModule[] = [
     key: 'reports', label: '符合性报告', icon: 'file',
     menus: [
       {
-        key: 'cr', label: 'CR（符合性报告）管理', icon: 'book',
+        key: 'cr', label: '符合性报告管理', icon: 'book',
         tabs: [
           { label: 'CR（符合性报告）生成', to: '/reports/cr' },
           { label: '报告模板管理', to: '/reports/templates' },
@@ -157,10 +157,15 @@ export const NAV: NavModule[] = [
       },
       { key: 'ar', label: '审计报告管理', icon: 'calendar', tabs: [{ label: '审计报告台账', to: '/reports/ar' }] },
       {
-        key: 'output', label: 'PDF（便携文档格式）参数', icon: 'pen',
+        key: 'output', label: '输出参数配置', icon: 'pen',
         tabs: [
-          { label: '字体与水印配置', to: '/reports/output' },
-          { label: '数字签名' },
+          { label: '字体配置', to: '/reports/output', query: { tab: 'font' } },
+          { label: '水印配置', to: '/reports/output', query: { tab: 'watermark' } },
+          { label: '页面版式', to: '/reports/output', query: { tab: 'page' } },
+          {
+            label: '数字签名', host: '/reports/cr',
+            hint: '演示版不做 PDF（便携文档格式）数字签名（已确认的取舍）。报告以业务电子签认留痕：符合性报告记录定稿人与定稿时间，审计报告记录审核办结人、时间与所签内容修订；正式的数字签名与证书体系列入正式版建设，签名服务未接入前不会把文件标为已数字签名。',
+          },
         ],
       },
     ],

@@ -10,7 +10,14 @@ import { useAuthStore } from '~/stores/auth'
 import { errorReason } from '~/utils/error-reason'
 import { formatChinaTime } from '~/utils/china-time'
 
-useHead({ title: '输出参数配置' })
+/** 页签（原型 m6（符合性报告）「PDF 参数配置」：字体配置／水印配置；页面版式单列一个页签）——同一份配置、同一个保存按钮 */
+const route = useRoute()
+const section = computed<'font' | 'watermark' | 'page'>(() => {
+  const q = route.query.tab
+  return q === 'watermark' || q === 'page' ? q : 'font'
+})
+const SECTION_TITLE = { font: '字体配置', watermark: '水印配置', page: '页面版式' } as const
+useHead({ title: () => SECTION_TITLE[section.value] })
 
 const auth = useAuthStore()
 /** 修改权（report.template.manage）；服务端校验不依赖按钮显隐 */
@@ -113,11 +120,11 @@ const statusLabelOf = (status: string) => (status === 'active' ? '当前生效' 
 
 <template>
   <div class="report-output">
-    <h2>输出参数配置</h2>
+    <h2>{{ SECTION_TITLE[section] }}</h2>
     <!-- 页头说明：参数的用途与边界（PDF-02/PDF-03） -->
     <el-alert type="info" :closable="false" class="head-note"
-      title="报告输出参数是文档输出的全局默认值：字体、水印与页面。"
-      description="保存写新修订号，旧版自动转为历史版本；全局设置变化不自动改变已定稿报告——新报告创建时取当时的参数快照。参数在 Word（微软文字处理格式）/PDF（便携文档格式）输出（工单 06）中生效。" />
+      title="字体、水印与页面版式是报告导出 Word（微软文字处理格式）/PDF（便携文档格式）时的全局默认参数，三个页签共用一份配置。"
+      description="每次保存形成一个新版本，旧版本转为历史；新报告创建时记下当时的参数，已定稿报告不受之后的修改影响。可配置水印不等于已满足 IATA（国际航协）正式报送规范。" />
 
     <el-skeleton v-if="loading" :rows="6" animated class="pad" />
     <el-result v-else-if="loadError" icon="warning" title="输出参数加载失败" :sub-title="loadError">
@@ -128,7 +135,8 @@ const statusLabelOf = (status: string) => (status === 'active' ? '当前生效' 
         title="这个库里还没有生效的输出参数配置（种子数据未装入或取值不可用）。请重跑种子装入配置后再维护。" />
 
       <div class="panel form-pane">
-        <div class="pane-title">字体清单（服务端可嵌入字体）</div>
+        <template v-if="section === 'font'">
+        <div class="pane-title">字体清单（导出时嵌入的字体）</div>
         <el-table :data="fontRows" border size="small" :show-header="canManage" empty-text="至少一项字体">
           <el-table-column v-if="canManage" label="序号" width="60" type="index" />
           <el-table-column label="字体名">
@@ -150,9 +158,18 @@ const statusLabelOf = (status: string) => (status === 'active' ? '当前生效' 
           </el-table-column>
         </el-table>
         <el-button v-if="canManage" size="small" class="add-font" @click="addFontRow">增加字体</el-button>
-        <p class="muted">中文字体文件（Noto Sans SC〔思源黑体〕等）自文档输出（工单 06）起随应用分发并嵌入 PDF（便携文档格式）。</p>
+        <p class="muted">中文字体文件（Noto Sans SC〔思源黑体〕等）随系统分发，导出 PDF（便携文档格式）时嵌入。</p>
 
-        <div class="pane-title">水印</div>
+        <div class="font-preview">
+          <div class="pane-title">默认字体预览（第一项）</div>
+          <div class="preview-line" :style="{ fontFamily: `'${(fontRows[0]?.family ?? '').replace(/（.*$/, '')}', sans-serif` }">
+            IOSA Conformance Report · ORG 2.1.4 · 运行质量审计 · 符合性报告 · 0123456789
+          </div>
+        </div>
+        </template>
+
+        <template v-if="section === 'watermark'">
+        <div class="pane-title">水印参数</div>
         <el-form label-width="110px" class="form" :disabled="!canManage">
           <el-form-item label="内容" required>
             <el-input v-model="watermark.content" maxlength="100" placeholder="如 邮航质量审计内部资料" />
@@ -172,7 +189,25 @@ const statusLabelOf = (status: string) => (status === 'active' ? '当前生效' 
           </el-form-item>
         </el-form>
 
-        <div class="pane-title">页面</div>
+        <div class="pane-title">实时效果预览</div>
+        <div class="wm-preview">
+          <div class="wm-page">
+            <div class="wm-head">IOSA Conformance Report</div>
+            <div class="wm-sub">China Postal Airlines Co. Ltd · Registration Period</div>
+            <template v-if="watermark.content">
+              <div v-if="watermark.position === 'center'" class="wm-text center"
+                :style="{ opacity: watermark.opacity, transform: `translate(-50%, -50%) rotate(-${watermark.angle}deg)` }">{{ watermark.content }}</div>
+              <div v-else class="wm-tile" :style="{ opacity: watermark.opacity }">
+                <span v-for="n in 12" :key="n" :style="{ transform: `rotate(-${watermark.angle}deg)` }">{{ watermark.content }}</span>
+              </div>
+            </template>
+          </div>
+          <p class="muted">示意预览，不含真实报告数据；实际效果以导出的 PDF（便携文档格式）为准。</p>
+        </div>
+        </template>
+
+        <template v-if="section === 'page'">
+        <div class="pane-title">页面版式</div>
         <el-form label-width="110px" class="form" :disabled="!canManage">
           <el-form-item label="方向">
             <el-radio-group v-model="page.orientation">
@@ -197,9 +232,11 @@ const statusLabelOf = (status: string) => (status === 'active' ? '当前生效' 
           </el-form-item>
         </el-form>
 
+        </template>
+
         <div v-if="canManage" class="actions">
-          <el-button type="primary" :loading="saving" @click="save">保存（写新修订号）</el-button>
-          <span class="muted">保存后旧版自动转为历史版本，修改记入操作日志（config.update）。</span>
+          <el-button type="primary" :loading="saving" @click="save">保存（形成新版本）</el-button>
+          <span class="muted">保存后旧版本转为历史，修改记入操作日志。</span>
         </div>
         <p v-else class="muted">修改输出参数需质量审计管理人员权限；当前为只读视图。</p>
       </div>
@@ -219,7 +256,7 @@ const statusLabelOf = (status: string) => (status === 'active' ? '当前生效' 
             <template #default="{ row }">{{ formatChinaTime((row as RevisionRow).createdAt) }}</template>
           </el-table-column>
         </el-table>
-        <p class="muted">当前生效：{{ current ? `修订号 ${current.revisionNo}` : '—' }}；同一时刻最多一个「当前生效」版本（库里有唯一约束保证）。</p>
+        <p class="muted">当前生效：{{ current ? `第 ${current.revisionNo} 版` : '—' }}；同一时刻只有一个生效版本。</p>
       </div>
     </template>
   </div>
@@ -237,4 +274,13 @@ const statusLabelOf = (status: string) => (status === 'active' ? '当前生效' 
 .add-font { margin: 8px 0; }
 .margins { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .actions { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
+.font-preview { margin-top: 12px; }
+.preview-line { border: 1px dashed #dcdfe6; border-radius: 4px; padding: 12px; font-size: 16px; }
+.wm-preview { max-width: 520px; }
+.wm-page { position: relative; height: 300px; border: 1px solid #dcdfe6; border-radius: 4px; background: #fff; overflow: hidden; padding: 24px; }
+.wm-head { font-size: 18px; font-weight: 600; color: #1f5f8b; }
+.wm-sub { font-size: 12px; color: #606266; margin-top: 6px; }
+.wm-text { position: absolute; left: 50%; top: 50%; font-size: 28px; font-weight: 700; color: #909399; white-space: nowrap; }
+.wm-tile { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(3, 1fr); align-items: center; justify-items: center; }
+.wm-tile span { font-size: 14px; color: #909399; white-space: nowrap; }
 </style>

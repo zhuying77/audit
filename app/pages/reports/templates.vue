@@ -518,7 +518,7 @@ async function onImportFile(event: Event) {
                     <el-button link size="small" :disabled="index === sectionRows.length - 1" @click="moveSection(index, 1)">下移</el-button>
                   </span>
                 </div>
-                <p class="muted form-hint">八项必选章节不可删，只能调排序与显示（CR-09）。</p>
+                <p class="muted form-hint">八项必选章节不可删除，只能调整顺序和是否显示。</p>
               </div>
             </el-form-item>
 
@@ -526,7 +526,7 @@ async function onImportFile(event: Event) {
               <template v-if="drawerEditable">
                 <el-input v-model="noteInput" type="textarea" :rows="3" maxlength="500" show-word-limit
                   placeholder="内部校核说明（模板结构与内容的内部校核记录）" />
-                <p class="muted form-hint">内部校核，非 IATA（国际航协）格式认证（REPORT-03：不冒充外部格式认证）。</p>
+                <p class="muted form-hint">仅记录内部校核，不代表已通过 IATA（国际航协）正式格式校验。</p>
               </template>
               <span v-else class="note-text">{{ detail.validationNote ?? '（未填写）' }}</span>
             </el-form-item>

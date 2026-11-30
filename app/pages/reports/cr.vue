@@ -10,6 +10,7 @@
 //   补充说明/套用当前输出参数；评估源字段只读，修正回来源办理）、刷新取数差异确认对话框（CR-11——
 //   先提示变更影响、确认后应用；正文与补充说明不提示不覆盖）。
 // 受控操作按权限显示（汇编、编辑、刷新需 report.write）；服务端校验不依赖按钮显隐。
+import { companyDisplayLines, hasCompanyName } from '#shared/utils/company-info'
 import type { PeriodListRow } from '~~/server/utils/registration-period-service'
 import type {
   CrPreview, CrPreviewEntry, CrRefreshDiff, CrReportDetail, CrReportListRow, CrRosterRow,
@@ -106,7 +107,7 @@ const form = reactive({
   endsOn: '',
   standardVersionId: null as number | null,
   disciplines: [...APPLICABLE_DISCIPLINES] as string[],
-  companyInfoText: '{}',
+  companyInfo: {} as Record<string, unknown>,
 })
 
 function openCreate() {
@@ -117,7 +118,7 @@ function openCreate() {
   form.endsOn = ''
   form.standardVersionId = null
   form.disciplines = [...APPLICABLE_DISCIPLINES]
-  form.companyInfoText = '{}'
+  form.companyInfo = {}
   dialogOpen.value = true
 }
 
@@ -129,7 +130,7 @@ function openEdit(row: PeriodListRow) {
   form.endsOn = row.endsOn
   form.standardVersionId = row.standardVersionId
   form.disciplines = [...row.disciplines]
-  form.companyInfoText = JSON.stringify(row.companyInfo, null, 2)
+  form.companyInfo = { ...row.companyInfo }
   dialogOpen.value = true
 }
 
@@ -146,13 +147,7 @@ async function save() {
     ElMessage.warning('请选择目标标准版本（限已发布版本）')
     return
   }
-  let companyInfo: unknown
-  try {
-    companyInfo = form.companyInfoText.trim() ? JSON.parse(form.companyInfoText) : {}
-  } catch {
-    ElMessage.warning('公司信息不是合法的 JSON（JavaScript 对象表示法）')
-    return
-  }
+  const companyInfo = form.companyInfo
   saving.value = true
   try {
     if (editingId.value === null) {
@@ -225,6 +220,26 @@ async function loadReports() {
 onMounted(loadReports)
 
 const languageText = (lang: string) => (lang === 'zh' ? '中文' : '英文')
+/** 页头概况卡（原型 m6（符合性报告）的统计卡）：取最近一份报告所在注册期——当前有效修订、最新修订的条款/采用/缺口、在编草稿 */
+const summary = computed(() => {
+  if (!reports.value.length) return null
+  const latest = [...reports.value].sort((a, z) => z.id - a.id)[0]!
+  const same = reports.value.filter((r) => r.periodId === latest.periodId)
+  const final = same.find((r) => r.status === 'final') ?? null
+  const draft = same.find((r) => r.status === 'draft') ?? null
+  const base = draft ?? final ?? latest
+  return {
+    periodCode: latest.periodCode,
+    entryCount: base.entryCount,
+    adoptedCount: base.adoptedCount,
+    gapCount: base.gapCount,
+    coverage: base.entryCount ? `${Math.round((base.adoptedCount / base.entryCount) * 100)}%` : '—',
+    baseLabel: `第 ${base.revisionNo} 修订（${base.statusLabel}）`,
+    finalLabel: final ? `第 ${final.revisionNo} 修订` : '尚未定稿',
+    draftLabel: draft ? `第 ${draft.revisionNo} 修订编辑中` : '无',
+  }
+})
+
 const statusTagType = (row: CrReportListRow) =>
   row.status === 'final' ? 'success' : row.isCurrentDraft ? 'primary' : 'info'
 
@@ -348,7 +363,7 @@ async function openEditor(row: { id: number }) {
     // 正文编辑区从详情带出（公司资料与机队同步进编辑表单）
     bodyForm.declarationText = detailRes.body.declarationText ?? ''
     bodyForm.overviewText = detailRes.body.overviewText ?? ''
-    bodyForm.companyText = JSON.stringify(detailRes.companySnapshot, null, 2)
+    bodyForm.company = { ...detailRes.companySnapshot }
     bodyForm.fleet = [...detailRes.body.fleet]
     bodyForm.applyCurrentOutput = false
     notesPatch.value = Object.fromEntries(detailRes.entries.map((e) => [e.entryKey, e.supplementalNote ?? '']))
@@ -373,7 +388,7 @@ const bodySaving = ref(false)
 const bodyForm = reactive({
   declarationText: '',
   overviewText: '',
-  companyText: '{}',
+  company: {} as Record<string, unknown>,
   fleet: [] as string[],
   applyCurrentOutput: false,
 })
@@ -390,13 +405,7 @@ function removeFleetRow(index: number) {
 
 async function saveBody() {
   if (detail.value === null) return
-  let companySnapshot: unknown
-  try {
-    companySnapshot = bodyForm.companyText.trim() ? JSON.parse(bodyForm.companyText) : {}
-  } catch {
-    ElMessage.warning('公司资料快照不是合法的 JSON（JavaScript 对象表示法）')
-    return
-  }
+  const companySnapshot = bodyForm.company
   bodySaving.value = true
   try {
     const res = await $fetch<{ updatedRevision: number }>(`/api/reports/cr/${detail.value.report.id}/body`, {
@@ -481,7 +490,7 @@ const finalizeMissing = computed(() => {
   if (detail.value === null) return [] as string[]
   const missing: string[] = []
   if (!detail.value.report.name.trim()) missing.push('报告名称为空')
-  if (Object.keys(detail.value.companySnapshot).length === 0) missing.push('公司资料快照为空（正文编辑页签可补）')
+  if (!hasCompanyName(detail.value.companySnapshot)) missing.push('公司资料缺少公司名称（在「正文编辑」的公司资料里填写）')
   if (!detail.value.body.declarationText || !detail.value.body.declarationText.trim()) missing.push('符合性声明正文为空（正文编辑页签可补）')
   return missing
 })
@@ -580,8 +589,40 @@ const conclusionTagType = (label: string | null) => {
 }
 const issueCategoryText = (category: string | null) =>
   category === 'finding' ? '发现项' : category === 'observation' ? '观察项' : category ?? '—'
-const companyText = (company: Record<string, unknown>) =>
-  Object.keys(company).length === 0 ? '（未填写公司资料——编辑页可补）' : JSON.stringify(company, null, 2)
+/** 缺口条款按专业计数（条款编号首段为专业代码，如 ORG 1.1.1） */
+function gapSummary(keys: string[]): string {
+  const counts = new Map<string, number>()
+  for (const k of keys) {
+    const d = k.split(' ')[0] ?? k
+    counts.set(d, (counts.get(d) ?? 0) + 1)
+  }
+  return [...counts.entries()].map(([d, n]) => `${d} ${n} 条`).join('、')
+}
+
+/** 输出参数快照的可读摘要（第几版参数、字体、水印、纸张与边距、页码位置） */
+function outputSummary(params: unknown): string {
+  const p = (params ?? {}) as { settingRevisionNo?: number; value?: Record<string, unknown> }
+  const v = (p.value ?? {}) as {
+    fonts?: { family?: string }[]
+    watermark?: { content?: string; opacity?: number; position?: string; angle?: number } | null
+    page?: { orientation?: string; marginMm?: { top?: number; right?: number; bottom?: number; left?: number }; pageNumber?: string }
+  }
+  const parts: string[] = []
+  if (p.settingRevisionNo) parts.push(`第 ${p.settingRevisionNo} 版输出参数`)
+  if (v.fonts?.length) parts.push(`字体 ${v.fonts.map((f) => f.family).filter(Boolean).join('、')}`)
+  if (v.watermark?.content) parts.push(`水印「${v.watermark.content}」（透明度 ${Math.round((v.watermark.opacity ?? 0) * 100)}%，${v.watermark.position === 'center' ? '居中' : v.watermark.position ?? ''}，${v.watermark.angle ?? 0}°）`)
+  else parts.push('无水印')
+  if (v.page) {
+    const m = v.page.marginMm
+    parts.push(`${v.page.orientation === 'landscape' ? '横向' : '纵向'}${m ? `，边距 上${m.top} 右${m.right} 下${m.bottom} 左${m.left} 毫米` : ''}`)
+  }
+  return parts.join('；') || '（没有输出参数快照）'
+}
+
+const companyText = (company: Record<string, unknown>) => {
+  const lines = companyDisplayLines(company)
+  return lines.length ? lines.join('\n') : '（未填写公司资料——在「正文编辑」里填写）'
+}
 </script>
 
 <template>
@@ -591,6 +632,15 @@ const companyText = (company: Record<string, unknown>) =>
     <el-alert type="info" :closable="false" class="head-note"
       title="CR（符合性报告）按注册期（二十四个月）跨任务汇编，每期仅一份有效修订。"
       description="先维护注册期（起止日期、目标标准版本、汇编范围、公司信息，各期不得重叠——含历史期）；再按有效评估门槛逐条汇编（每条取最近一次有效评估，缺口与排除原因如实呈现）。已被报告引用的注册期内容只读，纠错请另建新期。" />
+
+    <div v-if="summary" class="summary-row">
+      <div class="sum-card"><div class="sum-num">{{ summary.entryCount }}</div><div class="sum-label">{{ summary.periodCode }} 条款总数</div></div>
+      <div class="sum-card"><div class="sum-num">{{ summary.adoptedCount }}</div><div class="sum-label">已采用有效评估（{{ summary.coverage }}）</div></div>
+      <div class="sum-card"><div class="sum-num warn">{{ summary.gapCount }}</div><div class="sum-label">覆盖缺口</div></div>
+      <div class="sum-card"><div class="sum-num small">{{ summary.finalLabel }}</div><div class="sum-label">当前有效版本</div></div>
+      <div class="sum-card"><div class="sum-num small">{{ summary.draftLabel }}</div><div class="sum-label">在编草稿</div></div>
+      <span class="muted sum-note">统计取自{{ summary.baseLabel }}</span>
+    </div>
 
     <!-- 注册期维护区块（工单 01） -->
     <div class="pane-title-row">
@@ -730,8 +780,8 @@ const companyText = (company: Record<string, unknown>) =>
           <p class="muted form-hint">默认全部适用专业（货运七专业——CAB（客舱）不适用），可收窄；起止区间不得与既有各期（含历史）重叠。</p>
         </el-form-item>
         <el-form-item label="公司信息">
-          <el-input v-model="form.companyInfoText" type="textarea" :rows="4" placeholder='JSON（JavaScript 对象表示法）对象，如 {"address": "...", "contact": "..."}' />
-          <p class="muted form-hint">汇编时快照进报告封面的公司资料（正式编号、证书等属阶段待办，不预置键）。</p>
+          <CompanyInfoForm v-model="form.companyInfo" />
+          <p class="muted form-hint">汇编报告时带入封面，报告里还可以再改；公司名称是定稿必填项。</p>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -744,14 +794,14 @@ const companyText = (company: Record<string, unknown>) =>
     <el-dialog v-model="wizardOpen" title="汇编 CR（符合性报告）草稿" width="640px" :close-on-click-modal="false">
       <el-form label-width="130px">
         <el-form-item label="注册期" required>
-          <el-select v-model="wizard.periodId" placeholder="限在用（active）注册期" style="width: 100%">
+          <el-select v-model="wizard.periodId" placeholder="选择在用的注册期" style="width: 100%">
             <el-option v-for="p in activePeriods" :key="p.id" :value="p.id"
               :label="`${p.code}（${p.name}，${p.startsOn} 至 ${p.endsOn}，目标版本 ${p.standardVersionCode}）`" />
           </el-select>
-          <p class="muted form-hint">取数恒为注册期全量累积（跨任务、分批——RULE-10；不设「限定某全面审计项目」开关）。</p>
+          <p class="muted form-hint">取数为注册期内全部有效评估的累积（可跨任务、分批完成，不限定某一次全面审计）。</p>
         </el-form-item>
         <el-form-item label="报告模板" required>
-          <el-select v-model="wizard.templateId" placeholder="限已发布的 conformance（符合性报告）模板" style="width: 100%">
+          <el-select v-model="wizard.templateId" placeholder="选择已发布的符合性报告模板" style="width: 100%">
             <el-option v-for="t in templateOptions" :key="t.id" :value="t.id"
               :label="`${t.code} ${t.name}${t.applicableStandardVersionCode ? `（适用版本 ${t.applicableStandardVersionCode}）` : '（不限版本）'}`" />
           </el-select>
@@ -826,7 +876,7 @@ const companyText = (company: Record<string, unknown>) =>
                   <el-descriptions-item label="修订与状态">第 {{ preview.cover.revisionNo }} 修订 · {{ preview.cover.statusLabel }}</el-descriptions-item>
                   <el-descriptions-item label="统计截止日">{{ preview.cover.assessmentCutoffOn }}</el-descriptions-item>
                   <el-descriptions-item label="定稿信息">
-                    {{ preview.cover.finalizedAt ? `${formatChinaTime(preview.cover.finalizedAt)} 由 ${preview.cover.finalizedBy} 定稿` : '（占位——定稿后补齐）' }}
+                    {{ preview.cover.finalizedAt ? `${formatChinaTime(preview.cover.finalizedAt)} 由 ${preview.cover.finalizedBy} 定稿` : '（定稿后显示定稿人与时间）' }}
                   </el-descriptions-item>
                   <el-descriptions-item label="公司资料" :span="2">
                     <pre class="company-pre">{{ companyText(preview.cover.company) }}</pre>
@@ -1012,14 +1062,13 @@ const companyText = (company: Record<string, unknown>) =>
             <el-form label-width="130px" class="body-form">
               <el-form-item label="符合性声明正文">
                 <el-input v-model="bodyForm.declarationText" type="textarea" :rows="5" maxlength="5000" show-word-limit
-                  placeholder="定稿前必填（定稿完整性校验在后续工单）——声明图片作为独立附件随后续工单接入" />
+                  placeholder="定稿前必填：公司对本报告内容真实、完整的声明" />
               </el-form-item>
               <el-form-item label="运行概况正文">
                 <el-input v-model="bodyForm.overviewText" type="textarea" :rows="5" maxlength="5000" show-word-limit placeholder="运行概况章节的正文" />
               </el-form-item>
-              <el-form-item label="公司资料快照">
-                <el-input v-model="bodyForm.companyText" type="textarea" :rows="5"
-                  placeholder='JSON（JavaScript 对象表示法）对象——从注册期公司信息带入，可改（封面用）' />
+              <el-form-item label="公司资料">
+                <CompanyInfoForm v-model="bodyForm.company" />
               </el-form-item>
               <el-form-item label="机队列表">
                 <div class="fleet-editor">
@@ -1031,11 +1080,11 @@ const companyText = (company: Record<string, unknown>) =>
                 </div>
               </el-form-item>
               <el-form-item label="输出参数">
-                <el-checkbox v-model="bodyForm.applyCurrentOutput">保存时套用当前 report_output（报告输出参数）配置（草稿可显式套用；已定稿报告不受全局配置变化影响）</el-checkbox>
-                <p class="muted form-hint">当前快照（JSON（JavaScript 对象表示法））：{{ JSON.stringify(detail.outputParameters) }}</p>
+                <el-checkbox v-model="bodyForm.applyCurrentOutput">保存时改用当前的输出参数（字体、水印、页面）；已定稿报告不受全局配置变化影响</el-checkbox>
+                <p class="muted form-hint">本报告当前使用：{{ outputSummary(detail.outputParameters) }}</p>
               </el-form-item>
               <el-form-item>
-                <el-button type="primary" :loading="bodySaving" @click="saveBody">保存正文（带修订版本乐观校验）</el-button>
+                <el-button type="primary" :loading="bodySaving" @click="saveBody">保存正文</el-button>
                 <span class="muted">当前第 {{ detail.report.updatedRevision }} 版；冲突时提示并需刷新。</span>
               </el-form-item>
             </el-form>
@@ -1096,7 +1145,10 @@ const companyText = (company: Record<string, unknown>) =>
           <el-descriptions-item label="修订与状态">第 {{ detail.report.revisionNo }} 修订 · {{ detail.report.statusLabel }}</el-descriptions-item>
           <el-descriptions-item label="覆盖缺口">{{ finalizeGaps.length }} 条（仅定格提示，不拦截）</el-descriptions-item>
         </el-descriptions>
-        <p v-if="finalizeGaps.length" class="diff-line">将定格的缺口条款：{{ finalizeGaps.join('、') }}</p>
+        <p v-if="finalizeGaps.length" class="diff-line">
+          将定格的缺口条款按专业：{{ gapSummary(finalizeGaps) }}。<br>
+          <span class="muted">前 {{ Math.min(20, finalizeGaps.length) }} 条：{{ finalizeGaps.slice(0, 20).join('、') }}{{ finalizeGaps.length > 20 ? ` 等 ${finalizeGaps.length} 条（完整清单见「逐条评估」页签）` : '' }}</span>
+        </p>
         <template v-if="finalizeDiff">
           <p v-if="diffIsEmptyOf(finalizeDiff)" class="muted">源数据与当前采用行一致——无源变化提示。</p>
           <p v-else class="diff-line diff-warn">
@@ -1187,6 +1239,13 @@ const companyText = (company: Record<string, unknown>) =>
 </template>
 
 <style scoped>
+.summary-row { display: flex; gap: 10px; align-items: stretch; flex-wrap: wrap; margin-bottom: 10px; }
+.sum-card { border: 1px solid #e4edf3; border-radius: 4px; background: #fff; padding: 8px 14px; min-width: 130px; }
+.sum-num { font-size: 22px; font-weight: 600; color: #1f5f8b; }
+.sum-num.warn { color: #e6a23c; }
+.sum-num.small { font-size: 15px; line-height: 30px; }
+.sum-label { font-size: 12px; color: #909399; }
+.sum-note { align-self: flex-end; }
 .cr-page { height: 100%; display: flex; flex-direction: column; min-height: 0; overflow: auto; padding-right: 4px; }
 .head-note { margin-bottom: 10px; flex: none; }
 .pane-title-row { display: flex; align-items: center; gap: 12px; margin: 4px 0 8px; flex: none; }
