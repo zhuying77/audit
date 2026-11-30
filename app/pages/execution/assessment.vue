@@ -83,11 +83,24 @@ async function openVersions() {
   }
 }
 const versionItems = ref<Map<string, ChecklistVersionItemRow>>(new Map())
+/** 当前检查项在检查单版本里的标准内容（指导材料、ISM（IOSA 标准手册）审计员行动、成熟度判据）；自定义/临时项为空 */
+const selectedContent = computed(() => (selected.value ? versionItems.value.get(selected.value.itemKey)?.content ?? null : null))
+/** 带成熟度判据的条款（[MA]）才显示判据与档位（EXEC-17） */
+const hasMaturity = computed(() => !!selectedContent.value && (selectedContent.value.criteria.length > 0 || !!selectedContent.value.maturityDesired))
+/** 标准审计行动清单（勾选写入本条审计行动） */
+const standardActions = computed(() => selectedContent.value?.actions ?? [])
+function toggleStandardAction(action: string, checked: boolean) {
+  const list = form.value.actions
+  const at = list.indexOf(action)
+  if (checked && at < 0) list.push(action)
+  else if (!checked && at >= 0) list.splice(at, 1)
+  onEdit()
+}
 async function loadVersionItems() {
   const d = detail.value
   if (!d) return
   try {
-    const res = await $fetch<ChecklistVersionItemsResult>(`/api/checklists/${d.checklist.id}/versions/${d.version.revisionNo}`)
+    const res = await $fetch<ChecklistVersionItemsResult>(`/api/checklists/${d.checklist.id}/versions/${d.version.revisionNo}/items`)
     versionItems.value = new Map(res.items.map((i) => [i.itemKey, i]))
   } catch {
     versionItems.value = new Map() // 判据取不到时成熟度面板只显示人工档位与支撑说明（不伪造判据）
@@ -609,7 +622,14 @@ const assessedCount = computed(() => (detail.value?.items ?? []).filter((i) => i
               <p v-if="selected.source.checkInstruction" class="muted">检查说明：{{ selected.source.checkInstruction }}</p>
               <p v-if="selected.sourceType === 'temporary'" class="muted">追加理由：{{ selected.appendReason }}（追加人 {{ selected.appendedByName ?? '—' }}）</p>
             </template>
-            <div v-if="versionItems.get(selected.itemKey)?.content" class="maturity-criteria">
+            <!-- 指导材料（原型「查看英文原文与指导材料」）：标准原文的一部分，内嵌表按行列还原（StandardText） -->
+            <el-collapse v-if="selectedContent?.guidance" class="guidance">
+              <el-collapse-item title="指导材料（Guidance）" name="g">
+                <StandardText :text="selectedContent.guidance" />
+              </el-collapse-item>
+            </el-collapse>
+            <!-- 成熟度判据只在带判据的条款上显示（EXEC-17）；没有判据的条款不显示空的「期望结果：—」 -->
+            <div v-if="hasMaturity" class="maturity-criteria">
               <p class="muted">期望结果：{{ versionItems.get(selected.itemKey)!.content!.maturityDesired ?? '—' }}</p>
               <p class="muted">适用性考虑：{{ versionItems.get(selected.itemKey)!.content!.maturitySuitability ?? '—' }}</p>
               <div v-for="tier in (versionItems.get(selected.itemKey)!.content!.criteria ?? [])" :key="`${tier.tierLevel}-${tier.seq}`" class="criterion">
@@ -649,14 +669,21 @@ const assessedCount = computed(() => (detail.value?.items ?? []).filter((i) => i
             </el-form-item>
             <el-form-item label="审计行动">
               <div class="list-editor">
-                <div v-for="(row, index) in form.actions" :key="index" class="list-row">
+                <!-- 标准条款的 ISM（IOSA 标准手册）审计员行动清单（EXEC-10：逐项记录实际执行的行动，不因结论符合自动认定）：
+                     勾选即把该行动原文记入本条的审计行动，取消勾选即移除；清单外的行动仍可在下方自由添加 -->
+                <div v-if="standardActions.length" class="std-actions">
+                  <p class="muted">标准审计行动（勾选本次实际执行的）：</p>
+                  <el-checkbox v-for="(act, i) in standardActions" :key="i" :model-value="form.actions.includes(act)"
+                    class="std-action" @change="(v: boolean | string | number) => toggleStandardAction(act, !!v)">{{ act }}</el-checkbox>
+                </div>
+                <div v-for="(row, index) in form.actions" v-show="!standardActions.includes(row)" :key="index" class="list-row">
                   <el-input v-model="form.actions[index]" placeholder="现场采取或建议的行动" @input="onEdit" />
                   <el-button link type="danger" @click="removeListRow(form.actions, index)">删除</el-button>
                 </div>
                 <el-button size="small" link type="primary" @click="addListRow(form.actions)">添加行动</el-button>
               </div>
             </el-form-item>
-            <el-form-item v-if="selected.sourceType === 'standard'" label="成熟度">
+            <el-form-item v-if="selected.sourceType === 'standard' && (hasMaturity || form.maturity.tier)" label="成熟度">
               <div class="maturity-panel">
                 <el-select v-model="form.maturity.tier" clearable placeholder="人工确认档位（判据仅辅助判断，不自动定档）"
                   style="width: 220px" @change="onEdit">
@@ -728,7 +755,7 @@ const assessedCount = computed(() => (detail.value?.items ?? []).filter((i) => i
               <el-form-item label="事实">
                 <el-input v-model="form.draftIssue.fact" type="textarea" :rows="2" placeholder="不符合的事实描述（入账必填）" @input="onEdit" />
               </el-form-item>
-              <el-form-item label="严重度 × 可能性">
+              <el-form-item label="严重度×可能性">
                 <div class="risk-row">
                   <el-select v-model="form.draftIssue.severity" clearable placeholder="严重度 1—5" style="width: 140px" @change="onEdit">
                     <el-option v-for="n in [1, 2, 3, 4, 5]" :key="n" :value="n" :label="`严重度 ${n}`" />
@@ -744,13 +771,13 @@ const assessedCount = computed(() => (detail.value?.items ?? []).filter((i) => i
                 <el-select v-model="form.draftIssue.departmentId" filterable clearable placeholder="唯一责任部门（domain-002）" style="width: 240px" @change="onEdit">
                   <el-option v-for="o in orgOptions" :key="o.id" :value="o.id" :label="o.name" />
                 </el-select>
-                <span v-if="form.draftIssue.departmentId" class="muted">{{ orgName(form.draftIssue.departmentId) }}</span>
+                <span v-if="form.draftIssue.departmentId && !orgOptions.some((o) => o.id === form.draftIssue.departmentId)" class="muted">{{ orgName(form.draftIssue.departmentId) }}</span>
               </el-form-item>
               <el-form-item label="责任人">
                 <el-select v-model="form.draftIssue.responsiblePersonId" filterable clearable placeholder="责任人" style="width: 240px" @change="onEdit">
                   <el-option v-for="u in auditorOptions" :key="u.id" :value="u.id" :label="u.displayName" />
                 </el-select>
-                <span v-if="form.draftIssue.responsiblePersonId" class="muted">{{ auditorName(form.draftIssue.responsiblePersonId) }}</span>
+                <span v-if="form.draftIssue.responsiblePersonId && !auditorOptions.some((u) => u.id === form.draftIssue.responsiblePersonId)" class="muted">{{ auditorName(form.draftIssue.responsiblePersonId) }}</span>
               </el-form-item>
             </el-form>
           </div>
@@ -914,7 +941,8 @@ const assessedCount = computed(() => (detail.value?.items ?? []).filter((i) => i
 .criterion-text { font-size: 12px; color: #606266; }
 .fill-form { margin-top: 10px; }
 .list-editor { width: 100%; display: flex; flex-direction: column; gap: 6px; }
-.list-row { display: flex; gap: 8px; }
+.list-editor { width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.list-row { display: flex; gap: 8px; width: 100%; }
 .maturity-panel { width: 100%; display: flex; flex-direction: column; gap: 8px; }
 .draft-issue { border-top: 1px dashed var(--el-border-color); margin-top: 12px; padding-top: 10px; }
 .draft-issue h4 { margin: 0 0 6px; font-size: 13px; }
@@ -933,4 +961,8 @@ const assessedCount = computed(() => (detail.value?.items ?? []).filter((i) => i
 .registered { text-align: left; }
 .issue-line { margin: 4px 0; }
 .review-comment { margin-top: 12px; }
+.guidance { margin: 6px 0 4px; }
+.std-actions { margin-bottom: 6px; }
+.std-actions .std-action { display: flex; height: auto; margin: 2px 0; white-space: normal; align-items: flex-start; line-height: 1.5; }
+.std-actions :deep(.el-checkbox__label) { white-space: normal; font-size: 12px; }
 </style>

@@ -768,6 +768,14 @@ export interface ExecutionQueueRow {
   totalCount: number
   firstSubmittedAt: string | null
   dispatchedAt: string
+  /** 完成期限＝所属任务的结束日（原型 m4「完成期限/实施日期」列；任务未排结束日为 null） */
+  taskEndDate: string | null
+  /** 实施日期＝在范围检查项里最晚的实际评估日期（不以提交日冒充；一项都没评估为 null） */
+  lastAssessedOn: string | null
+  /** 本实例产生的问题按类别计数（撤销的不计；类别未判定的计入 pendingCategoryCount）——原型 m4「发现/观察」列 */
+  findingCount: number
+  observationCount: number
+  pendingCategoryCount: number
 }
 
 /**
@@ -823,16 +831,31 @@ export function listQueue(db: Dbx, options: { view?: string; actor: PlanActor },
       .map((v) => [v.id, v.revisionNo]),
   )
 
-  const counts = new Map<number, { assessed: number; total: number }>()
+  const counts = new Map<number, { assessed: number; total: number; lastAssessedOn: string | null }>()
+  const issueCounts = new Map<number, { finding: number; observation: number; pending: number }>()
   if (executions.length) {
-    const rows = db.select({ executionId: assessment.executionId, conclusion: assessment.conclusion })
+    const executionIds = executions.map((e) => e.id)
+    const rows = db.select({ executionId: assessment.executionId, conclusion: assessment.conclusion, assessedOn: assessment.assessedOn })
       .from(assessment)
-      .where(and(inArray(assessment.executionId, executions.map((e) => e.id)), eq(assessment.isActive, true))).all()
+      .where(and(inArray(assessment.executionId, executionIds), eq(assessment.isActive, true))).all()
     for (const row of rows) {
-      const acc = counts.get(row.executionId) ?? { assessed: 0, total: 0 }
+      const acc = counts.get(row.executionId) ?? { assessed: 0, total: 0, lastAssessedOn: null }
       acc.total += 1
       if (row.conclusion !== null) acc.assessed += 1
+      if (row.assessedOn && (!acc.lastAssessedOn || row.assessedOn > acc.lastAssessedOn)) acc.lastAssessedOn = row.assessedOn
       counts.set(row.executionId, acc)
+    }
+    // 发现/观察计数：问题挂在评估行上（一项一问题），撤销的（withdrawn）不计
+    const issueRows = db.select({ executionId: assessment.executionId, category: issue.category, ledgerStatus: issue.ledgerStatus })
+      .from(issue).innerJoin(assessment, eq(issue.assessmentId, assessment.id))
+      .where(and(inArray(assessment.executionId, executionIds), eq(assessment.isActive, true))).all()
+    for (const row of issueRows) {
+      if (row.ledgerStatus === 'withdrawn') continue
+      const acc = issueCounts.get(row.executionId) ?? { finding: 0, observation: 0, pending: 0 }
+      if (row.category === 'finding') acc.finding += 1
+      else if (row.category === 'observation') acc.observation += 1
+      else acc.pending += 1
+      issueCounts.set(row.executionId, acc)
     }
   }
 
@@ -861,6 +884,11 @@ export function listQueue(db: Dbx, options: { view?: string; actor: PlanActor },
       totalCount: counts.get(e.id)?.total ?? 0,
       firstSubmittedAt: e.firstSubmittedAt,
       dispatchedAt: e.dispatchedAt,
+      taskEndDate: task?.endDate ?? null,
+      lastAssessedOn: counts.get(e.id)?.lastAssessedOn ?? null,
+      findingCount: issueCounts.get(e.id)?.finding ?? 0,
+      observationCount: issueCounts.get(e.id)?.observation ?? 0,
+      pendingCategoryCount: issueCounts.get(e.id)?.pending ?? 0,
     }
   })
   return { view, items }

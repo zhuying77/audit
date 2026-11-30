@@ -811,3 +811,26 @@ describe('工单 05：版本清单消费（M1（里程碑 1，检查单）读模
     expect(temporaryDisplayNo('weird')).toBe('weird')
   })
 })
+
+// ———————————————— 队列列对齐原型 m4（审计检查实施）：完成期限/实施日期、发现/观察 ————————————————
+
+describe('队列行：完成期限、实施日期与发现/观察计数（原型 m4 列）', () => {
+  it('实施日期取最晚的实际评估日期；问题草稿类别未判定时计入待判定数，发现/观察为 0', () => {
+    const before = listQueue(db, { view: 'pending', actor: ACTOR }, NOW).items.find((r) => r.executionId === ex12)!
+    expect(before).toMatchObject({ lastAssessedOn: null, findingCount: 0, observationCount: 0, pendingCategoryCount: 0 })
+    expect(before).toHaveProperty('taskEndDate')
+    const [k1, k2] = activeSorted(ex12, 'standard').map((r) => r.itemKey)
+    const versionId = reloadExecution(ex12).checklistVersionId
+    saveAssessment(db, ZHANG, ex12, k1!, {
+      updatedRevision: itemRow(ex12, k1!).updatedRevision, checklistVersionId: versionId,
+      conclusion: 'documented_implemented', assessedOn: '2027-03-11',
+    }, NOW)
+    saveAssessment(db, ZHANG, ex12, k2 ?? k1!, {
+      updatedRevision: itemRow(ex12, k2 ?? k1!).updatedRevision, checklistVersionId: reloadExecution(ex12).checklistVersionId,
+      conclusion: 'documented_only', assessedOn: '2027-03-13', draftIssue: { fact: '抽查记录缺签字' },
+    }, NOW)
+    const after = listQueue(db, { view: 'pending', actor: ACTOR }, NOW).items.find((r) => r.executionId === ex12)!
+    expect(after.lastAssessedOn).toBe('2027-03-13')
+    expect(after.findingCount + after.observationCount + after.pendingCategoryCount).toBe(1)
+  })
+})

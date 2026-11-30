@@ -110,6 +110,12 @@ const outcomeRows = (outcome: OfflineReturnItemOutcome['outcome']) =>
   (preview.value?.items ?? []).filter((i) => i.outcome === outcome)
 const resultRows = (outcome: OfflineReturnItemOutcome['outcome']) =>
   (result.value?.items ?? []).filter((i) => i.outcome === outcome)
+
+/** OFFLINE-08：回传后返回在线填写页补齐附件、风险与责任信息 */
+function goOnline() {
+  visible.value = false
+  navigateTo(`/execution/assessment?id=${props.executionId}`)
+}
 </script>
 
 <template>
@@ -121,6 +127,9 @@ const resultRows = (outcome: OfflineReturnItemOutcome['outcome']) =>
         系统不做自动合并；离线填写＝直接编辑文件里的字段值（conclusion、comment、referenceDocuments、actions、
         maturity、assessedOn、notApplicableReason），不要改动结构与 itemKey。
       </p>
+      <!-- OFFLINE-08：离线包的完整性限制要明说，资料缺失时不能自动认定检查完成 -->
+      <el-alert type="warning" :closable="false" class="limit-tip" title="离线文件的完整性限制"
+        description="离线文件不携带证据附件，也不携带问题草稿的风险、责任部门与责任人；这些须回传后在线补齐。回传只写入评估内容，不会自动提交检查单，提交与缺项校验仍在线办理。" />
       <input type="file" accept=".json,application/json" class="file-input" @change="onFile">
       <p class="muted">文件较大时预览需要一点时间。</p>
     </template>
@@ -173,6 +182,8 @@ const resultRows = (outcome: OfflineReturnItemOutcome['outcome']) =>
         :title="STATUS_TEXT[result.status] ?? result.status"
         :sub-title="`采用 ${result.adoptCount} 项 · 拒绝 ${result.failedCount} 项（导出记录 ${result.transferId}，明细已留痕）`">
         <template #extra>
+          <p class="muted">证据附件与问题的风险、责任信息请在线补齐后再提交。</p>
+          <el-button type="primary" size="small" class="go-online" @click="goOnline">去在线补齐</el-button>
           <el-table v-if="resultRows('reject').length" :data="resultRows('reject')" border size="small" max-height="240" class="result-table">
             <el-table-column label="检查项" min-width="110">
               <template #default="{ row }">{{ (row as OfflineReturnItemOutcome).displayNo }}</template>
@@ -211,4 +222,6 @@ h4 { margin: 12px 0 6px; font-size: 13px; color: #23516f; }
 .file-input { margin: 8px 0; }
 .error-tip { margin-top: 10px; }
 .result-table { text-align: left; }
+.limit-tip { margin: 8px 0; }
+.go-online { margin-bottom: 10px; }
 </style>
